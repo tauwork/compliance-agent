@@ -72,4 +72,9 @@ export const analyze = (riskEventId) => http.post(`/agent/analyze/${riskEventId}
 export const listAnalyze = (riskEventId) => http.get('/agent/analyze', { params: { riskEventId } }).then(r => r.data)
 export const approveAnalyze = (id, approved, operator) =>
   http.post(`/agent/analyze/${id}/approve`, null, { params: { approved, operator } }).then(r => r.data)
-export const chat = (question) => http.post('/agent/chat', { question }).then(r => r.data)
+export const chat = (question, conversationId) =>
+  http.post('/agent/chat', { question, conversationId }).then(r => r.data)
+export const getConversations = () => http.get('/agent/conversations').then(r => r.data)
+export const getMessages = (id) => http.get(`/agent/conversations/${id}/messages`).then(r => r.data)
+export const renameConversation = (id, title) => http.patch(`/agent/conversations/${id}`, { title }).then(r => r.data)
+export const deleteConversation = (id) => http.delete(`/agent/conversations/${id}`).then(r => r.data)
