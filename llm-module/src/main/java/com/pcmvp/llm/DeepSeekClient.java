@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -15,6 +16,7 @@ import java.util.regex.Pattern;
 /**
  * DeepSeek统一客户端（OpenAI兼容 /chat/completions）：
  * 密钥集中持有、手机号/身份证脱敏前置、超时控制、调用全留痕。
+ * 配置来源：界面配置（sys_model_provider 生效项）优先，其次环境变量 app.llm.*。
  * 演示降级：API不可用且demoFallback开启时返回提示（核心判定链路不依赖LLM，不受影响）。
  */
 @Service
@@ -24,22 +26,24 @@ public class DeepSeekClient {
     private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
     private static final Pattern IDCARD = Pattern.compile("(?<!\\d)\\d{17}[0-9Xx](?!\\d)");
 
+    /** 生效配置快照：DB 优先，没有则取环境变量 */
+    private record Effective(String baseUrl, String apiKey, String model, String reasonerModel, int timeoutSeconds) {}
+
     private final LlmProperties props;
     private final LlmCallLogMapper logMapper;
+    private final ModelConfigService modelConfigService;
     private final ObjectMapper om = new ObjectMapper();
-    private final RestClient rest;
 
-    public DeepSeekClient(LlmProperties props, LlmCallLogMapper logMapper) {
+    public DeepSeekClient(LlmProperties props, LlmCallLogMapper logMapper, ModelConfigService modelConfigService) {
         this.props = props;
         this.logMapper = logMapper;
-        this.rest = RestClient.builder()
-                .baseUrl(props.getBaseUrl())
-                .build();
+        this.modelConfigService = modelConfigService;
     }
 
-    /** 是否已配置API Key（未配置时各调用方走确定性降级路径） */
+    /** 是否可用（当前生效配置有密钥；未配置时各调用方走确定性降级路径） */
     public boolean isConfigured() {
-        return props.getApiKey() != null && !props.getApiKey().isBlank();
+        String key = effective().apiKey();
+        return key != null && !key.isBlank();
     }
 
     /** 单轮对话（system+user），返回assistant文本 */
@@ -47,9 +51,11 @@ public class DeepSeekClient {
         return chat(purpose, system, user, false);
     }
 
-    /** useReasoner=true 时切 deepseek-reasoner */
+    /** useReasoner=true 时优先切推理模型 */
     public String chat(String purpose, String system, String user, boolean useReasoner) {
-        String model = useReasoner ? props.getReasonerModel() : props.getModel();
+        Effective eff = effective();
+        String model = useReasoner && eff.reasonerModel() != null && !eff.reasonerModel().isBlank()
+                ? eff.reasonerModel() : eff.model();
         String maskedUser = mask(user == null ? "" : user);
         long t0 = System.currentTimeMillis();
         String response;
@@ -71,9 +77,10 @@ public class DeepSeekClient {
             {
                 // 以字节接收再由Jackson解析：DeepSeek响应的content-type不带charset，
                 // 直接按String/JsonNode转换会走默认字符集导致中文乱码；byte[]无此问题
-                byte[] raw = rest.post()
-                        .uri("/chat/completions")
-                        .header("Authorization", "Bearer " + props.getApiKey())
+                // 地址用绝对URI拼：RestClient 的 baseUrl 在 uri 以 / 开头时会被替换，/v1 会丢
+                byte[] raw = client(eff.timeoutSeconds()).post()
+                        .uri(eff.baseUrl() + "/chat/completions")
+                        .header("Authorization", "Bearer " + eff.apiKey())
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body)
                         .retrieve()
@@ -91,6 +98,41 @@ public class DeepSeekClient {
         }
         saveLog(model, purpose, maskedUser, response, System.currentTimeMillis() - t0);
         return response;
+    }
+
+    /** 每次调用按当前生效配置构建（超时配置真正生效，换配置不用重启） */
+    private RestClient client(int timeoutSeconds) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(Math.max(1, timeoutSeconds) * 1000);
+        return RestClient.builder().requestFactory(factory).build();
+    }
+
+    private Effective effective() {
+        ModelProvider p = modelConfigService.active();
+        if (p != null) {
+            String key;
+            try {
+                key = KeyCipher.decrypt(p.getApiKey());
+            } catch (Exception e) {
+                key = null; // 主密钥变更导致解不开 → 视为未配置，回退环境变量
+            }
+            if (key != null && !key.isBlank()) {
+                int timeout = p.getTimeoutSeconds() == null ? props.getTimeoutSeconds() : p.getTimeoutSeconds();
+                return new Effective(trimUrl(p.getBaseUrl()), key, p.getChatModel(),
+                        p.getReasonerModel(), timeout);
+            }
+        }
+        return new Effective(trimUrl(props.getBaseUrl()), props.getApiKey(),
+                props.getModel(), props.getReasonerModel(), props.getTimeoutSeconds());
+    }
+
+    private String trimUrl(String url) {
+        String s = url == null ? "" : url.trim();
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
     }
 
     private void saveLog(String model, String purpose, String promptMasked, String response, long latencyMs) {

@@ -43,6 +43,15 @@ export const getRoles = () => http.get('/system/roles').then(r => r.data)
 export const getRoleGrants = (id) => http.get(`/system/roles/${id}`).then(r => r.data)
 export const saveRoleGrants = (id, body) => http.put(`/system/roles/${id}/grants`, body).then(r => r.data)
 
+// 模型配置（仅管理员）
+export const getModelProviders = () => http.get('/system/models').then(r => r.data)
+export const createModelProvider = (b) => http.post('/system/models', b).then(r => r.data)
+export const updateModelProvider = (id, b) => http.put(`/system/models/${id}`, b).then(r => r.data)
+export const deleteModelProvider = (id) => http.delete(`/system/models/${id}`).then(r => r.data)
+export const setDefaultModel = (id) => http.post(`/system/models/${id}/default`).then(r => r.data)
+export const toggleModel = (id, enabled) => http.put(`/system/models/${id}/toggle`, null, { params: { enabled } }).then(r => r.data)
+export const testModel = (b) => http.post('/system/models/test', b).then(r => r.data)
+
 // 预审/申报（三场景）
 export const submitPrecheck = (payload) => http.post('/precheck', payload).then(r => r.data)
 export const submitGuarantee = (payload) => http.post('/precheck/guarantee', payload).then(r => r.data)

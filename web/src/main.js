@@ -16,6 +16,7 @@ import Tickets from './views/Tickets.vue'
 import Assistant from './views/Assistant.vue'
 import Users from './views/Users.vue'
 import Roles from './views/Roles.vue'
+import ModelConfig from './views/ModelConfig.vue'
 import { loadSession } from './session'
 
 const router = createRouter({
@@ -32,7 +33,8 @@ const router = createRouter({
     { path: '/tickets', component: Tickets },
     { path: '/assistant', component: Assistant },
     { path: '/system/users', component: Users },
-    { path: '/system/roles', component: Roles }
+    { path: '/system/roles', component: Roles },
+    { path: '/system/models', component: ModelConfig }
   ]
 })
 

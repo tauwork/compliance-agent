@@ -81,7 +81,8 @@ const groups = [
   ]},
   { key: 'system', label: '系统管理', items: [
     { path: '/system/users', name: '用户管理', icon: 'M8 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 20c0-3 2.7-5 6-5s6 2 6 5M16 11a3 3 0 1 0 0-6M16 13c2.8 0 5 1.6 5 4' },
-    { path: '/system/roles', name: '角色权限', icon: 'M12 3 5 6v6c0 4 3 6.5 7 8 4-1.5 7-4 7-8V6z' }
+    { path: '/system/roles', name: '角色权限', icon: 'M12 3 5 6v6c0 4 3 6.5 7 8 4-1.5 7-4 7-8V6z' },
+    { path: '/system/models', name: '模型配置', icon: 'M4 7h16M4 12h16M4 17h10M17 15l3 3-3 3' }
   ]}
 ]
 
