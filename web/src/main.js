@@ -14,6 +14,7 @@ import Inspection from './views/Inspection.vue'
 import Risks from './views/Risks.vue'
 import Tickets from './views/Tickets.vue'
 import Assistant from './views/Assistant.vue'
+import Usage from './views/Usage.vue'
 import Users from './views/Users.vue'
 import Roles from './views/Roles.vue'
 import ModelConfig from './views/ModelConfig.vue'
@@ -32,6 +33,7 @@ const router = createRouter({
     { path: '/risks', component: Risks },
     { path: '/tickets', component: Tickets },
     { path: '/assistant', component: Assistant },
+    { path: '/usage', component: Usage },
     { path: '/system/users', component: Users },
     { path: '/system/roles', component: Roles },
     { path: '/system/models', component: ModelConfig }

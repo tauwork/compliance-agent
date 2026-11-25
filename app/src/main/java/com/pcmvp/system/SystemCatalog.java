@@ -19,7 +19,9 @@ public final class SystemCatalog {
                     new Item("/inspection", "全量巡检"),
                     new Item("/risks", "风险预警"),
                     new Item("/tickets", "整改闭环"))),
-            new Group("智能助手", List.of(new Item("/assistant", "对话助手"))),
+            new Group("智能助手", List.of(
+                    new Item("/assistant", "对话助手"),
+                    new Item("/usage", "用量看板"))),
             new Group("系统管理", List.of(
                     new Item("/system/users", "用户管理"),
                     new Item("/system/roles", "角色权限"),

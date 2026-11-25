@@ -29,6 +29,10 @@ app:
     reasoner-model: deepseek-reasoner
     timeout-seconds: 60
     demo-fallback: true
+    # 成本单价（CNY / 百万 token）：留空 = 未配置，看板成本显示 —。
+    # 价格会变且需以官网定价页为准，故不写死具体数字，按环境变量注入。
+    prompt-price-per-million: ${LLM_PRICE_PROMPT_PER_MILLION:}
+    completion-price-per-million: ${LLM_PRICE_COMPLETION_PER_MILLION:}
 
 logging:
   level:

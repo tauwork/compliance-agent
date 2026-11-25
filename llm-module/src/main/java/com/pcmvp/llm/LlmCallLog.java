@@ -9,7 +9,7 @@ import lombok.Setter;
 
 import java.time.LocalDateTime;
 
-/** LLM调用留痕：脱敏后入参、响应、时延（M2起记录真实调用） */
+/** LLM调用留痕：脱敏后入参、响应、时延、真实 usage token、发起用户与成功标记。 */
 @Getter
 @Setter
 @NoArgsConstructor
@@ -30,4 +30,19 @@ public class LlmCallLog {
     private Long latencyMs;
 
     private LocalDateTime createdAt;
+
+    /** 输入token；NULL=改造前未采集 / usage解析失败，0=真实采集到0 */
+    private Integer promptTokens;
+
+    /** 输出token；NULL=改造前未采集 / usage解析失败，0=真实采集到0 */
+    private Integer completionTokens;
+
+    /** 合计token；NULL=改造前未采集 / usage解析失败，0=真实采集到0 */
+    private Integer totalTokens;
+
+    /** 发起调用的用户ID；NULL=改造前未采集 / 无用户上下文（如系统触发） */
+    private Long userId;
+
+    /** 1成功 0失败 NULL=未记录 */
+    private Integer success;
 }

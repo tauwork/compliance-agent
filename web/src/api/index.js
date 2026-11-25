@@ -11,6 +11,10 @@ export const getOverview = () => http.get('/stats/overview').then(r => r.data)
 export const getPrecheckFeed = () => http.get('/precheck/feed').then(r => r.data)
 export const verifyChain = () => http.get('/audit/chain/verify').then(r => r.data)
 
+// 用量看板（仅 admin / officer 菜单可见）
+export const getLlmUsage = (params) => http.get('/stats/llm-usage', { params }).then(r => r.data)
+export const getLlmUsageDetails = (params) => http.get('/stats/llm-usage/details', { params }).then(r => r.data)
+
 // 规则
 export const getRules = (status) => http.get('/rules', { params: { status } }).then(r => r.data)
 export const ruleTransition = (id, action) => http.post(`/rules/${id}/transition`, null, { params: { action } }).then(r => r.data)

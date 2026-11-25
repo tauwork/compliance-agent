@@ -77,7 +77,8 @@ const groups = [
     { path: '/tickets', name: '整改闭环', icon: 'M8 7h11M8 12h11M8 17h11M5 7h.01M5 12h.01M5 17h.01' }
   ]},
   { key: 'ai', label: '智能助手', items: [
-    { path: '/assistant', name: '对话助手', icon: 'M5 6h14v9H8l-3 3z' }
+    { path: '/assistant', name: '对话助手', icon: 'M5 6h14v9H8l-3 3z' },
+    { path: '/usage', name: '用量看板', icon: 'M4 19V9M10 19V5M16 19v-6M3 20h18' }
   ]},
   { key: 'system', label: '系统管理', items: [
     { path: '/system/users', name: '用户管理', icon: 'M8 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 20c0-3 2.7-5 6-5s6 2 6 5M16 11a3 3 0 1 0 0-6M16 13c2.8 0 5 1.6 5 4' },

@@ -59,6 +59,10 @@ public class DeepSeekClient {
         String maskedUser = mask(user == null ? "" : user);
         long t0 = System.currentTimeMillis();
         String response;
+        Integer promptTokens = null;
+        Integer completionTokens = null;
+        Integer totalTokens = null;
+        int success = 0;
         try {
             ObjectNode body = om.createObjectNode();
             body.put("model", model);
@@ -88,7 +92,22 @@ public class DeepSeekClient {
                 resp = raw == null ? null : om.readTree(raw);
             }
             response = resp == null ? "" : sanitize(resp.path("choices").path(0).path("message").path("content").asText(""));
+
+            // 真实 usage 解析：字段缺失 / 结构不符一律写 NULL，绝不阻断业务。
+            // [待核实] DeepSeek /chat/completions 响应中 usage 的字段名与结构；
+            // OpenAI 兼容接口通常为 prompt_tokens / completion_tokens / total_tokens。
+            JsonNode usage = resp == null ? null : resp.path("usage");
+            if (usage != null && usage.isObject()) {
+                promptTokens = tokenOrNull(usage, "prompt_tokens");
+                completionTokens = tokenOrNull(usage, "completion_tokens");
+                Integer usageTotal = tokenOrNull(usage, "total_tokens");
+                totalTokens = usageTotal != null ? usageTotal
+                        : (promptTokens != null && completionTokens != null ? promptTokens + completionTokens : null);
+            }
+            // 成功判定：响应以 [LLM_UNAVAILABLE] 开头（降级提示）→ 0；其余 → 1。
+            success = response.startsWith("[LLM_UNAVAILABLE]") ? 0 : 1;
         } catch (Exception e) {
+            success = 0;
             if (props.isDemoFallback()) {
                 response = "[LLM_UNAVAILABLE] DeepSeek API不可用（演示降级模式）。核心合规判定链路不依赖LLM，不受影响。原因: "
                         + e.getMessage();
@@ -96,7 +115,8 @@ public class DeepSeekClient {
                 throw new IllegalStateException("DeepSeek调用失败: " + e.getMessage(), e);
             }
         }
-        saveLog(model, purpose, maskedUser, response, System.currentTimeMillis() - t0);
+        saveLog(model, purpose, maskedUser, response, System.currentTimeMillis() - t0,
+                promptTokens, completionTokens, totalTokens, success);
         return response;
     }
 
@@ -135,7 +155,8 @@ public class DeepSeekClient {
         return s;
     }
 
-    private void saveLog(String model, String purpose, String promptMasked, String response, long latencyMs) {
+    private void saveLog(String model, String purpose, String promptMasked, String response, long latencyMs,
+                         Integer promptTokens, Integer completionTokens, Integer totalTokens, int success) {
         try {
             LlmCallLog log = new LlmCallLog();
             log.setModel(model);
@@ -144,10 +165,25 @@ public class DeepSeekClient {
             log.setResponse(truncate(response, 8000));
             log.setLatencyMs(latencyMs);
             log.setCreatedAt(LocalDateTime.now());
+            log.setPromptTokens(promptTokens);
+            log.setCompletionTokens(completionTokens);
+            log.setTotalTokens(totalTokens);
+            // 用户身份来自 ThreadLocal；拆解等系统触发链路取不到时写 NULL，不报错。
+            log.setUserId(UserContext.get());
+            log.setSuccess(success);
             logMapper.insert(log);
         } catch (Exception ignored) {
             // 留痕失败不阻断业务（演示环境容忍）
         }
+    }
+
+    /** usage 字段缺失 / 非数字 → null（未采集），不抛异常 */
+    private static Integer tokenOrNull(JsonNode usage, String field) {
+        JsonNode v = usage.get(field);
+        if (v == null || v.isNull() || !v.isNumber()) {
+            return null;
+        }
+        return v.asInt();
     }
 
     private String truncate(String s, int max) {
