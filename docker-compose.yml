@@ -38,6 +38,9 @@ services:
       TZ: Asia/Shanghai
     ports:
       - "8080:8080"
+    volumes:
+      # 运行日志落宿主目录，容器重建不丢；容器内路径由 Dockerfile 的 LOG_PATH 指定
+      - ./logs:/app/logs
 
 volumes:
   pcm-mysql-data:

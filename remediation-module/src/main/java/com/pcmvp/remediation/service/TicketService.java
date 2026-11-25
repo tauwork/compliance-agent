@@ -8,6 +8,8 @@ import com.pcmvp.audit.service.HashChainService;
 import com.pcmvp.audit.service.RiskEventService;
 import com.pcmvp.remediation.domain.Ticket;
 import com.pcmvp.remediation.mapper.TicketMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,7 @@ import java.util.Set;
 @Service
 public class TicketService {
 
+    private static final Logger log = LoggerFactory.getLogger(TicketService.class);
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
             "created", Set.of("assigned", "rejected"),
             "assigned", Set.of("executing", "rejected"),
@@ -70,6 +73,7 @@ public class TicketService {
         repo.insert(t);
         chain.append("TK-" + t.getId(), "TICKET", "create", String.valueOf(t.getId()),
                 Map.of("title", t.getTitle()));
+        log.info("ticket created ticketId={} riskEventId={}", t.getId(), t.getRiskEventId());
         return t;
     }
 
@@ -85,17 +89,19 @@ public class TicketService {
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的动作: " + action);
         };
         Ticket t = get(id);
-        Set<String> allowed = TRANSITIONS.get(t.getStatus());
+        String from = t.getStatus();
+        Set<String> allowed = TRANSITIONS.get(from);
         if (allowed == null || !allowed.contains(target)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "工单状态 " + t.getStatus() + " 不允许流转到 " + target);
+                    "工单状态 " + from + " 不允许流转到 " + target);
         }
         t.setStatus(target);
         appendHistory(t, action, operator, comment);
         t.setUpdatedAt(LocalDateTime.now());
         repo.updateById(t);
         chain.append("TK-" + t.getId(), "TICKET", action, String.valueOf(id),
-                Map.of("from", t.getStatus(), "to", target));
+                Map.of("from", from, "to", target));
+        log.info("ticket transition ticketId={} action={} from={} to={}", id, action, from, target);
 
         // 复核通过 → 风险事件闭环（进程内联动）
         if ("verify".equals(action) && t.getRiskEventId() != null) {
@@ -110,6 +116,7 @@ public class TicketService {
         t.setAssignee(assignee);
         t.setUpdatedAt(LocalDateTime.now());
         repo.updateById(t);
+        log.info("ticket assigned ticketId={} assignee={}", id, assignee);
         return t;
     }
 
@@ -135,7 +142,8 @@ public class TicketService {
             node.put("comment", comment == null ? "" : comment);
             node.put("at", LocalDateTime.now().toString());
             t.setHistory(om.writeValueAsString(arr));
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            log.warn("append ticket history failed ticketId={} action={}", t.getId(), action, e);
         }
     }
 }

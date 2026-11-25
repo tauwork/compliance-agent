@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.domain.AuditLog;
 import com.pcmvp.audit.mapper.AuditLogMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,7 @@ import java.util.Map;
 @Service
 public class HashChainService {
 
+    private static final Logger log = LoggerFactory.getLogger(HashChainService.class);
     public static final String GENESIS = "GENESIS";
     /** 哈希原文时间格式：秒级（与MySQL DATETIME精度一致，保证回读值与哈希原文一致） */
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -54,12 +57,14 @@ public class HashChainService {
         try {
             row.setPayload(om.writeValueAsString(payload == null ? Map.of() : payload));
         } catch (Exception e) {
+            log.warn("serialize audit payload failed eventId={} bizType={} action={}", eventId, bizType, action, e);
             row.setPayload("{}");
         }
         String prev = lastHash();
         row.setPrevHash(prev);
         row.setHash(computeHash(row));
         mapper.insert(row);
+        log.debug("audit chain append eventId={} bizType={} action={} rowId={}", eventId, bizType, action, row.getId());
         return row;
     }
 
@@ -81,7 +86,8 @@ public class HashChainService {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(md.digest(s.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
-            throw new IllegalStateException(e);
+            log.error("compute sha256 failed", e);
+            throw new IllegalStateException("compute sha256 failed", e);
         }
     }
 
@@ -106,6 +112,7 @@ public class HashChainService {
             }
             prev = r.getHash();
         }
+        log.info("audit chain verify total={} valid={} brokenAt={}", rows.size(), brokenAt < 0, brokenAt);
         return Map.of("total", rows.size(), "valid", brokenAt < 0, "brokenAt", brokenAt);
     }
 }

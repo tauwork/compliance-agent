@@ -8,6 +8,8 @@ import com.pcmvp.policy.domain.PolicyQa;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +28,7 @@ import java.util.regex.Pattern;
 @Service
 public class PolicyDocService {
 
+    private static final Logger log = LoggerFactory.getLogger(PolicyDocService.class);
     private static final Pattern CLAUSE_START = Pattern.compile("(?m)(?=第[一二三四五六七八九十百零]+条)");
     private static final Pattern THEME = Pattern.compile("第[一二三四五六七八九十百零]+条[（(]([^）)]+)[）)]");
 
@@ -69,7 +72,9 @@ public class PolicyDocService {
             chunk.setCreatedAt(LocalDateTime.now());
             chunkMapper.insert(chunk);
         }
-        return listChunks(policyId);
+        List<PolicyChunk> rows = listChunks(policyId);
+        log.info("policy chunks rebuilt policyId={} chunks={}", policyId, rows.size());
+        return rows;
     }
 
     @Transactional
@@ -82,6 +87,7 @@ public class PolicyDocService {
         }
         if (enabled != null) chunk.setEnabled(enabled);
         chunkMapper.updateById(chunk);
+        log.info("policy chunk saved policyId={} chunkId={} enabled={}", policyId, chunkId, chunk.getEnabled());
         return chunk;
     }
 
@@ -92,6 +98,7 @@ public class PolicyDocService {
         qaMapper.update(null, new LambdaUpdateWrapper<PolicyQa>()
                 .eq(PolicyQa::getChunkId, chunkId)
                 .set(PolicyQa::getChunkId, null));
+        log.info("policy chunk deleted policyId={} chunkId={}", policyId, chunkId);
     }
 
     public List<PolicyQa> qas(Long policyId) {
@@ -125,7 +132,9 @@ public class PolicyDocService {
             qa.setCreatedAt(LocalDateTime.now());
             qaMapper.insert(qa);
         }
-        return qas(policyId);
+        List<PolicyQa> rows = qas(policyId);
+        log.info("policy qas generated policyId={} replace={} qas={}", policyId, replace, rows.size());
+        return rows;
     }
 
     @Transactional
@@ -141,6 +150,7 @@ public class PolicyDocService {
         qa.setSource("human");
         qa.setCreatedAt(LocalDateTime.now());
         qaMapper.insert(qa);
+        log.info("policy qa added policyId={} qaId={}", policyId, qa.getId());
         return qa;
     }
 
@@ -151,6 +161,7 @@ public class PolicyDocService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "问答不存在");
         }
         qaMapper.deleteById(qaId);
+        log.info("policy qa deleted policyId={} qaId={}", policyId, qaId);
     }
 
     private List<PolicyChunk> listChunks(Long policyId) {

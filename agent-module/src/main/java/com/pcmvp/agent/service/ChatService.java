@@ -13,6 +13,8 @@ import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -31,6 +33,8 @@ import java.util.Map;
  */
 @Service
 public class ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
     /** 拼上下文的历史字符预算（从最新往回累加，超了丢最早的） */
     private static final int HISTORY_BUDGET = 6000;
@@ -136,7 +140,8 @@ public class ChatService {
                         "你是政策合规问答助手。仅依据给出的政策条款回答，不得编造；回答末尾不要自行罗列来源。"
                                 + "结合对话历史理解用户指代；仍只依据给出的条款回答，不得编造。",
                         prompt);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.warn("llm chat failed userId={} conversationId={} fallback=demo", userId, conv.getId(), e);
                 llmOut = null;
             }
         }
@@ -169,6 +174,8 @@ public class ChatService {
         out.put("mode", mode);
         out.put("conversationId", conv.getId());
         out.put("messageId", saved.getId());
+        log.info("chat completed userId={} conversationId={} mode={} sources={} latency={}ms",
+                userId, conv.getId(), mode, sources.size(), latencyMs);
         return out;
     }
 
@@ -211,6 +218,7 @@ public class ChatService {
         try {
             return OM.writeValueAsString(sources);
         } catch (Exception e) {
+            log.warn("serialize chat sources failed size={}", sources.size(), e);
             return "[]";
         }
     }

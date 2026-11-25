@@ -14,6 +14,8 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +40,7 @@ import java.util.Map;
 @Service
 public class PrecheckService {
 
+    private static final Logger log = LoggerFactory.getLogger(PrecheckService.class);
     private static final Map<String, String> ADVICE = Map.of(
             "R1", "建议撤回本次申报，转入进场挂牌转让流程；或补充豁免情形证明材料并履行批准程序。",
             "R2", "评估结果已超1年有效期，建议委托重新评估后再行申报。",
@@ -67,6 +70,7 @@ public class PrecheckService {
     /** 提交申报单并同步预审：返回 {declaration, opinion} */
     @Transactional
     public Map<String, Object> submit(Declaration d) {
+        long start = System.currentTimeMillis();
         // 1. 校验与编号
         if (d.getAssetName() == null || d.getAssetName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "资产名称不能为空");
@@ -98,6 +102,9 @@ public class PrecheckService {
         for (RuleHit h : hits) {
             createRiskEvent(d, h);
         }
+
+        log.info("precheck submit scenario=asset declNo={} result={} hits={} cost={}ms",
+                d.getDeclNo(), opinion.getResult(), hits.size(), System.currentTimeMillis() - start);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("declaration", d);
@@ -156,6 +163,7 @@ public class PrecheckService {
             }
             return om.writeValueAsString(arr);
         } catch (Exception e) {
+            log.warn("render precheck hits failed hits={}", hits.size(), e);
             return "[]";
         }
     }
@@ -170,6 +178,7 @@ public class PrecheckService {
         try {
             e.setDetail(om.writeValueAsString(normalize(d)));
         } catch (Exception ex) {
+            log.warn("serialize risk detail failed declNo={} rule={}", d.getDeclNo(), h.getCode(), ex);
             e.setDetail("{}");
         }
         e.setStatus("new");

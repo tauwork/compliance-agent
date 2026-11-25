@@ -6,6 +6,8 @@ import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.mapper.GuaranteeDeclarationMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +26,8 @@ import java.util.Map;
 @Service
 public class GuaranteePrecheckService {
 
+    private static final Logger log = LoggerFactory.getLogger(GuaranteePrecheckService.class);
+
     private final GuaranteeDeclarationMapper declMapper;
     private final DroolsEvalService evalService;
     private final PrecheckSupport support;
@@ -37,6 +41,7 @@ public class GuaranteePrecheckService {
 
     @Transactional
     public Map<String, Object> submit(GuaranteeDeclaration d) {
+        long start = System.currentTimeMillis();
         if (d.getGuaranteeee() == null || d.getGuaranteeee().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "被担保方不能为空");
         }
@@ -55,6 +60,9 @@ public class GuaranteePrecheckService {
         PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", hits);
         support.appendChain(d.getDeclNo(), d, opinion, hits);
         support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, hits);
+
+        log.info("precheck submit scenario=guarantee declNo={} result={} hits={} cost={}ms",
+                d.getDeclNo(), opinion.getResult(), hits.size(), System.currentTimeMillis() - start);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("declaration", d);

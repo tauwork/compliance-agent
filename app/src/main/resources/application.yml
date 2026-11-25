@@ -22,6 +22,9 @@ mybatis-plus:
     banner: false
 
 app:
+  log:
+    # 运行日志目录；容器内可通过 LOG_PATH 覆盖并挂载持久化卷
+    path: ${LOG_PATH:logs}
   llm:
     base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
     api-key: ${DEEPSEEK_API_KEY:}
@@ -36,4 +39,6 @@ app:
 
 logging:
   level:
+    root: info
     com.pcmvp: info
+    org.springframework.web: info

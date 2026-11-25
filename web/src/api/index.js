@@ -6,6 +6,21 @@ http.interceptors.request.use(cfg => {
   return cfg
 })
 
+// 失败请求只记录定位信息，不打印请求体，避免把申报/问答内容带进浏览器日志
+http.interceptors.response.use(
+  response => response,
+  error => {
+    const cfg = error.config || {}
+    const status = error.response ? error.response.status : 'NETWORK'
+    const requestId = error.response?.headers?.['x-request-id'] || '-'
+    console.error(
+      `[api] ${(cfg.method || 'request').toUpperCase()} ${cfg.url || ''} status=${status} requestId=${requestId}`,
+      error.message
+    )
+    return Promise.reject(error)
+  }
+)
+
 // 统计/链
 export const getOverview = () => http.get('/stats/overview').then(r => r.data)
 export const getPrecheckFeed = () => http.get('/precheck/feed').then(r => r.data)

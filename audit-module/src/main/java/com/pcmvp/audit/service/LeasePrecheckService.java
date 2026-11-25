@@ -6,6 +6,8 @@ import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.mapper.LeaseDeclarationMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +26,8 @@ import java.util.Map;
 @Service
 public class LeasePrecheckService {
 
+    private static final Logger log = LoggerFactory.getLogger(LeasePrecheckService.class);
+
     private final LeaseDeclarationMapper declMapper;
     private final DroolsEvalService evalService;
     private final PrecheckSupport support;
@@ -37,6 +41,7 @@ public class LeasePrecheckService {
 
     @Transactional
     public Map<String, Object> submit(LeaseDeclaration d) {
+        long start = System.currentTimeMillis();
         if (d.getAssetName() == null || d.getAssetName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租赁资产名称不能为空");
         }
@@ -53,6 +58,9 @@ public class LeasePrecheckService {
         PrecheckOpinion opinion = support.buildOpinion(d.getId(), "lease", hits);
         support.appendChain(d.getDeclNo(), d, opinion, hits);
         support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, hits);
+
+        log.info("precheck submit scenario=lease declNo={} result={} hits={} cost={}ms",
+                d.getDeclNo(), opinion.getResult(), hits.size(), System.currentTimeMillis() - start);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("declaration", d);

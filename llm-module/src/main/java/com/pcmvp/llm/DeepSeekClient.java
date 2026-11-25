@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -23,6 +25,7 @@ import java.util.regex.Pattern;
 @EnableConfigurationProperties(LlmProperties.class)
 public class DeepSeekClient {
 
+    private static final Logger log = LoggerFactory.getLogger(DeepSeekClient.class);
     private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
     private static final Pattern IDCARD = Pattern.compile("(?<!\\d)\\d{17}[0-9Xx](?!\\d)");
 
@@ -108,6 +111,12 @@ public class DeepSeekClient {
             success = response.startsWith("[LLM_UNAVAILABLE]") ? 0 : 1;
         } catch (Exception e) {
             success = 0;
+            String reason = e.getMessage();
+            if (reason != null && eff.apiKey() != null) {
+                reason = reason.replace(eff.apiKey(), "****");
+            }
+            log.warn("llm call failed purpose={} model={} demoFallback={} reason={}",
+                    purpose, model, props.isDemoFallback(), truncate(reason, 200));
             if (props.isDemoFallback()) {
                 response = "[LLM_UNAVAILABLE] DeepSeek API不可用（演示降级模式）。核心合规判定链路不依赖LLM，不受影响。原因: "
                         + e.getMessage();
@@ -115,8 +124,11 @@ public class DeepSeekClient {
                 throw new IllegalStateException("DeepSeek调用失败: " + e.getMessage(), e);
             }
         }
-        saveLog(model, purpose, maskedUser, response, System.currentTimeMillis() - t0,
+        long latency = System.currentTimeMillis() - t0;
+        saveLog(model, purpose, maskedUser, response, latency,
                 promptTokens, completionTokens, totalTokens, success);
+        log.info("llm call completed purpose={} model={} success={} latency={}ms totalTokens={}",
+                purpose, model, success, latency, totalTokens);
         return response;
     }
 
@@ -136,6 +148,7 @@ public class DeepSeekClient {
                 key = KeyCipher.decrypt(p.getApiKey());
             } catch (Exception e) {
                 key = null; // 主密钥变更导致解不开 → 视为未配置，回退环境变量
+                log.warn("decrypt active model key failed id={} fallback=env", p.getId(), e);
             }
             if (key != null && !key.isBlank()) {
                 int timeout = p.getTimeoutSeconds() == null ? props.getTimeoutSeconds() : p.getTimeoutSeconds();
@@ -158,22 +171,23 @@ public class DeepSeekClient {
     private void saveLog(String model, String purpose, String promptMasked, String response, long latencyMs,
                          Integer promptTokens, Integer completionTokens, Integer totalTokens, int success) {
         try {
-            LlmCallLog log = new LlmCallLog();
-            log.setModel(model);
-            log.setPurpose(purpose);
-            log.setPromptMasked(truncate(promptMasked, 8000));
-            log.setResponse(truncate(response, 8000));
-            log.setLatencyMs(latencyMs);
-            log.setCreatedAt(LocalDateTime.now());
-            log.setPromptTokens(promptTokens);
-            log.setCompletionTokens(completionTokens);
-            log.setTotalTokens(totalTokens);
+            LlmCallLog row = new LlmCallLog();
+            row.setModel(model);
+            row.setPurpose(purpose);
+            row.setPromptMasked(truncate(promptMasked, 8000));
+            row.setResponse(truncate(response, 8000));
+            row.setLatencyMs(latencyMs);
+            row.setCreatedAt(LocalDateTime.now());
+            row.setPromptTokens(promptTokens);
+            row.setCompletionTokens(completionTokens);
+            row.setTotalTokens(totalTokens);
             // 用户身份来自 ThreadLocal；拆解等系统触发链路取不到时写 NULL，不报错。
-            log.setUserId(UserContext.get());
-            log.setSuccess(success);
-            logMapper.insert(log);
-        } catch (Exception ignored) {
+            row.setUserId(UserContext.get());
+            row.setSuccess(success);
+            logMapper.insert(row);
+        } catch (Exception e) {
             // 留痕失败不阻断业务（演示环境容忍）
+            log.warn("save llm call log failed purpose={} model={}", purpose, model, e);
         }
     }
 

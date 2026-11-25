@@ -16,6 +16,8 @@ import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +47,8 @@ import java.util.regex.Pattern;
 @Service
 public class DecomposeService {
 
+    private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
+
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
     private final ObligationMapper obligationMapper;
@@ -69,6 +73,7 @@ public class DecomposeService {
     /** 触发拆解：同步执行五步（MVP演示同步即可，量级小） */
     @Transactional
     public Map<String, Object> decompose(Long policyId) {
+        long start = System.currentTimeMillis();
         Policy p = policyMapper.selectById(policyId);
         if (p == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "政策不存在");
         if (p.getSourceText() == null || p.getSourceText().isBlank()) {
@@ -91,6 +96,7 @@ public class DecomposeService {
                 llmOk = true;
             } catch (Exception e) {
                 llmOk = false; // 结构化输出解析失败等 → 降级
+                log.warn("llm decompose failed policyId={} fallback=heuristic", policyId, e);
             }
         }
         if (!llmOk) {
@@ -111,12 +117,16 @@ public class DecomposeService {
         chain.append("POLICY-" + policyId, "POLICY_DECOMPOSE", "decompose", String.valueOf(policyId),
                 Map.of("clauses", clauses.size(), "ruleDrafts", drafts.size(), "mode", mode));
 
+        long obligationCount = obligationMapper.selectCount(new LambdaQueryWrapper<Obligation>()
+                .in(Obligation::getClauseId, clauses.stream().map(Clause::getId).toList()));
+        log.info("policy decompose completed policyId={} mode={} clauses={} obligations={} ruleDrafts={} cost={}ms",
+                policyId, mode, clauses.size(), obligationCount, drafts.size(), System.currentTimeMillis() - start);
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("policyId", policyId);
         out.put("mode", mode);
         out.put("clauses", clauses.size());
-        out.put("obligations", obligationMapper.selectCount(new LambdaQueryWrapper<Obligation>()
-                .in(Obligation::getClauseId, clauses.stream().map(Clause::getId).toList())));
+        out.put("obligations", obligationCount);
         out.put("ruleDrafts", drafts.size());
         out.put("message", "拆解完成，规则草稿待人工门禁审批后发布");
         return out;
@@ -138,6 +148,8 @@ public class DecomposeService {
         }
         chain.append("POLICY-" + policyId, "POLICY_DECOMPOSE", approved ? "approve" : "reject",
                 String.valueOf(policyId), Map.of("rules", drafts.size(), "comment", comment == null ? "" : comment));
+        log.info("policy decompose gate policyId={} approved={} rulesHandled={} published={}",
+                policyId, approved, drafts.size(), published);
         return Map.of("policyId", policyId, "approved", approved, "rulesHandled", drafts.size(), "published", published);
     }
 
@@ -225,6 +237,7 @@ public class DecomposeService {
         try {
             return om.readTree(s.substring(a, b + 1));
         } catch (Exception e) {
+            log.warn("parse llm json array failed length={}", s.length(), e);
             return null;
         }
     }
@@ -298,6 +311,8 @@ public class DecomposeService {
             try {
                 r.setDsl(om.writeValueAsString(n.path("dsl")));
             } catch (Exception e) {
+                log.warn("serialize llm rule dsl failed policyId={} clauseNo={}", p.getId(),
+                        c == null ? "" : c.getClauseNo(), e);
                 continue;
             }
             r.setClauseRef(p.getTitle() + c.getClauseNo());
@@ -387,6 +402,7 @@ public class DecomposeService {
         try {
             r.setDsl(om.writeValueAsString(dsl));
         } catch (Exception e) {
+            log.warn("serialize heuristic rule dsl failed policyId={} clauseNo={}", p.getId(), c.getClauseNo(), e);
             r.setDsl("[]");
         }
         r.setClauseRef(p.getTitle() + " " + c.getClauseNo());

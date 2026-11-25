@@ -3,6 +3,8 @@ package com.pcmvp.rule.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,6 +15,8 @@ import java.util.List;
 /** 规则管理：CRUD、启停热更新、草稿状态流转（draft→trial→published/rejected） */
 @Service
 public class RuleService {
+
+    private static final Logger log = LoggerFactory.getLogger(RuleService.class);
 
     private final RuleMapper mapper;
     private final DroolsEvalService evalService;
@@ -44,6 +48,7 @@ public class RuleService {
         if (r.getVersion() == null) r.setVersion(1L);
         mapper.insert(r);
         evalService.invalidate();
+        log.info("rule created id={} code={} severity={} status={}", r.getId(), r.getCode(), r.getSeverity(), r.getStatus());
         return r;
     }
 
@@ -57,13 +62,16 @@ public class RuleService {
         r.touch();
         mapper.updateById(r);
         evalService.invalidate();
+        log.info("rule updated id={} code={} version={}", r.getId(), r.getCode(), r.getVersion());
         return r;
     }
 
     @Transactional
     public void remove(Long id) {
-        mapper.deleteById(get(id).getId());
+        Rule r = get(id);
+        mapper.deleteById(r.getId());
         evalService.invalidate();
+        log.info("rule deleted id={} code={}", id, r.getCode());
     }
 
     /** 启停（热更新：下一次评估自动重编译） */
@@ -74,6 +82,7 @@ public class RuleService {
         r.touch();
         mapper.updateById(r);
         evalService.invalidate();
+        log.info("rule toggle id={} code={} enabled={}", r.getId(), r.getCode(), r.getEnabled());
         return r;
     }
 
@@ -91,6 +100,7 @@ public class RuleService {
         r.touch();
         mapper.updateById(r);
         evalService.invalidate();
+        log.info("rule transition id={} code={} action={} status={}", r.getId(), r.getCode(), action, target);
         return r;
     }
 }

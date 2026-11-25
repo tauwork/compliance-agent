@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -25,6 +27,8 @@ import java.util.Map;
  */
 @Service
 public class ModelConfigService {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelConfigService.class);
 
     private final ModelProviderMapper mapper;
     private final ObjectMapper om = new ObjectMapper();
@@ -64,6 +68,8 @@ public class ModelConfigService {
             if (in.getIsDefault() == null) in.setIsDefault(false);
             if (in.getTimeoutSeconds() == null) in.setTimeoutSeconds(60);
             mapper.insert(in);
+            log.info("model provider created id={} provider={} model={} default={}",
+                    in.getId(), in.getProvider(), in.getChatModel(), in.getIsDefault());
             return mapper.selectById(in.getId());
         }
         ModelProvider old = mapper.selectById(in.getId());
@@ -78,6 +84,8 @@ public class ModelConfigService {
         if (in.getIsDefault() == null) in.setIsDefault(old.getIsDefault());
         if (in.getTimeoutSeconds() == null) in.setTimeoutSeconds(old.getTimeoutSeconds());
         mapper.updateById(in);
+        log.info("model provider updated id={} provider={} model={} default={} enabled={}",
+                in.getId(), in.getProvider(), in.getChatModel(), in.getIsDefault(), in.getEnabled());
         return mapper.selectById(in.getId());
     }
 
@@ -92,6 +100,7 @@ public class ModelConfigService {
         mapper.update(null, new LambdaUpdateWrapper<ModelProvider>()
                 .eq(ModelProvider::getId, id)
                 .set(ModelProvider::getIsDefault, true));
+        log.info("model provider set default id={}", id);
     }
 
     public void toggle(Long id, boolean enabled) {
@@ -101,6 +110,7 @@ public class ModelConfigService {
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "配置不存在");
         }
+        log.info("model provider toggle id={} enabled={}", id, enabled);
     }
 
     /** 物理删除；删的若是默认项，不自动改选别的（回退环境变量） */
@@ -108,6 +118,7 @@ public class ModelConfigService {
         if (mapper.deleteById(id) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "配置不存在");
         }
+        log.info("model provider deleted id={}", id);
     }
 
     /**
@@ -120,6 +131,7 @@ public class ModelConfigService {
         try {
             return KeyCipher.decrypt(p.getApiKey());
         } catch (Exception e) {
+            log.warn("decrypt model key failed id={}", id, e);
             return null;
         }
     }
@@ -180,12 +192,15 @@ public class ModelConfigService {
             out.put("latencyMs", ms);
             out.put("model", mdl);
             out.put("message", content == null || content.isBlank() ? "连接正常" : content.trim());
+            log.info("model connectivity test model={} ok=true latency={}ms", mdl, ms);
         } catch (Exception e) {
             int ms = (int) (System.currentTimeMillis() - t0);
             out.put("ok", false);
             out.put("latencyMs", ms);
             out.put("model", mdl);
             out.put("message", "连接失败：" + safeMessage(e.getMessage(), apiKey));
+            log.warn("model connectivity test model={} ok=false latency={}ms reason={}",
+                    mdl, ms, safeMessage(e.getMessage(), apiKey));
         }
         return out;
     }

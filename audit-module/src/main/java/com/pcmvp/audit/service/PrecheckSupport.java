@@ -11,6 +11,8 @@ import com.pcmvp.audit.mapper.RiskEventMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.RuleHit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,8 @@ import java.util.Map;
  */
 @Service
 public class PrecheckSupport {
+
+    private static final Logger log = LoggerFactory.getLogger(PrecheckSupport.class);
 
     /** 各场景规则的处置建议（演示口径，条款级映射） */
     static final Map<String, String> ADVICE = Map.ofEntries(
@@ -83,6 +87,7 @@ public class PrecheckSupport {
             try {
                 e.setDetail(om.writeValueAsString(fact));
             } catch (Exception ex) {
+                log.warn("serialize risk detail failed eventRef={} rule={}", eventRef, h.getCode(), ex);
                 e.setDetail("{}");
             }
             e.setStatus("new");
@@ -97,6 +102,9 @@ public class PrecheckSupport {
                         e.getId() == null ? eventRef : String.valueOf(e.getId()),
                         Map.of("rule", h.getCode(), "severity", h.getSeverity()));
             }
+        }
+        if (created > 0) {
+            log.info("risk events created eventRef={} created={}", eventRef, created);
         }
         return created;
     }
@@ -140,6 +148,7 @@ public class PrecheckSupport {
             }
             return om.writeValueAsString(arr);
         } catch (Exception e) {
+            log.warn("render precheck hits json failed hits={}", hits.size(), e);
             return "[]";
         }
     }

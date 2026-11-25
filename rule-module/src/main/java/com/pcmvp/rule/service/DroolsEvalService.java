@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.RuleHit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -26,6 +28,8 @@ import java.util.Map;
  */
 @Service
 public class DroolsEvalService {
+
+    private static final Logger log = LoggerFactory.getLogger(DroolsEvalService.class);
 
     private final RuleMapper ruleMapper;
     private final ObjectMapper om = new ObjectMapper();
@@ -63,6 +67,7 @@ public class DroolsEvalService {
 
     /** 对一批事实执行指定场景的已发布规则（场景隔离） */
     public List<RuleHit> eval(List<Map<String, Object>> facts, String scenario) {
+        long start = System.currentTimeMillis();
         List<RuleHit> hits = new ArrayList<>();
         if (facts == null || facts.isEmpty()) {
             return hits;
@@ -73,6 +78,7 @@ public class DroolsEvalService {
             try {
                 conds = om.readValue(r.getDsl(), new TypeReference<List<Map<String, Object>>>() {});
             } catch (Exception e) {
+                log.error("rule dsl parse failed code={} scenario={}", r.getCode(), scenario, e);
                 throw new IllegalStateException("规则 " + r.getCode() + " DSL解析失败: " + e.getMessage());
             }
             for (int i = 0; i < facts.size(); i++) {
@@ -81,6 +87,8 @@ public class DroolsEvalService {
                 }
             }
         }
+        log.debug("rule eval completed scenario={} facts={} rules={} hits={} cost={}ms",
+                scenario, facts.size(), rules.size(), hits.size(), System.currentTimeMillis() - start);
         return hits;
     }
 

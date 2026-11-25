@@ -12,6 +12,8 @@ import com.pcmvp.audit.mapper.InspectionFindingMapper;
 import com.pcmvp.audit.mapper.InspectionRunMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +34,7 @@ import java.util.Set;
 @Service
 public class InspectionService {
 
+    private static final Logger log = LoggerFactory.getLogger(InspectionService.class);
     private static final Set<String> SCOPES = Set.of("all", "asset", "guarantee", "lease");
 
     private final PrecheckService assetPrecheck;
@@ -60,10 +63,12 @@ public class InspectionService {
 
     @Transactional
     public Map<String, Object> run(String scenario) {
+        long start = System.currentTimeMillis();
         String scope = scenario == null || scenario.isBlank() ? "all" : scenario;
         if (!SCOPES.contains(scope)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "场景仅支持 all/asset/guarantee/lease");
         }
+        log.info("inspection start scope={}", scope);
         List<InspectionFinding> rows = new ArrayList<>();
         int newRisks = 0;
         if ("all".equals(scope) || "asset".equals(scope)) {
@@ -98,6 +103,8 @@ public class InspectionService {
         }
         chain.append("INSP-" + run.getId(), "INSPECTION", "scan", String.valueOf(run.getId()),
                 Map.of("scenario", scope, "scanned", rows.size(), "hitDecls", red + yellow, "newRisks", newRisks));
+        log.info("inspection completed runId={} scope={} scanned={} red={} yellow={} pass={} newRisks={} cost={}ms",
+                run.getId(), scope, rows.size(), red, yellow, pass, newRisks, System.currentTimeMillis() - start);
         return detail(run.getId());
     }
 
@@ -167,6 +174,7 @@ public class InspectionService {
         try {
             row.setFormSnapshot(om.writeValueAsString(form));
         } catch (Exception e) {
+            log.warn("serialize inspection form failed scenario={} declNo={}", scenario, declNo, e);
             row.setFormSnapshot("{}");
         }
         return row;
@@ -187,6 +195,7 @@ public class InspectionService {
         try {
             return om.readValue(json == null ? "null" : json, type);
         } catch (Exception e) {
+            log.warn("parse inspection json failed", e);
             return null;
         }
     }

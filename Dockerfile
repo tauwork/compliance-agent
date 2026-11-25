@@ -14,5 +14,8 @@ RUN mvn -q -DskipTests package
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /build/app/target/app-1.0.0-M1.jar app.jar
+# 日志同时写 stdout（docker logs 可采集）与 /app/logs；需要持久化时挂载该目录
+ENV LOG_PATH=/app/logs
+RUN mkdir -p /app/logs
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

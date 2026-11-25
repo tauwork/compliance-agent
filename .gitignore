@@ -1,6 +1,10 @@
 target/
 web/node_modules/
 web/dist/
+logs/
 .env
 .DS_Store
 *.class
+
+# 预审 skill 的个人服务地址配置（模板 config.example.json 仍进 git）
+.workbuddy/pcm-config.json

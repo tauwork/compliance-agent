@@ -13,6 +13,8 @@ import com.pcmvp.remediation.domain.Ticket;
 import com.pcmvp.remediation.mapper.TicketMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,8 @@ import java.util.Map;
  */
 @Service
 public class AnalyzeService {
+
+    private static final Logger log = LoggerFactory.getLogger(AnalyzeService.class);
 
     private final AgentAnalysisMapper analysisMapper;
     private final RiskEventMapper riskMapper;
@@ -51,6 +55,7 @@ public class AnalyzeService {
     /** 归因分析（至人工门禁）：产出结论与建议，事件置analyzing */
     @Transactional
     public AgentAnalysis analyze(Long riskEventId) {
+        long start = System.currentTimeMillis();
         RiskEvent e = riskMapper.selectById(riskEventId);
         if (e == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "风险事件不存在");
 
@@ -70,7 +75,8 @@ public class AnalyzeService {
                     + "格式：归因：…\n建议：…";
             try {
                 llmOut = llm.chat("analyze", "你是国企合规风控专家，语言精炼、面向管理层汇报。", prompt);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.warn("llm analyze failed riskEventId={} fallback=demo", riskEventId, ex);
                 llmOut = null;
             }
         }
@@ -100,6 +106,8 @@ public class AnalyzeService {
         riskMapper.updateById(e);
         chain.append(e.getEventRef(), "AGENT_ANALYZE", "analyze", String.valueOf(riskEventId),
                 Map.of("model", model));
+        log.info("ai analyze completed riskEventId={} analysisId={} model={} cost={}ms",
+                riskEventId, a.getId(), model, System.currentTimeMillis() - start);
         return a;
     }
 
@@ -134,6 +142,7 @@ public class AnalyzeService {
             e.setStatus("new");
             riskMapper.updateById(e);
         }
+        log.info("ai analyze gate analysisId={} approved={} ticketId={}", analysisId, approved, ticketId);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("analysisId", analysisId);
         out.put("approved", approved);
