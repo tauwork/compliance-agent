@@ -25,6 +25,7 @@ import java.util.Map;
 /**
  * 对话式合规助手（M3）：条款级问答，答案溯源到原文条号。
  * 检索：MySQL关键词召回（LIKE，MVP简化RAG；向量化进二期）。
+ * 召回串以本轮问题为主，仅当本轮零命中时才拼上一轮问题兜底，避免历史覆盖新问题。
  * 生成：DeepSeek可用→基于召回条款组织回答；降级→直接返回条款原文（保证可溯源）。
  * 历史会话：按用户隔离，追问时把最近几轮对话（脱敏）拼进提示词理解指代。
  */
@@ -84,16 +85,18 @@ public class ChatService {
         List<AgentMessage> past = history.recent(conv.getId(), RECENT_TURNS);
         history.addUser(conv.getId(), q);
 
-        // 3. 召回：有历史时用「最近一条用户问题 + 当前问题」拼接，避免追问召回不到
-        String recallQuery = q;
-        for (int i = past.size() - 1; i >= 0; i--) {
-            if ("user".equals(past.get(i).getRole())) {
-                recallQuery = past.get(i).getContent() + " " + q;
-                break;
+        // 3. 召回：当前问题优先；仅当其零命中时，才用上一轮问题兜底（应对「那它的有效期呢」这类指代）。
+        // 历史前置拼接会让关键词/2-gram 从历史开头取字，导致本轮新问题被挤出检索串而失效。
+        List<Clause> hits = recall(q);
+        List<PolicyQa> qaHits = recallQa(q);
+        if (hits.isEmpty() && qaHits.isEmpty()) {
+            String prev = lastUserQuestion(past);
+            if (!prev.isEmpty()) {
+                String merged = prev + " " + q;
+                hits = recall(merged);
+                qaHits = recallQa(merged);
             }
         }
-        List<Clause> hits = recall(recallQuery);
-        List<PolicyQa> qaHits = recallQa(recallQuery);
 
         List<Map<String, String>> sources = new ArrayList<>();
         StringBuilder ctx = new StringBuilder();
@@ -190,6 +193,18 @@ public class ChatService {
         }
         if (lines.isEmpty()) return "";
         return "对话历史：\n" + String.join("\n", lines) + "\n\n";
+    }
+
+    /** 最近一条用户提问（用于当前问题零命中时的追问兜底）；没有则返回空串 */
+    private String lastUserQuestion(List<AgentMessage> past) {
+        if (past == null) return "";
+        for (int i = past.size() - 1; i >= 0; i--) {
+            if ("user".equals(past.get(i).getRole())) {
+                String c = past.get(i).getContent();
+                return c == null ? "" : c.trim();
+            }
+        }
+        return "";
     }
 
     private String toJson(List<Map<String, String>> sources) {
