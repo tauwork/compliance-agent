@@ -98,6 +98,23 @@ public class DecomposeService {
 
         // ① 全文结构化（确定性）
         List<Clause> clauses = structuring(p);
+        // 0 条不是异常，而是“编号体例未被识别”（纯表格、一、（一）、无条号通知等）。
+        // 早退：既避免空集合 IN () 触发 SQL 语法错误，也给调用方一个可读结果。
+        if (clauses.isEmpty()) {
+            p.setStatus("draft"); // 没切出条款，不能标记为已拆解
+            policyMapper.updateById(p);
+            log.warn("policy decompose skipped: no clause recognized policyId={} chars={}",
+                    policyId, p.getSourceText().length());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("policyId", policyId);
+            out.put("mode", "skipped");
+            out.put("clauses", 0);
+            out.put("obligations", 0);
+            out.put("ruleDrafts", 0);
+            out.put("message", "未识别到条款：全文没有匹配到「第X条」等编号，暂无法生成条款与规则。"
+                    + "支持第1条/第 1 条/第一条等写法，请检查编号体例或调整文本后重试。");
+            return out;
+        }
         // ②+③+④ 要素抽取/义务/控制点（LLM优先，降级启发式）
         String mode = "deepseek";
         boolean llmOk = false;

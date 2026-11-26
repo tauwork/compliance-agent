@@ -174,7 +174,11 @@ async function runDecompose() {
     const r = await decompose(id())
     rules.value = await getPolicyRules(id())
     policy.value = await getPolicy(id())
-    ElMessage.success(`拆解完成（${r.mode === 'deepseek' ? 'DeepSeek' : '降级模式'}）：规则草稿 ${r.ruleDrafts} 条`)
+    if (r.clauses === 0) {
+      ElMessage.warning(r.message || '未识别到条款，请检查编号体例')
+    } else {
+      ElMessage.success(`拆解完成（${r.mode === 'deepseek' ? 'DeepSeek' : '降级模式'}）：规则草稿 ${r.ruleDrafts} 条`)
+    }
     tab.value = 'rules'
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '拆解失败')

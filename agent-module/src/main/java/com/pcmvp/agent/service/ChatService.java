@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 对话式合规助手（M3）：条款级问答，答案溯源到原文条号。
@@ -237,17 +238,21 @@ public class ChatService {
                 keys.add(q.substring(i, i + 2));
             }
         }
-        Map<Clause, Integer> score = new LinkedHashMap<>();
+        // 按 id 聚合：每次查询返回的是新对象，若直接用对象做 key，同一条多次命中不会累加。
+        Map<Long, Clause> found = new LinkedHashMap<>();
+        Map<Long, Integer> score = new LinkedHashMap<>();
         for (String k : keys) {
             for (Clause c : clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
                     .like(Clause::getContent, k).last("LIMIT 20"))) {
-                score.merge(c, 1, Integer::sum);
+                found.putIfAbsent(c.getId(), c);
+                score.merge(c.getId(), 1, Integer::sum);
             }
         }
         return score.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
                 .limit(5)
-                .map(Map.Entry::getKey)
+                .map(e -> found.get(e.getKey()))
+                .filter(Objects::nonNull)
                 .toList();
     }
 
@@ -257,17 +262,20 @@ public class ChatService {
             if (q.contains(w)) keys.add(w);
         }
         if (keys.isEmpty() && q.length() >= 2) keys.add(q.substring(0, Math.min(4, q.length())));
-        Map<PolicyQa, Integer> score = new LinkedHashMap<>();
+        Map<Long, PolicyQa> found = new LinkedHashMap<>();
+        Map<Long, Integer> score = new LinkedHashMap<>();
         for (String k : keys) {
             for (PolicyQa qa : qaMapper.selectList(new LambdaQueryWrapper<PolicyQa>()
                     .like(PolicyQa::getQuestion, k).or().like(PolicyQa::getAnswer, k).last("LIMIT 10"))) {
-                score.merge(qa, 1, Integer::sum);
+                found.putIfAbsent(qa.getId(), qa);
+                score.merge(qa.getId(), 1, Integer::sum);
             }
         }
         return score.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
                 .limit(3)
-                .map(Map.Entry::getKey)
+                .map(e -> found.get(e.getKey()))
+                .filter(Objects::nonNull)
                 .toList();
     }
 }
