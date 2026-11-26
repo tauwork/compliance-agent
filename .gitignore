@@ -2,6 +2,10 @@ target/
 web/node_modules/
 web/dist/
 logs/
+policy-files/
+policy-files-check/
+backups/
+/dist/
 .env
 .DS_Store
 *.class

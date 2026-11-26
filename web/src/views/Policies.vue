@@ -24,7 +24,7 @@
           <el-radio-button value="expired">过期政策</el-radio-button>
           <el-radio-button value="all">全部</el-radio-button>
         </el-radio-group>
-        <el-button type="primary" @click="dlg = true">＋ 上传政策文本</el-button>
+        <el-button type="primary" @click="openDialog">＋ 上传政策</el-button>
       </div>
 
       <el-empty v-if="!policies.length" description="这个子库下没有符合条件的政策" />
@@ -41,21 +41,111 @@
       </el-card>
     </div>
 
-    <el-dialog v-model="dlg" title="上传政策文本" width="640px">
-      <el-form label-width="90px">
-        <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
-        <el-form-item label="政策标题"><el-input v-model="form.title" /></el-form-item>
-        <el-form-item label="文号"><el-input v-model="form.docNo" placeholder="如：演示〔2026〕3号" /></el-form-item>
-        <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
-        <el-form-item label="生效日期"><el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
-        <el-form-item label="失效日期"><el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" /></el-form-item>
-        <el-form-item label="政策全文">
-          <el-input v-model="form.sourceText" type="textarea" :rows="8" placeholder="粘贴政策全文。入库后按条款自动分片，规则仍通过「发起拆解」生成。" />
-        </el-form-item>
-      </el-form>
+    <el-dialog v-model="dlg" :title="step === 1 ? '上传政策' : '解析预览与校对'" width="820px" @closed="onDialogClosed">
+      <template v-if="step === 1">
+        <el-alert v-if="pending.length" type="info" :closable="false" show-icon style="margin-bottom: 12px"
+                  :title="`有 ${pending.length} 份上次未完成的上传`">
+          <el-button link type="primary" @click="resume(pending[0].fileId)">继续处理：{{ pending[0].title }}</el-button>
+        </el-alert>
+        <el-tabs v-model="mode">
+          <el-tab-pane label="上传文件" name="file">
+            <el-upload drag :auto-upload="false" :limit="1" :file-list="fileList"
+                       accept=".pdf,.docx,.md,.txt"
+                       :on-change="onPick" :on-remove="onRemove" :on-exceed="onExceed">
+              <div class="up-t">把 PDF / Word / md / txt 拖到这里，或点击选择</div>
+              <div class="up-d">支持带文本层的 PDF、.docx、.md、.txt。扫描件、扫描图片及含扫描页的 PDF 暂不支持，请把正文复制后用「粘贴全文」录入。单个文件 ≤ 50MB。</div>
+            </el-upload>
+          </el-tab-pane>
+          <el-tab-pane label="粘贴全文" name="paste">
+            <el-form label-width="90px">
+              <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
+              <el-form-item label="政策标题"><el-input v-model="form.title" /></el-form-item>
+              <el-form-item label="文号"><el-input v-model="form.docNo" placeholder="如：演示〔2026〕3号" /></el-form-item>
+              <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
+              <el-form-item label="生效日期"><el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
+              <el-form-item label="失效日期"><el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" /></el-form-item>
+              <el-form-item label="政策全文">
+                <el-input v-model="form.sourceText" type="textarea" :rows="8" placeholder="粘贴政策全文。入库后按条款自动分片，规则仍通过「发起拆解」生成。" />
+              </el-form-item>
+            </el-form>
+          </el-tab-pane>
+        </el-tabs>
+        <el-form v-if="mode === 'file'" label-width="90px" style="margin-top: 12px">
+          <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
+          <el-form-item label="政策标题"><el-input v-model="form.title" placeholder="留空则取文件名" /></el-form-item>
+          <el-form-item label="文号"><el-input v-model="form.docNo" placeholder="留空则尝试从正文提取" /></el-form-item>
+          <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
+          <el-form-item label="生效日期"><el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
+          <el-form-item label="失效日期"><el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" /></el-form-item>
+        </el-form>
+      </template>
+
+      <template v-else>
+        <div class="ingest-bar">
+          <el-tag :type="parseTagType(ingest.parseStatus)" size="small">{{ parseTagText(ingest.parseStatus) }}</el-tag>
+          <span class="meta">{{ ingest.sourceType?.toUpperCase() }} · {{ ingest.pageCount ? ingest.pageCount + ' 页 · ' : '' }}{{ ingest.charCount || 0 }} 字</span>
+          <el-tag v-if="ingest.clauseHintRatio != null" size="small" :type="ratioType">
+            条款号命中率 {{ Math.round(ingest.clauseHintRatio * 100) }}%
+          </el-tag>
+          <el-tag v-if="ingest.ocrState && ingest.ocrState !== 'none'" size="small" type="info">
+            OCR {{ ocrStateText }}
+          </el-tag>
+          <el-tag v-if="ingest.ocrConfidence != null" size="small" type="info">
+            置信度 {{ Math.round(ingest.ocrConfidence * 100) }}%
+          </el-tag>
+        </div>
+        <div v-if="ocrBusy" class="ocr-box">
+          <el-progress :percentage="ocrPercent" :stroke-width="10" :show-text="false" />
+          <div class="hint">
+            {{ ingest.message || 'OCR 识别中' }}（{{ ingest.ocrPagesDone || 0 }} / {{ ingest.ocrPagesTotal || 0 }} 页）。
+            识别期间不能编辑正文，可随时「放弃」。
+          </div>
+        </div>
+        <el-alert v-if="ingest.message && ingest.parseStatus !== 'failed' && ingest.parseStatus !== 'unsupported'" :title="ingest.message" type="warning" :closable="false" show-icon style="margin-bottom: 10px" />
+        <el-alert v-if="ingest.parseStatus === 'unsupported'" :title="ingest.errorMessage || '暂不支持该文件'" type="warning" :closable="false" show-icon />
+        <el-alert v-else-if="ingest.parseStatus === 'failed'" :title="ingest.errorMessage || '解析失败'" type="error" :closable="false" show-icon />
+        <div v-else class="ingest-main">
+          <div class="ingest-left">
+            <el-input v-model="draft.text" type="textarea" :rows="16" :readonly="ocrBusy"
+                      :placeholder="ocrBusy ? 'OCR 识别中，完成后可在此校对' : '解析出的全文，可直接修改'" />
+            <div class="hint">共 {{ (draft.text || '').length }} 字。改写文本会使页码锚点失效，确认后将按最终文本重新分片。</div>
+          </div>
+          <div v-if="pageSrc" class="ingest-right">
+            <el-image :src="pageSrc" fit="contain" class="page-img" />
+            <div class="page-nav">
+              <el-button size="small" :disabled="pageNo <= 1" @click="pageNo--">上一页</el-button>
+              <span>{{ pageNo }} / {{ ingest.pageCount }}</span>
+              <el-button size="small" :disabled="pageNo >= ingest.pageCount" @click="pageNo++">下一页</el-button>
+            </div>
+          </div>
+        </div>
+        <el-form v-if="ingest.parseStatus !== 'failed' && ingest.parseStatus !== 'unsupported'" label-width="90px" style="margin-top: 12px">
+          <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
+          <el-form-item label="政策标题"><el-input v-model="draft.title" /></el-form-item>
+          <el-form-item label="文号"><el-input v-model="draft.docNo" /></el-form-item>
+          <el-form-item label="发文机关"><el-input v-model="draft.issuer" /></el-form-item>
+        </el-form>
+      </template>
+
       <template #footer>
         <el-button @click="dlg = false">取消</el-button>
-        <el-button type="primary" @click="upload">上传并入库</el-button>
+        <el-button v-if="step === 1 && mode === 'paste'" type="primary" @click="upload">上传并入库</el-button>
+        <el-button v-else-if="step === 1" type="primary" :disabled="!picked" :loading="busy" @click="doIngest">解析文件</el-button>
+        <template v-else>
+          <template v-if="ingest.parseStatus === 'unsupported'">
+            <el-button :loading="busy" @click="doAbandon">放弃</el-button>
+            <el-button type="primary" @click="switchToPaste">改为粘贴全文</el-button>
+          </template>
+          <template v-else-if="ingest.parseStatus === 'failed'">
+            <el-button :loading="busy" @click="doReparse">重新解析</el-button>
+            <el-button :loading="busy" @click="doStartOcr">重试 OCR</el-button>
+            <el-button type="primary" @click="switchToPaste">改为粘贴全文</el-button>
+          </template>
+          <template v-else>
+            <el-button :loading="busy" @click="doAbandon">放弃</el-button>
+            <el-button type="primary" :loading="busy" :disabled="ocrBusy" @click="doConfirm">确认入库</el-button>
+          </template>
+        </template>
       </template>
     </el-dialog>
 
@@ -86,10 +176,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { createCategory, createLibrary, createPolicy, getPolicies, getPolicyTree } from '../api'
+import { createCategory, createLibrary, createPolicy, getPolicies, getPolicyTree,
+         ingestPolicy, getIngest, saveIngestText, confirmIngest, abandonIngest, getPendingIngests,
+         reparseIngest, startIngestOcr } from '../api'
 import { session } from '../session'
 
 const router = useRouter()
@@ -106,12 +198,45 @@ const catName = ref('')
 const libForm = ref({ categoryId: null, name: '', description: '' })
 const form = ref({ title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' })
 
+// 文件摄取：step 1 选文件/粘贴，step 2 预览校对。fileId 是草稿，确认后才生成 policy
+const mode = ref('file')
+const step = ref(1)
+const fileList = ref([])
+const picked = ref(null)
+const busy = ref(false)
+const ingest = ref({})
+const draft = ref({ text: '', title: '', docNo: '', issuer: '' })
+const pageNo = ref(1)
+const pending = ref([])
+
+const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
+  ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
+  : '')
+const ratioType = computed(() => (ingest.value.clauseHintRatio ?? 1) >= 0.8 ? 'success' : 'warning')
+
+// OCR 是异步的：queued/running 时禁用编辑与确认，轮询 detail 直到 done/failed
+const ocrBusy = computed(() => ['queued', 'running'].includes(ingest.value.ocrState))
+const ocrPercent = computed(() => {
+  const total = ingest.value.ocrPagesTotal || 0
+  const done = ingest.value.ocrPagesDone || 0
+  return total ? Math.min(99, Math.round(done * 100 / total)) : 0
+})
+const ocrStateText = computed(() => ({
+  queued: '排队中', running: '识别中', done: '已识别', failed: '识别失败'
+}[ingest.value.ocrState] || ''))
+let pollTimer = null
+
+const parseTagText = (s) => ({ ready: '可直接确认', needs_review: '需校对', failed: '解析失败', unsupported: '暂不支持', parsing: '解析中', confirmed: '已入库' }[s] || s || '')
+const parseTagType = (s) => s === 'ready' ? 'success' : s === 'failed' ? 'danger' : (s === 'needs_review' || s === 'unsupported') ? 'warning' : 'info'
+
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '子库'}`)
 const visibleTree = computed(() => tree.value
   .map(c => ({ ...c, libraries: (c.libraries || []).filter(lib => session.libraryIds.includes(lib.id)) }))
   .filter(c => c.libraries.length))
 
 onMounted(loadTree)
+// 路由离开时组件卸载，OCR 轮询必须停：否则定时器继续每 2s 打接口，用户看到"页面已走、请求还在"
+onUnmounted(stopPolling)
 watch(() => session.libraryIds.join(','), () => reconcile())
 
 async function loadTree() {
@@ -153,6 +278,206 @@ async function upload() {
   ElMessage.success(`已入库并完成分片：${p.title}`)
   router.push(`/policies/${p.id}`)
 }
+
+// ---------------- 文件摄取 ----------------
+
+function openDialog() {
+  step.value = 1
+  mode.value = 'file'
+  loadPending()
+  dlg.value = true
+}
+
+async function loadPending() {
+  if (!libraryId.value) {
+    pending.value = []
+    return
+  }
+  try {
+    pending.value = await getPendingIngests(libraryId.value)
+  } catch {
+    pending.value = []
+  }
+}
+
+function onPick(f) {
+  picked.value = f.raw
+  fileList.value = [f]
+}
+
+function onRemove() {
+  picked.value = null
+  fileList.value = []
+}
+
+function onExceed() {
+  ElMessage.warning('一次只能上传一个文件，请先移除已选文件')
+}
+
+async function doIngest() {
+  if (!picked.value) return
+  busy.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', picked.value)
+    if (libraryId.value) fd.append('libraryId', libraryId.value)
+    ;['title', 'docNo', 'issuer', 'effectDate', 'expireDate'].forEach(k => {
+      if (form.value[k]) fd.append(k, form.value[k])
+    })
+    const res = await ingestPolicy(fd)
+    enterPreview(res)
+    if (res.parseStatus === 'failed') ElMessage.error(res.message || '解析失败')
+    else if (res.parseStatus === 'unsupported') ElMessage.warning(res.message || '该文件暂不支持导入')
+  } catch (e) {
+    const status = e?.response?.status
+    const data = e?.response?.data
+    if (status === 409 && data?.policyId) {
+      ElMessage.warning(`${data.message}（政策 ID=${data.policyId}）`)
+      dlg.value = false
+      await loadTree()
+      await loadPolicies()
+      router.push(`/policies/${data.policyId}`)
+      return
+    }
+    ElMessage.error(data?.message || '上传失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+function enterPreview(res) {
+  ingest.value = res
+  draft.value = { text: res.text || '', title: res.title || '', docNo: res.docNo || '', issuer: res.issuer || '' }
+  pageNo.value = 1
+  step.value = 2
+  startPolling()
+}
+
+function startPolling() {
+  stopPolling()
+  if (!ocrBusy.value) return
+  pollTimer = setInterval(refreshIngest, 2000)
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+async function refreshIngest() {
+  if (!ingest.value.fileId) { stopPolling(); return }
+  try {
+    const res = await getIngest(ingest.value.fileId)
+    const busy = ['queued', 'running'].includes(res.ocrState)
+    ingest.value = res
+    if (busy) return
+    stopPolling()
+    if (res.parseStatus === 'failed') {
+      ElMessage.error(res.errorMessage || 'OCR 识别失败')
+      return
+    }
+    // 识别期间输入框只读，这里覆盖正文不会丢掉人工修改
+    draft.value.text = res.text || ''
+    if (res.ocrMessage) ElMessage.warning(res.ocrMessage)
+    else ElMessage.success('OCR 识别完成，可校对后确认')
+  } catch (e) {
+    stopPolling()
+    ElMessage.error(e?.response?.data?.message || '获取识别进度失败')
+  }
+}
+
+async function doStartOcr() {
+  busy.value = true
+  try {
+    const res = await startIngestOcr(ingest.value.fileId)
+    ingest.value = res
+    startPolling()
+    if (!ocrBusy.value) ElMessage.info('文件无需 OCR 或已完成识别')
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || 'OCR 启动失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function resume(fileId) {
+  try {
+    enterPreview(await getIngest(fileId))
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '打开草稿失败')
+  }
+}
+
+async function doReparse() {
+  busy.value = true
+  try {
+    enterPreview(await reparseIngest(ingest.value.fileId))
+    ElMessage.success('已按当前解析器重新解析')
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '重新解析失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function switchToPaste() {
+  try {
+    await abandonIngest(ingest.value.fileId)
+  } catch {
+    /* 草稿可能已被清理，不影响后续粘贴入库 */
+  }
+  form.value.sourceText = draft.value.text || ''
+  form.value.title = draft.value.title || form.value.title
+  step.value = 1
+  mode.value = 'paste'
+}
+
+async function doAbandon() {
+  busy.value = true
+  try {
+    await abandonIngest(ingest.value.fileId)
+    dlg.value = false
+    ElMessage.info('已放弃本次上传')
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '放弃失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function doConfirm() {
+  busy.value = true
+  try {
+    await saveIngestText(ingest.value.fileId, {
+      text: draft.value.text,
+      title: draft.value.title,
+      docNo: draft.value.docNo,
+      issuer: draft.value.issuer
+    })
+    const res = await confirmIngest(ingest.value.fileId)
+    dlg.value = false
+    await loadTree()
+    await loadPolicies()
+    ElMessage.success(`已入库并完成分片：${res.chunks} 片`)
+    router.push(`/policies/${res.policyId}`)
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '确认入库失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+function onDialogClosed() {
+  stopPolling()
+  step.value = 1
+  fileList.value = []
+  picked.value = null
+  ingest.value = {}
+  draft.value = { text: '', title: '', docNo: '', issuer: '' }
+  pageNo.value = 1
+}
 async function addCategory() {
   if (!catName.value.trim()) return
   await createCategory(catName.value.trim())
@@ -193,4 +518,16 @@ const statusText = (s) => s === 'decomposed' ? '已拆解' : s === 'decomposing'
 .fico { width: 42px; height: 42px; border-radius: 8px; background: #eaf2fc; color: #2C75B8;
   display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; flex-shrink: 0; }
 .meta { font-size: 12px; color: #8b99ad; margin-top: 4px; }
+.up-t { font-size: 14px; color: #2b3547; margin-bottom: 6px; }
+.up-d { font-size: 12px; color: #8b99ad; line-height: 1.6; }
+.ingest-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ingest-bar .meta { margin-top: 0; }
+.ocr-box { background: #f5f9ff; border: 1px solid #e2edfb; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
+.ocr-box .hint { margin-top: 6px; }
+.ingest-main { display: flex; gap: 12px; align-items: flex-start; }
+.ingest-left { flex: 1; min-width: 0; }
+.ingest-right { width: 280px; flex: none; }
+.page-img { width: 280px; height: 380px; background: #f5f7fa; border: 1px solid #e6ebf2; border-radius: 6px; }
+.page-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 12px; color: #8b99ad; }
+.hint { font-size: 12px; color: #8b99ad; margin-top: 6px; line-height: 1.6; }
 </style>

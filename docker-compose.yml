@@ -41,6 +41,8 @@ services:
     volumes:
       # 运行日志落宿主目录，容器重建不丢；容器内路径由 Dockerfile 的 LOG_PATH 指定
       - ./logs:/app/logs
+      # 政策原文件与解析草稿：删容器不丢，原页预览仍可用
+      - ./policy-files:/app/policy-files
 
 volumes:
   pcm-mysql-data:

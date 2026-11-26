@@ -65,7 +65,7 @@
                     <div v-for="(s, j) in m.sources" :key="j" class="src-item">
                       <span class="src-idx">{{ j + 1 }}</span>
                       <div class="src-body">
-                        <div class="src-t">《{{ s.policy }}》{{ s.clauseNo }}</div>
+                        <div class="src-t">《{{ s.policy }}》{{ s.clauseNo }}<span v-if="s.page" class="src-p"> · P{{ s.page }}</span></div>
                         <div class="src-c">{{ brief(s.content) }}</div>
                       </div>
                     </div>
@@ -309,6 +309,7 @@ watch(() => session.user?.id, () => {
   color: #6d7d92; font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; }
 .src-body { min-width: 0; }
 .src-t { font-size: 12.5px; color: #2C75B8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-p { color: #9aa7b8; font-weight: 400; }
 .src-c { font-size: 12px; color: #6d7d92; line-height: 1.65; margin-top: 1px; }
 .mode { margin-top: 8px; font-size: 11px; color: #9aa7b8; }
 

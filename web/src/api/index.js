@@ -54,6 +54,16 @@ export const deleteQa = (id, qaId) => http.delete(`/policies/${id}/qas/${qaId}`)
 export const getPolicyRules = (id) => http.get(`/policies/${id}/rules`).then(r => r.data)
 export const decompose = (id) => http.post(`/agent/decompose/${id}`).then(r => r.data)
 
+// 政策多格式摄取：fileId 是草稿，确认后才生成 policy。FormData 不要手设 Content-Type
+export const ingestPolicy = (formData) => http.post('/policies/ingest', formData).then(r => r.data)
+export const getIngest = (fileId) => http.get(`/policies/ingest/${fileId}`).then(r => r.data)
+export const saveIngestText = (fileId, body) => http.put(`/policies/ingest/${fileId}/text`, body).then(r => r.data)
+export const reparseIngest = (fileId) => http.post(`/policies/ingest/${fileId}/reparse`).then(r => r.data)
+export const startIngestOcr = (fileId) => http.post(`/policies/ingest/${fileId}/ocr`).then(r => r.data)
+export const confirmIngest = (fileId) => http.post(`/policies/ingest/${fileId}/confirm`).then(r => r.data)
+export const abandonIngest = (fileId) => http.delete(`/policies/ingest/${fileId}`).then(r => r.data)
+export const getPendingIngests = (libraryId) => http.get('/policies/ingest/pending', { params: { libraryId } }).then(r => r.data)
+
 // 系统管理
 export const getBootstrap = () => http.get('/system/bootstrap').then(r => r.data)
 export const createUser = (body) => http.post('/system/users', body).then(r => r.data)

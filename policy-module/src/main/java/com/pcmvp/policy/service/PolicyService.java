@@ -132,6 +132,18 @@ public class PolicyService {
 
     @Transactional
     public Policy create(Policy p) {
+        Policy saved = insertDraft(p);
+        docService.rebuild(saved.getId());
+        return get(saved.getId());
+    }
+
+    /**
+     * 只插入政策并置 draft，不重建分片。
+     * <p>摄取确认必须走这条：先拿 policyId 回填 policy_source_file.policy_id，
+     * 再统一 rebuild 一次，否则 rebuild 里的锚点服务按 policyId 查不到来源文件，页码会全丢。
+     */
+    @Transactional
+    public Policy insertDraft(Policy p) {
         p.setId(null);
         p.setStatus("draft");
         p.setVersion(p.getVersion() == null ? "v1" : p.getVersion());
@@ -141,8 +153,13 @@ public class PolicyService {
             if (fallback != null) p.setLibraryId(fallback.getId());
         }
         policyMapper.insert(p);
-        docService.rebuild(p.getId());
-        return get(p.getId());
+        return p;
+    }
+
+    /** 摄取确认后重建分片；包一层是为了让调用方不必依赖 PolicyDocService */
+    @Transactional
+    public void rebuildChunks(Long policyId) {
+        docService.rebuild(policyId);
     }
 
     @Transactional

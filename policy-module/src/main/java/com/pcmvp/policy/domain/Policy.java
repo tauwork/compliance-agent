@@ -43,6 +43,12 @@ public class Policy {
 
     private String sourceText;
 
+    /** paste/md/txt/docx/pdf/ocr，粘贴入库为 paste */
+    private String sourceType;
+
+    /** 对应的 policy_source_file.id；粘贴政策为空 */
+    private Long sourceFileId;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

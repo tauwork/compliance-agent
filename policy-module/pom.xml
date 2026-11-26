@@ -23,5 +23,17 @@
       <groupId>com.pcmvp</groupId>
       <artifactId>rule-module</artifactId>
     </dependency>
+    <!-- 政策多格式摄取：docx 解析。Spring Boot BOM 不管 POI 版本，必须显式指定 -->
+    <dependency>
+      <groupId>org.apache.poi</groupId>
+      <artifactId>poi-ooxml</artifactId>
+      <version>5.2.5</version>
+    </dependency>
+    <!-- PDF 文本层抽取与原页渲染。3.x 的入口是 Loader.loadPDF -->
+    <dependency>
+      <groupId>org.apache.pdfbox</groupId>
+      <artifactId>pdfbox</artifactId>
+      <version>3.0.3</version>
+    </dependency>
   </dependencies>
 </project>

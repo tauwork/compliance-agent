@@ -10,6 +10,10 @@ import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ControlPoint;
 import com.pcmvp.policy.domain.Obligation;
 import com.pcmvp.policy.domain.Policy;
+import com.pcmvp.policy.ingest.AnchorIndex;
+import com.pcmvp.policy.ingest.AnchorService;
+import com.pcmvp.policy.ingest.BlockCodec;
+import com.pcmvp.policy.ingest.model.DocLocator;
 import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.ControlPointMapper;
 import com.pcmvp.policy.mapper.ObligationMapper;
@@ -56,11 +60,14 @@ public class DecomposeService {
     private final RuleMapper ruleMapper;
     private final DeepSeekClient llm;
     private final HashChainService chain;
+    private final AnchorService anchors;
+    private final BlockCodec codec;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                             ObligationMapper obligationMapper, ControlPointMapper controlPointMapper,
-                            RuleMapper ruleMapper, DeepSeekClient llm, HashChainService chain) {
+                            RuleMapper ruleMapper, DeepSeekClient llm, HashChainService chain,
+                            AnchorService anchors, BlockCodec codec) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -68,6 +75,8 @@ public class DecomposeService {
         this.ruleMapper = ruleMapper;
         this.llm = llm;
         this.chain = chain;
+        this.anchors = anchors;
+        this.codec = codec;
     }
 
     /** 触发拆解：同步执行五步（MVP演示同步即可，量级小） */
@@ -79,6 +88,8 @@ public class DecomposeService {
         if (p.getSourceText() == null || p.getSourceText().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "政策全文为空，无法拆解");
         }
+        // 服务端门禁：文件来源的政策必须先确认入库，避免脏 OCR 文本直接进确定性规则
+        anchors.requireConfirmed(policyId);
         // 幂等：重复拆解先清旧产物（保留已发布规则）
         clearDecomposeProducts(policyId);
 
@@ -158,11 +169,15 @@ public class DecomposeService {
     private static final Pattern CLAUSE_P = Pattern.compile("(第[一二三四五六七八九十百零]+条)");
 
     List<Clause> structuring(Policy p) {
-        List<Clause> out = new ArrayList<>();
-        String[] parts = CLAUSE_P.split(p.getSourceText());
-        Matcher m = CLAUSE_P.matcher(p.getSourceText());
+        String source = p.getSourceText();
+        String[] parts = CLAUSE_P.split(source);
+        Matcher m = CLAUSE_P.matcher(source);
         List<String> nos = new ArrayList<>();
         while (m.find()) nos.add(m.group(1));
+
+        // 先组装、再定位、最后入库：定位要按条款顺序一次扫完，避免每次重读块索引
+        List<Clause> pending = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
         // parts[0]=前言；nos[i]对应parts[i+1]
         for (int i = 0; i < nos.size(); i++) {
             String content = i + 1 < parts.length ? parts[i + 1].trim() : "";
@@ -174,10 +189,22 @@ public class DecomposeService {
             c.setContent(content);
             c.setClauseType(classifyHeuristic(content));
             c.setRevisedBy("ai");
-            clauseMapper.insert(c);
-            out.add(c);
+            pending.add(c);
+            texts.add(content);
         }
-        return out;
+
+        AnchorIndex index = anchors.load(p.getId());
+        List<DocLocator> locators = index.locateAll(texts);
+        for (int i = 0; i < pending.size(); i++) {
+            Clause c = pending.get(i);
+            DocLocator locator = locators.get(i);
+            if (locator != null) {
+                c.setPageNo(locator.page());
+                c.setLocator(codec.toJson(locator));
+            }
+            clauseMapper.insert(c);
+        }
+        return pending;
     }
 
     private void clearDecomposeProducts(Long policyId) {

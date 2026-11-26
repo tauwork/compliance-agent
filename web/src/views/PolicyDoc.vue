@@ -25,7 +25,10 @@
         <el-card v-for="c in chunks" :key="c.id" shadow="never" class="block">
           <div class="chunk-h">
             <b>#{{ c.seq }} {{ c.heading }}</b>
-            <span>{{ c.charCount }} 字</span>
+            <span>
+              <el-tag v-if="c.pageNo" size="small" type="info" style="margin-right: 6px">P{{ c.pageNo }}</el-tag>
+              {{ c.charCount }} 字
+            </span>
           </div>
           <el-input v-model="c.content" type="textarea" :rows="4" />
           <div class="ops">

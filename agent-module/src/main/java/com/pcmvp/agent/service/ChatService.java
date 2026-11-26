@@ -110,7 +110,8 @@ public class ChatService {
                     new LambdaQueryWrapper<Obligation>().eq(Obligation::getClauseId, c.getId()));
             String policyTitle = p == null ? "" : p.getTitle();
             sources.add(Map.of("clauseNo", c.getClauseNo(), "policy", policyTitle,
-                    "content", c.getContent()));
+                    "content", c.getContent(),
+                    "page", c.getPageNo() == null ? "" : String.valueOf(c.getPageNo())));
             ctx.append("【").append(policyTitle).append(" ").append(c.getClauseNo()).append("】")
                     .append(c.getContent()).append("\n");
             for (Obligation o : obs) {

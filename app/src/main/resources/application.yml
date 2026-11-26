@@ -25,6 +25,23 @@ app:
   log:
     # 运行日志目录；容器内可通过 LOG_PATH 覆盖并挂载持久化卷
     path: ${LOG_PATH:logs}
+  ingest:
+    # 政策多格式摄取。默认值在 IngestProperties 里，这里只列需要运维改的项
+    storage-path: ${INGEST_STORAGE_PATH:policy-files}
+    # OCR 异步识别：默认关闭。配置 endpoint 且 enabled=true 后，扫描件与图片才会入队；
+    # 未配置时扫描件会被明确拒绝，而不是"入库一份缺页的正文"
+    ocr:
+      enabled: ${OCR_ENABLED:false}
+      endpoint: ${OCR_ENDPOINT:}
+      api-key: ${OCR_API_KEY:}
+      file-field: ${OCR_FILE_FIELD:file}
+      text-field: ${OCR_TEXT_FIELD:text}
+      engine: ${OCR_ENGINE:http-ocr}
+      # 200dpi 是中文小字的可用下限；调高更清晰但更慢
+      dpi: ${OCR_DPI:200}
+      timeout-seconds: ${OCR_TIMEOUT_SECONDS:60}
+      max-pages: ${OCR_MAX_PAGES:200}
+      min-confidence: ${OCR_MIN_CONFIDENCE:0.75}
   llm:
     base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
     api-key: ${DEEPSEEK_API_KEY:}

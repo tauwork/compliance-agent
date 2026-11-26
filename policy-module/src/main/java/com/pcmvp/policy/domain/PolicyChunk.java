@@ -31,5 +31,11 @@ public class PolicyChunk {
 
     private Boolean enabled;
 
+    /** 分片起点所在页，仅 pdf/ocr 来源有值 */
+    private Integer pageNo;
+
+    /** JSON 定位，见 DocLocator：kind/page/line/charStart/charEnd */
+    private String locator;
+
     private LocalDateTime createdAt;
 }

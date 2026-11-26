@@ -5,6 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.domain.PolicyChunk;
 import com.pcmvp.policy.domain.PolicyQa;
+import com.pcmvp.policy.ingest.AnchorIndex;
+import com.pcmvp.policy.ingest.AnchorService;
+import com.pcmvp.policy.ingest.BlockCodec;
+import com.pcmvp.policy.ingest.IngestProperties;
+import com.pcmvp.policy.ingest.model.DocLocator;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
@@ -24,6 +29,8 @@ import java.util.regex.Pattern;
 /**
  * 政策文档的分片与问答。分片按「第X条」切开，没有条款号时按段落切。
  * 问答从分片标题和正文生成，人工录入的问答在重新生成时保留。
+ * <p>分片切完会把每片回贴到原文位置（页码/行号），供详情页与问答溯源；
+ * 定位失败只丢锚点，不影响分片本身。
  */
 @Service
 public class PolicyDocService {
@@ -35,11 +42,18 @@ public class PolicyDocService {
     private final PolicyMapper policyMapper;
     private final PolicyChunkMapper chunkMapper;
     private final PolicyQaMapper qaMapper;
+    private final AnchorService anchors;
+    private final BlockCodec codec;
+    private final IngestProperties props;
 
-    public PolicyDocService(PolicyMapper policyMapper, PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper) {
+    public PolicyDocService(PolicyMapper policyMapper, PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
+                            AnchorService anchors, BlockCodec codec, IngestProperties props) {
         this.policyMapper = policyMapper;
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
+        this.anchors = anchors;
+        this.codec = codec;
+        this.props = props;
     }
 
     @Transactional
@@ -60,8 +74,17 @@ public class PolicyDocService {
         qaMapper.update(null, new LambdaUpdateWrapper<PolicyQa>()
                 .eq(PolicyQa::getPolicyId, policyId)
                 .set(PolicyQa::getChunkId, null));
-        int seq = 1;
+
+        // 先切分再限长：PDF 抽出的正文可能整段没有空行，单段能到几十万字（TEXT 只有 64KB）
+        List<String> pieces = new ArrayList<>();
         for (String piece : split(policy.getSourceText())) {
+            pieces.addAll(limitPiece(piece, props.getMaxChunkChars()));
+        }
+
+        AnchorIndex index = anchors.load(policyId);
+        int seq = 1;
+        int anchored = 0;
+        for (String piece : pieces) {
             PolicyChunk chunk = new PolicyChunk();
             chunk.setPolicyId(policyId);
             chunk.setSeq(seq++);
@@ -70,10 +93,17 @@ public class PolicyDocService {
             chunk.setCharCount(piece.length());
             chunk.setEnabled(true);
             chunk.setCreatedAt(LocalDateTime.now());
+            DocLocator locator = index.locate(piece);
+            if (locator != null) {
+                chunk.setPageNo(locator.page());
+                chunk.setLocator(codec.toJson(locator));
+                anchored++;
+            }
             chunkMapper.insert(chunk);
         }
         List<PolicyChunk> rows = listChunks(policyId);
-        log.info("policy chunks rebuilt policyId={} chunks={}", policyId, rows.size());
+        log.info("policy chunks rebuilt policyId={} chunks={} anchored={} sourceType={}",
+                policyId, rows.size(), anchored, policy.getSourceType());
         return rows;
     }
 
@@ -184,7 +214,8 @@ public class PolicyDocService {
         return chunk;
     }
 
-    static List<String> split(String text) {
+    /** 供摄取预览复用：预览里的分块必须与实际入库后的分片同一口径 */
+    public static List<String> split(String text) {
         List<String> segs = new ArrayList<>();
         if (text == null || text.isBlank()) return segs;
         for (String part : CLAUSE_START.split(text)) {
@@ -206,8 +237,42 @@ public class PolicyDocService {
     }
 
     private static String headingOf(String piece) {
+        if (piece == null || piece.isBlank()) {
+            return "分片";
+        }
         String line = piece.lines().findFirst().orElse("分片").trim();
         return line.length() > 80 ? line.substring(0, 80) : line;
+    }
+
+    /**
+     * 单段限长：优先在句号/分号/换行处断开，切点不够靠后就硬切。
+     * 子串仍是原文连续片段，因此对位层照样能定位到页码。
+     */
+    public static List<String> limitPiece(String piece, int max) {
+        if (piece == null || piece.isBlank()) {
+            return List.of();
+        }
+        if (max <= 0 || piece.length() <= max) {
+            return List.of(piece);
+        }
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        while (start < piece.length()) {
+            int end = Math.min(piece.length(), start + max);
+            if (end < piece.length()) {
+                int cut = Math.max(piece.lastIndexOf('。', end),
+                        Math.max(piece.lastIndexOf('；', end), piece.lastIndexOf('\n', end)));
+                if (cut > start + max / 2) {
+                    end = cut + 1;
+                }
+            }
+            String sub = piece.substring(start, end).trim();
+            if (!sub.isEmpty()) {
+                out.add(sub);
+            }
+            start = end;
+        }
+        return out;
     }
 
     private static String themeOf(String heading) {

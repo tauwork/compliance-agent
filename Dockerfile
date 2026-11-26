@@ -16,6 +16,7 @@ WORKDIR /app
 COPY --from=build /build/app/target/app-1.0.0-M1.jar app.jar
 # 日志同时写 stdout（docker logs 可采集）与 /app/logs；需要持久化时挂载该目录
 ENV LOG_PATH=/app/logs
-RUN mkdir -p /app/logs
+# 政策原文件目录：需要挂载到宿主，容器重建后原页预览仍可用
+RUN mkdir -p /app/logs /app/policy-files
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
