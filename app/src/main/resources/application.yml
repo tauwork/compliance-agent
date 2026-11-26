@@ -25,6 +25,11 @@ app:
   log:
     # 运行日志目录；容器内可通过 LOG_PATH 覆盖并挂载持久化卷
     path: ${LOG_PATH:logs}
+  structure:
+    v2:
+      # 结构层开关（B1a）：默认关闭 = 只加表，行为与旧实现一致。
+      # 回填完成并验证通过后再打开，新政策走 clause + policy_chunk 双写。
+      enabled: ${STRUCTURE_V2_ENABLED:false}
   ingest:
     # 政策多格式摄取。默认值在 IngestProperties 里，这里只列需要运维改的项
     storage-path: ${INGEST_STORAGE_PATH:policy-files}

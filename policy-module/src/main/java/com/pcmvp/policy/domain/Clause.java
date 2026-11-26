@@ -23,7 +23,22 @@ public class Clause {
 
     private String clauseNo;
 
+    /** 稳定业务键：policyId:normalizedClauseNo:occurrence，重复条号靠 occurrence 区分 */
+    private String clauseKey;
+
+    /** 条标题，如“豁免情形” */
+    private String title;
+
     private String content;
+
+    /** 章节路径，如“第一章 总则 > 第一节 一般规定” */
+    private String path;
+
+    /** 条款内容 SHA-256，用于判断原文是否变化 */
+    private String contentHash;
+
+    /** active/obsolete：新结构里消失的条款只标失效，不物理删除 */
+    private String status;
 
     private String clauseType;  // duty/forbid/procedure/authorize
 

@@ -8,7 +8,6 @@ import com.pcmvp.policy.domain.PolicyLibrary;
 import com.pcmvp.policy.domain.PolicySourceFile;
 import com.pcmvp.policy.ingest.model.BlockCollector;
 import com.pcmvp.policy.ingest.model.DocBlock;
-import com.pcmvp.policy.ingest.model.DocLocator;
 import com.pcmvp.policy.ingest.model.DocumentParseException;
 import com.pcmvp.policy.ingest.model.ParsedDocument;
 import com.pcmvp.policy.ingest.ocr.OcrEngine;
@@ -17,8 +16,10 @@ import com.pcmvp.policy.ingest.parser.DocumentParser;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicySourceFileMapper;
-import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.policy.service.PolicyService;
+import com.pcmvp.policy.structure.PolicyStructureService;
+import com.pcmvp.policy.structure.model.ChunkUnit;
+import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -69,13 +70,15 @@ public class PolicyIngestService {
     private final OcrEngine ocr;
     private final PolicyOcrWorker ocrWorker;
     private final ObjectProvider<IngestAudit> auditProvider;
+    private final PolicyStructureService structureService;
 
     public PolicyIngestService(PolicySourceFileMapper fileMapper, PolicyChunkMapper chunkMapper,
                                PolicyLibraryMapper libraryMapper, PolicyService policyService,
                                SourceFileStorage storage, FileTypeDetector detector,
                                List<DocumentParser> parsers, BlockCodec codec, IngestProperties props,
                                PdfPageRenderer renderer, OcrEngine ocr,
-                               PolicyOcrWorker ocrWorker, ObjectProvider<IngestAudit> auditProvider) {
+                               PolicyOcrWorker ocrWorker, ObjectProvider<IngestAudit> auditProvider,
+                               PolicyStructureService structureService) {
         this.fileMapper = fileMapper;
         this.chunkMapper = chunkMapper;
         this.libraryMapper = libraryMapper;
@@ -89,6 +92,7 @@ public class PolicyIngestService {
         this.ocr = ocr;
         this.ocrWorker = ocrWorker;
         this.auditProvider = auditProvider;
+        this.structureService = structureService;
     }
 
     // ---------------- 摄取 ----------------
@@ -517,7 +521,11 @@ public class PolicyIngestService {
         m.put("effectDate", row.getDraftEffectDate());
         m.put("expireDate", row.getDraftExpireDate());
         m.put("storageAvailable", row.getStoragePath() != null);
-        m.put("preview", preview(row));
+        PreviewResult preview = preview(row);
+        m.put("preview", preview.items());
+        m.put("previewTotal", preview.total());
+        m.put("structureMode", preview.mode());
+        m.put("previewWarnings", preview.warnings());
         return m;
     }
 
@@ -591,29 +599,34 @@ public class PolicyIngestService {
         return "png";
     }
 
-    /** 预览与实际入库同一口径：split 之后同样要过 limitPiece，否则超长段预览 1 片、入库多片，序号与页码对不上 */
-    private List<Map<String, Object>> preview(PolicySourceFile row) {
+    /**
+     * 预览与实际入库同一口径：都走 PolicyStructureService 的 StructureScanner。
+     * <p>这是 CHUNK-03 的关键——预览如果还按旧 split() 切，用户会看到“预览 X 片、入库 Y 片”。
+     */
+    private PreviewResult preview(PolicySourceFile row) {
         List<Map<String, Object>> out = new ArrayList<>();
-        if (row.getTextContent() == null || row.getTextContent().isBlank()) {
-            return out;
+        String text = row.getTextContent();
+        if (text == null || text.isBlank()) {
+            return new PreviewResult(out, 0, "EMPTY", List.of());
         }
-        AnchorIndex index = AnchorIndex.of(row.getTextContent(), codec.decode(row.getBlocksJson()));
-        int seq = 1;
-        for (String raw : PolicyDocService.split(row.getTextContent())) {
-            for (String piece : PolicyDocService.limitPiece(raw, props.getMaxChunkChars())) {
-                DocLocator locator = index.locate(piece);
-                if (seq <= 8) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("seq", seq);
-                    item.put("heading", headingOf(piece));
-                    item.put("page", locator == null ? null : locator.page());
-                    item.put("chars", piece.length());
-                    out.add(item);
-                }
-                seq++;
-            }
+        List<DocBlock> blocks = codec.decode(row.getBlocksJson());
+        StructuredDocument doc = structureService.buildPreview(text, blocks, row.getId());
+        int limit = Math.min(8, doc.chunks().size());
+        for (int i = 0; i < limit; i++) {
+            ChunkUnit u = doc.chunks().get(i);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("seq", i + 1);
+            item.put("heading", u.heading());
+            item.put("page", u.page() == null ? "" : u.page());
+            item.put("chars", u.charCount());
+            item.put("unitType", u.unitType());
+            out.add(item);
         }
-        return out;
+        return new PreviewResult(out, doc.chunks().size(), doc.structureMode(), doc.warnings());
+    }
+
+    private record PreviewResult(List<Map<String, Object>> items, int total,
+                                 String mode, List<String> warnings) {
     }
 
     /** 人工改写后按行重建块：页码不再可靠（所以留空），行号仍准确 */
@@ -829,14 +842,6 @@ public class PolicyIngestService {
         }
         name = name.trim();
         return truncate(name.isEmpty() ? "未命名政策" : name, 120);
-    }
-
-    private String headingOf(String piece) {
-        if (piece == null || piece.isBlank()) {
-            return "分片";
-        }
-        String line = piece.lines().findFirst().orElse("分片").trim();
-        return line.length() > 80 ? line.substring(0, 80) : line;
     }
 
     private String joinPages(List<Integer> pages) {

@@ -119,6 +119,25 @@
             </div>
           </div>
         </div>
+        <div v-if="ingest.previewTotal != null" class="preview-sum">
+          <div class="preview-head">
+            <el-tag size="small" type="success">结构 {{ modeLabel(ingest.structureMode) }}</el-tag>
+            <span class="hint">
+              共 {{ ingest.previewTotal }} 片<template v-if="(ingest.preview || []).length">，展示前 {{ ingest.preview.length }} 片</template>
+            </span>
+          </div>
+          <el-table v-if="ingest.preview?.length" :data="ingest.preview" size="small" border>
+            <el-table-column prop="seq" label="#" width="52" />
+            <el-table-column label="类型" width="76">
+              <template #default="{ row }">{{ unitLabel(row.unitType) || '条款' }}</template>
+            </el-table-column>
+            <el-table-column prop="heading" label="标题" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="page" label="页" width="60" />
+            <el-table-column prop="chars" label="字数" width="70" />
+          </el-table>
+          <el-alert v-if="ingest.previewWarnings?.length" :title="ingest.previewWarnings.join('；')"
+                    type="warning" :closable="false" show-icon style="margin-top: 8px" />
+        </div>
         <el-form v-if="ingest.parseStatus !== 'failed' && ingest.parseStatus !== 'unsupported'" label-width="90px" style="margin-top: 12px">
           <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
           <el-form-item label="政策标题"><el-input v-model="draft.title" /></el-form-item>
@@ -208,11 +227,19 @@ const ingest = ref({})
 const draft = ref({ text: '', title: '', docNo: '', issuer: '' })
 const pageNo = ref(1)
 const pending = ref([])
-
 const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
   ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
   : '')
 const ratioType = computed(() => (ingest.value.clauseHintRatio ?? 1) >= 0.8 ? 'success' : 'warning')
+
+const UNIT_LABEL = { chapter: '章', section: '节', table: '表格', preamble: '前言', paragraph: '段落', clause: '条款' }
+const MODE_LABEL = { ARTICLE: '按条', ITEM: '按项', PARAGRAPH: '按段', FALLBACK: '兜底', EMPTY: '空文档' }
+function unitLabel(t) {
+  return UNIT_LABEL[t] || t
+}
+function modeLabel(m) {
+  return MODE_LABEL[m] || m || '—'
+}
 
 // OCR 是异步的：queued/running 时禁用编辑与确认，轮询 detail 直到 done/failed
 const ocrBusy = computed(() => ['queued', 'running'].includes(ingest.value.ocrState))
@@ -527,6 +554,9 @@ const statusText = (s) => s === 'decomposed' ? '已拆解' : s === 'decomposing'
 .ingest-main { display: flex; gap: 12px; align-items: flex-start; }
 .ingest-left { flex: 1; min-width: 0; }
 .ingest-right { width: 280px; flex: none; }
+.preview-sum { margin-top: 12px; }
+.preview-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.preview-head .hint { margin-top: 0; }
 .page-img { width: 280px; height: 380px; background: #f5f7fa; border: 1px solid #e6ebf2; border-radius: 6px; }
 .page-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 12px; color: #8b99ad; }
 .hint { font-size: 12px; color: #8b99ad; margin-top: 6px; line-height: 1.6; }

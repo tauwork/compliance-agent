@@ -17,7 +17,7 @@ services:
     volumes:
       - pcm-mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123456"]
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123456" ]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -36,6 +36,7 @@ services:
       MYSQL_PASSWORD: pcm123456
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       TZ: Asia/Shanghai
+      STRUCTURE_V2_ENABLED: "true"
     ports:
       - "8080:8080"
     volumes:

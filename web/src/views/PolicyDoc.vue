@@ -19,17 +19,20 @@
     <el-tabs v-model="tab">
       <el-tab-pane :label="`分片 ${chunks.length}`" name="chunks">
         <div class="bar">
-          <span class="hint">按「第X条」切开。改完点保存，重新分片会覆盖现有切片。</span>
+          <span class="hint">条款与分片由同一份结构生成。人工改过的分片会标记「人工修订」，重新分片时保留内容。</span>
           <el-button size="small" :loading="busy" @click="rebuild">重新分片</el-button>
         </div>
         <el-card v-for="c in chunks" :key="c.id" shadow="never" class="block">
           <div class="chunk-h">
-            <b>#{{ c.seq }} {{ c.heading }}</b>
+            <b>#{{ c.seq }} {{ chunkLabel(c) }}</b>
             <span>
+              <el-tag v-if="c.revisedBy === 'human'" size="small" type="warning" style="margin-right: 6px">人工修订</el-tag>
+              <el-tag v-if="c.unitType && c.unitType !== 'clause'" size="small" type="info" style="margin-right: 6px">{{ unitLabel(c.unitType) }}</el-tag>
               <el-tag v-if="c.pageNo" size="small" type="info" style="margin-right: 6px">P{{ c.pageNo }}</el-tag>
               {{ c.charCount }} 字
             </span>
           </div>
+          <div v-if="c.path" class="path">{{ c.path }}</div>
           <el-input v-model="c.content" type="textarea" :rows="4" />
           <div class="ops">
             <el-button size="small" type="primary" @click="save(c)">保存</el-button>
@@ -113,6 +116,24 @@ const qaForm = ref({ question: '', answer: '' })
 
 const id = () => route.params.id
 
+const UNIT_LABEL = { chapter: '章', section: '节', table: '表格', preamble: '前言', paragraph: '段落', clause: '条款' }
+function unitLabel(t) {
+  return UNIT_LABEL[t] || t
+}
+// 分片头：条款片显示“第X条 · 第n部分”；章节/表格等非条款片显示类型
+function chunkLabel(c) {
+  if (c.unitType && c.unitType !== 'clause') {
+    return `${unitLabel(c.unitType)} · ${c.heading || ''}`
+  }
+  if (c.partNo) {
+    const m = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条/.exec(c.heading || '')
+    const t = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条\s*[（(]([^）)]+)[）)]/.exec(c.heading || '')
+    const no = m ? m[0] : (c.heading || '条款')
+    return t ? `${no} · 第${c.partNo}部分 · ${t[1]}` : `${no} · 第${c.partNo}部分`
+  }
+  return c.heading
+}
+
 onMounted(load)
 async function load() {
   denied.value = false
@@ -133,12 +154,15 @@ async function saveExpire() {
 }
 async function rebuild() {
   try {
-    await ElMessageBox.confirm('重新分片会覆盖当前切片，已关联的问答会断开分片。', '重新分片')
+    await ElMessageBox.confirm('重新分片会按原文重算结构：人工修订的分片内容保留，其余分片按新结构更新，已失效的分片不再展示。', '重新分片')
   } catch { return }
   busy.value = true
   try {
     chunks.value = await rebuildChunks(id())
-    ElMessage.success(`已分成 ${chunks.value.length} 片`)
+    const kept = chunks.value.filter(x => x.revisedBy === 'human').length
+    ElMessage.success(kept
+      ? `已分成 ${chunks.value.length} 片，保留 ${kept} 处人工修订`
+      : `已分成 ${chunks.value.length} 片`)
   } finally { busy.value = false }
 }
 async function save(c) {
@@ -193,6 +217,7 @@ async function runDecompose() {
 .hint { color: #7b8aa0; font-size: 12.5px; }
 .block { margin-bottom: 10px; }
 .chunk-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.path { font-size: 12px; color: #7b8aa0; margin-bottom: 8px; }
 .ops { margin-top: 8px; }
 .q { font-weight: 700; margin-bottom: 6px; }
 .a { color: #3d4d63; line-height: 1.7; white-space: pre-wrap; }

@@ -18,6 +18,7 @@ import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.ControlPointMapper;
 import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import org.slf4j.Logger;
@@ -62,12 +63,15 @@ public class DecomposeService {
     private final HashChainService chain;
     private final AnchorService anchors;
     private final BlockCodec codec;
+    private final PolicyDocService policyDocService;
+    private final com.pcmvp.policy.structure.StructureProperties structureProps;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                             ObligationMapper obligationMapper, ControlPointMapper controlPointMapper,
                             RuleMapper ruleMapper, DeepSeekClient llm, HashChainService chain,
-                            AnchorService anchors, BlockCodec codec) {
+                            AnchorService anchors, BlockCodec codec, PolicyDocService policyDocService,
+                            com.pcmvp.policy.structure.StructureProperties structureProps) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -77,6 +81,8 @@ public class DecomposeService {
         this.chain = chain;
         this.anchors = anchors;
         this.codec = codec;
+        this.policyDocService = policyDocService;
+        this.structureProps = structureProps;
     }
 
     /** 触发拆解：同步执行五步（MVP演示同步即可，量级小） */
@@ -185,7 +191,40 @@ public class DecomposeService {
 
     private static final Pattern CLAUSE_P = Pattern.compile("(第[一二三四五六七八九十百零]+条)");
 
+    /**
+     * 全文结构化：v2 结构层已生成 clause 时直接读库，不再二次切分；
+     * 没有 clause 时先 rebuild 一次（v2 会生成 clause），仍没有才回退旧正则，保证未回填的旧政策仍可拆解。
+     */
     List<Clause> structuring(Policy p) {
+        List<Clause> active = activeClauses(p.getId());
+        if (!active.isEmpty()) {
+            return active;
+        }
+        // 只有 v2 打开时才尝试结构层重建；关闭时重建是 delete-all 旧逻辑，不应在拆解里顺手改分片
+        if (structureProps.isEnabled()) {
+            policyDocService.rebuild(p.getId());
+            active = activeClauses(p.getId());
+            if (!active.isEmpty()) {
+                return active;
+            }
+        }
+        return legacyStructuring(p);
+    }
+
+    private List<Clause> activeClauses(Long policyId) {
+        // 空条款只用于人工补录，不进 LLM；否则 prompt 里会出现“第X条”但没有任何内容
+        return clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
+                        .eq(Clause::getPolicyId, policyId)
+                        .eq(Clause::getStatus, "active")
+                        .orderByAsc(Clause::getId))
+                .stream()
+                .filter(c -> c.getContent() != null && !c.getContent().isBlank())
+                .toList();
+    }
+
+    /** 旧切分器：只在结构层没有产出 clause 时兜底使用。 */
+    @Deprecated
+    private List<Clause> legacyStructuring(Policy p) {
         String source = p.getSourceText();
         String[] parts = CLAUSE_P.split(source);
         Matcher m = CLAUSE_P.matcher(source);
@@ -224,14 +263,25 @@ public class DecomposeService {
         return pending;
     }
 
+    /**
+     * 只清本政策的拆解产物，不删 clause（clause 是引用真相，重建时只标 obsolete）。
+     * <p>原实现 {@code controlPointMapper.delete(null)} 会在重拆一个政策时清空全库控制点。
+     */
     private void clearDecomposeProducts(Long policyId) {
-        List<Clause> old = clauseMapper.selectList(
-                new LambdaQueryWrapper<Clause>().eq(Clause::getPolicyId, policyId));
-        for (Clause c : old) {
-            obligationMapper.delete(new LambdaQueryWrapper<Obligation>().eq(Obligation::getClauseId, c.getId()));
+        List<Long> clauseIds = clauseMapper.selectList(
+                        new LambdaQueryWrapper<Clause>().eq(Clause::getPolicyId, policyId))
+                .stream().map(Clause::getId).toList();
+        if (clauseIds.isEmpty()) {
+            return;
         }
-        controlPointMapper.delete(null); // 控制点由义务级联重建（MVP简化：全量重建演示库）
-        clauseMapper.delete(new LambdaQueryWrapper<Clause>().eq(Clause::getPolicyId, policyId));
+        List<Long> obligationIds = obligationMapper.selectList(
+                        new LambdaQueryWrapper<Obligation>().in(Obligation::getClauseId, clauseIds))
+                .stream().map(Obligation::getId).toList();
+        if (!obligationIds.isEmpty()) {
+            controlPointMapper.delete(new LambdaQueryWrapper<ControlPoint>()
+                    .in(ControlPoint::getObligationId, obligationIds));
+        }
+        obligationMapper.delete(new LambdaQueryWrapper<Obligation>().in(Obligation::getClauseId, clauseIds));
     }
 
     // ---------------- ②③④ LLM路径 ----------------
@@ -249,8 +299,9 @@ public class DecomposeService {
         if (resp.startsWith("[LLM_UNAVAILABLE]")) throw new IllegalStateException("llm unavailable");
         JsonNode arr = parseJsonArray(resp);
         if (arr == null) throw new IllegalStateException("llm output not json");
+        Map<String, Integer> seen = new java.util.HashMap<>();
         for (JsonNode n : arr) {
-            Clause c = findByNo(clauses, n.path("clauseNo").asText());
+            Clause c = findByNo(clauses, n.path("clauseNo").asText(), seen);
             if (c == null) continue;
             if (!n.path("type").asText("").isBlank()) {
                 c.setClauseType(n.path("type").asText());
@@ -343,8 +394,9 @@ public class DecomposeService {
         JsonNode arr = parseJsonArray(resp);
         if (arr == null) return ruleDraftsHeuristic(p, clauses);
         int i = 1;
+        Map<String, Integer> seen = new java.util.HashMap<>();
         for (JsonNode n : arr) {
-            Clause c = findByNo(clauses, n.path("clauseNo").asText());
+            Clause c = findByNo(clauses, n.path("clauseNo").asText(), seen);
             if (!validateDsl(n.path("dsl"))) {
                 continue; // 值域校验不过（LLM幻觉取值）→ 丢弃该草稿
             }
@@ -459,7 +511,28 @@ public class DecomposeService {
     }
 
     private Clause findByNo(List<Clause> clauses, String no) {
-        return clauses.stream().filter(c -> c.getClauseNo().equals(no)).findFirst().orElse(null);
+        return findByNo(clauses, no, null);
+    }
+
+    /**
+     * 重复条号（同一政策两条“第五条”）按出现顺序匹配：第一次取第 1 条，第二次取第 2 条。
+     * <p>不按 clause_no 建唯一索引，是因为历史数据与附件条款都可能重复；这里只保证 LLM 回填尽量不串条。
+     */
+    private Clause findByNo(List<Clause> clauses, String no, Map<String, Integer> seen) {
+        List<Clause> matches = clauses.stream()
+                .filter(c -> no != null && no.equals(c.getClauseNo()))
+                .toList();
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            log.warn("duplicate clauseNo in policy, match by occurrence clauseNo={} count={}", no, matches.size());
+        }
+        int idx = seen == null ? 0 : seen.getOrDefault(no, 0);
+        if (seen != null) {
+            seen.put(no, idx + 1);
+        }
+        return matches.get(Math.min(idx, matches.size() - 1));
     }
 
     private String classifyHeuristic(String s) {

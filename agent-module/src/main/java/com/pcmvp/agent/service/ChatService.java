@@ -243,6 +243,7 @@ public class ChatService {
         Map<Long, Integer> score = new LinkedHashMap<>();
         for (String k : keys) {
             for (Clause c : clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
+                    .eq(Clause::getStatus, "active")
                     .like(Clause::getContent, k).last("LIMIT 20"))) {
                 found.putIfAbsent(c.getId(), c);
                 score.merge(c.getId(), 1, Integer::sum);

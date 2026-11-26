@@ -2,8 +2,13 @@ package com.pcmvp.policy.controller;
 
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.service.PolicyService;
+import com.pcmvp.policy.structure.PolicyStructureService;
+import com.pcmvp.policy.structure.model.PersistResult;
+import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,10 +18,13 @@ public class PolicyController {
 
     private final PolicyService service;
     private final com.pcmvp.policy.service.PolicyDocService docs;
+    private final PolicyStructureService structureService;
 
-    public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs) {
+    public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs,
+                            PolicyStructureService structureService) {
         this.service = service;
         this.docs = docs;
+        this.structureService = structureService;
     }
 
     @GetMapping("/tree")
@@ -108,6 +116,59 @@ public class PolicyController {
     @GetMapping("/{id}/rules")
     public List<com.pcmvp.rule.domain.Rule> rules(@PathVariable Long id) {
         return service.rulesOf(id);
+    }
+
+    // ---------------- 结构层（B1a）：预览 / 单政策重建 / 全量回填 ----------------
+
+    /** 纯解析预览，不写库；与正式重建共用 StructureScanner，保证“预览=入库”。 */
+    @GetMapping("/{id}/structure/preview")
+    public Map<String, Object> structurePreview(@PathVariable Long id) {
+        StructuredDocument doc = structureService.build(id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("mode", doc.structureMode());
+        out.put("clauses", doc.clauses());
+        out.put("chunks", doc.chunks());
+        out.put("warnings", doc.warnings());
+        return out;
+    }
+
+    /** 单政策重建：dryRun=true 只解析并返回统计，不落库；dryRun=false 走 upsert + 软失效。 */
+    @PostMapping("/{id}/structure/rebuild")
+    public PersistResult structureRebuild(@PathVariable Long id,
+                                          @RequestParam(defaultValue = "false") boolean dryRun) {
+        StructuredDocument doc = structureService.build(id);
+        return structureService.persist(id, doc, dryRun);
+    }
+
+    /**
+     * 全量/指定政策回填。每篇政策单独一个事务（persist 走代理），单篇失败不影响其它政策。
+     * <p>仅内网运维使用；当前项目无鉴权，不要暴露到公网。
+     */
+    @PostMapping("/structure/backfill")
+    public List<Map<String, Object>> backfill(@RequestParam(defaultValue = "true") boolean dryRun,
+                                              @RequestParam(required = false) List<Long> policyIds) {
+        List<Policy> policies = policyIds == null || policyIds.isEmpty()
+                ? service.list(null, null)
+                : policyIds.stream().map(service::get).toList();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Policy p : policies) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("policyId", p.getId());
+            row.put("title", p.getTitle());
+            row.put("dryRun", dryRun);
+            try {
+                StructuredDocument doc = structureService.build(p.getId());
+                PersistResult r = structureService.persist(p.getId(), doc, dryRun);
+                row.put("mode", doc.structureMode());
+                row.put("clauses", doc.clauses().size());
+                row.put("chunks", doc.chunks().size());
+                row.put("result", r);
+            } catch (RuntimeException e) {
+                row.put("error", e.getMessage());
+            }
+            out.add(row);
+        }
+        return out;
     }
 
     /** 人工修正义务/控制点（AI产出可改，标记revised_by=human） */

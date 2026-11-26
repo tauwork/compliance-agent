@@ -23,11 +23,32 @@ public class PolicyChunk {
 
     private Integer seq;
 
+    /** 稳定分片键：条款片为 clauseKey:pN，非条款块为 unitType:order */
+    private String chunkKey;
+
+    /** 所属条款；章节/前言/无条款段落为空 */
+    private Long clauseId;
+
+    /** clause/chapter/section/table/preamble/paragraph */
+    private String unitType;
+
+    /** 长条款子片序号，从 1 开始 */
+    private Integer partNo;
+
     private String heading;
 
     private String content;
 
     private Integer charCount;
+
+    /** 章节路径，如“第一章 总则 > 第一节 一般规定” */
+    private String path;
+
+    /** ai/human：人工修订的分片在重建时保留内容 */
+    private String revisedBy;
+
+    /** 分片内容 SHA-256 */
+    private String contentHash;
 
     private Boolean enabled;
 

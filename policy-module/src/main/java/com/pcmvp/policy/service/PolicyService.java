@@ -176,7 +176,8 @@ public class PolicyService {
     public List<com.pcmvp.rule.domain.Rule> rulesOf(Long id) {
         Policy p = get(id);
         List<Long> clauseIds = clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
-                        .eq(Clause::getPolicyId, id))
+                        .eq(Clause::getPolicyId, id)
+                        .eq(Clause::getStatus, "active"))
                 .stream().map(Clause::getId).toList();
         String refKey = null;
         if (p.getTitle() != null && p.getTitle().contains("（演示版）")) {
@@ -213,8 +214,12 @@ public class PolicyService {
     /** 政策详情（含条款与义务，五级视图的 M1 简化版：政策→条款→义务） */
     public Map<String, Object> detail(Long id) {
         Policy p = get(id);
+        // 软失效条款（重建后原文已不存在）不展示，但其 ID 仍保留供历史规则/审计追溯
         List<Clause> clauses = clauseMapper.selectList(
-                new LambdaQueryWrapper<Clause>().eq(Clause::getPolicyId, id).orderByAsc(Clause::getId));
+                new LambdaQueryWrapper<Clause>()
+                        .eq(Clause::getPolicyId, id)
+                        .eq(Clause::getStatus, "active")
+                        .orderByAsc(Clause::getId));
         List<Map<String, Object>> clauseViews = clauses.stream().map(c -> {
             Map<String, Object> cv = new LinkedHashMap<>();
             cv.put("clause", c);

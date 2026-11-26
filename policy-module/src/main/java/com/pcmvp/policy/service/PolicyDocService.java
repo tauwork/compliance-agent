@@ -2,6 +2,7 @@ package com.pcmvp.policy.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.domain.PolicyChunk;
 import com.pcmvp.policy.domain.PolicyQa;
@@ -10,9 +11,15 @@ import com.pcmvp.policy.ingest.AnchorService;
 import com.pcmvp.policy.ingest.BlockCodec;
 import com.pcmvp.policy.ingest.IngestProperties;
 import com.pcmvp.policy.ingest.model.DocLocator;
+import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import com.pcmvp.policy.structure.Hashes;
+import com.pcmvp.policy.structure.PolicyStructureService;
+import com.pcmvp.policy.structure.StructureProperties;
+import com.pcmvp.policy.structure.model.PersistResult;
+import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -42,33 +49,64 @@ public class PolicyDocService {
     private final PolicyMapper policyMapper;
     private final PolicyChunkMapper chunkMapper;
     private final PolicyQaMapper qaMapper;
+    private final ClauseMapper clauseMapper;
     private final AnchorService anchors;
     private final BlockCodec codec;
     private final IngestProperties props;
+    private final StructureProperties structureProps;
+    private final PolicyStructureService structureService;
 
     public PolicyDocService(PolicyMapper policyMapper, PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
-                            AnchorService anchors, BlockCodec codec, IngestProperties props) {
+                            ClauseMapper clauseMapper, AnchorService anchors, BlockCodec codec,
+                            IngestProperties props, StructureProperties structureProps,
+                            PolicyStructureService structureService) {
         this.policyMapper = policyMapper;
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
+        this.clauseMapper = clauseMapper;
         this.anchors = anchors;
         this.codec = codec;
         this.props = props;
+        this.structureProps = structureProps;
+        this.structureService = structureService;
     }
 
     @Transactional
     public List<PolicyChunk> chunks(Long policyId) {
         requirePolicy(policyId);
         List<PolicyChunk> rows = listChunks(policyId);
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && chunkMapper.selectCount(new LambdaQueryWrapper<PolicyChunk>()
+                .eq(PolicyChunk::getPolicyId, policyId)) == 0) {
             rebuild(policyId);
             rows = listChunks(policyId);
         }
         return rows;
     }
 
+    /**
+     * 重建：v2 开关打开时走结构层（clause + chunk 双写、upsert 软失效）；
+     * 关闭时保持旧实现，行为完全不变，便于灰度与回滚。
+     */
     @Transactional
     public List<PolicyChunk> rebuild(Long policyId) {
+        if (!structureProps.isEnabled()) {
+            return rebuildLegacy(policyId);
+        }
+        requirePolicy(policyId);
+        StructuredDocument doc = structureService.build(policyId);
+        PersistResult r = structureService.persist(policyId, doc, false);
+        log.info("structure rebuilt policyId={} mode={} clauses={} chunks={} inserted={}/{} updated={}/{} "
+                        + "obsolete={} disabled={} protected={} aiQasDeleted={}",
+                policyId, doc.structureMode(), doc.clauses().size(), doc.chunks().size(),
+                r.clausesInserted(), r.chunksInserted(), r.clausesUpdated(), r.chunksUpdated(),
+                r.clausesObsolete(), r.chunksDisabled(), r.protectedChunks(), r.aiQasDeleted());
+        return listChunks(policyId);
+    }
+
+    /** 旧实现：delete-all 后按“第X条”/空行重切。只给开关关闭时使用，v2 回填后不要再用。 */
+    @Deprecated
+    @Transactional
+    public List<PolicyChunk> rebuildLegacy(Long policyId) {
         Policy policy = requirePolicy(policyId);
         chunkMapper.delete(new LambdaQueryWrapper<PolicyChunk>().eq(PolicyChunk::getPolicyId, policyId));
         qaMapper.update(null, new LambdaUpdateWrapper<PolicyQa>()
@@ -102,7 +140,7 @@ public class PolicyDocService {
             chunkMapper.insert(chunk);
         }
         List<PolicyChunk> rows = listChunks(policyId);
-        log.info("policy chunks rebuilt policyId={} chunks={} anchored={} sourceType={}",
+        log.info("policy chunks rebuilt (legacy) policyId={} chunks={} anchored={} sourceType={}",
                 policyId, rows.size(), anchored, policy.getSourceType());
         return rows;
     }
@@ -114,21 +152,49 @@ public class PolicyDocService {
             chunk.setContent(content);
             chunk.setHeading(headingOf(content));
             chunk.setCharCount(content.length());
+            chunk.setContentHash(Hashes.sha256(content));
         }
-        if (enabled != null) chunk.setEnabled(enabled);
+        // 只要人动过，重建时就不能静默覆盖内容或重新启用
+        chunk.setRevisedBy("human");
+        if (enabled != null) {
+            chunk.setEnabled(enabled);
+        }
         chunkMapper.updateById(chunk);
-        log.info("policy chunk saved policyId={} chunkId={} enabled={}", policyId, chunkId, chunk.getEnabled());
+
+        // 只有条款片才同步父条款；表格片即使挂在条款下，也不能把表格文本写回 clause.content
+        boolean clauseChunk = chunk.getUnitType() == null || "clause".equals(chunk.getUnitType());
+        if (content != null && chunk.getClauseId() != null && clauseChunk
+                && (chunk.getPartNo() == null || chunk.getPartNo() == 1)) {
+            // 条款级分片被人工修改：同步 clause，保证“检索内容”和“引用内容”一致
+            Clause c = clauseMapper.selectById(chunk.getClauseId());
+            if (c != null) {
+                c.setContent(content);
+                c.setRevisedBy("human");
+                c.setContentHash(Hashes.sha256(content));
+                clauseMapper.updateById(c);
+            }
+        } else if (content != null && chunk.getClauseId() != null && clauseChunk
+                && chunk.getPartNo() > 1) {
+            // 长条款子片：只改分片，父条款内容不动；B1b 检索命中该片时引用仍指向父条款，可能不完全一致
+            log.warn("part chunk edited without clause sync policyId={} chunkId={} clauseId={} partNo={}",
+                    policyId, chunkId, chunk.getClauseId(), chunk.getPartNo());
+        }
+        log.info("policy chunk saved policyId={} chunkId={} enabled={} revisedBy=human",
+                policyId, chunkId, chunk.getEnabled());
         return chunk;
     }
 
     @Transactional
     public void deleteChunk(Long policyId, Long chunkId) {
-        requireChunk(policyId, chunkId);
-        chunkMapper.deleteById(chunkId);
+        PolicyChunk chunk = requireChunk(policyId, chunkId);
+        // 软删除：保留 QA/审计引用；重建时 human 标记会阻止重新启用
+        chunk.setEnabled(false);
+        chunk.setRevisedBy("human");
+        chunkMapper.updateById(chunk);
         qaMapper.update(null, new LambdaUpdateWrapper<PolicyQa>()
                 .eq(PolicyQa::getChunkId, chunkId)
                 .set(PolicyQa::getChunkId, null));
-        log.info("policy chunk deleted policyId={} chunkId={}", policyId, chunkId);
+        log.info("policy chunk disabled policyId={} chunkId={}", policyId, chunkId);
     }
 
     public List<PolicyQa> qas(Long policyId) {
@@ -152,6 +218,18 @@ public class PolicyDocService {
         }
         for (PolicyChunk chunk : chunks) {
             if (!Boolean.TRUE.equals(chunk.getEnabled())) continue;
+            String unitType = chunk.getUnitType();
+            // v2 分片：章节标题只做路径上下文，前言/无条款段落不生成问答；条款片必须挂在 clause 上。
+            // 旧数据 chunk_key 为空，保持原行为（按内容生成），避免开关关闭时功能回退。
+            if (chunk.getChunkKey() != null) {
+                if ("chapter".equals(unitType) || "section".equals(unitType)
+                        || "preamble".equals(unitType) || "paragraph".equals(unitType)) {
+                    continue;
+                }
+                if (chunk.getClauseId() == null && !"table".equals(unitType)) {
+                    continue;
+                }
+            }
             String theme = themeOf(chunk.getHeading());
             PolicyQa qa = new PolicyQa();
             qa.setPolicyId(policyId);
@@ -194,9 +272,11 @@ public class PolicyDocService {
         log.info("policy qa deleted policyId={} qaId={}", policyId, qaId);
     }
 
+    /** 详情页默认只看启用中的分片；软失效的分片留库供审计，不在这里展示。 */
     private List<PolicyChunk> listChunks(Long policyId) {
         return chunkMapper.selectList(new LambdaQueryWrapper<PolicyChunk>()
                 .eq(PolicyChunk::getPolicyId, policyId)
+                .eq(PolicyChunk::getEnabled, true)
                 .orderByAsc(PolicyChunk::getSeq));
     }
 
@@ -214,7 +294,8 @@ public class PolicyDocService {
         return chunk;
     }
 
-    /** 供摄取预览复用：预览里的分块必须与实际入库后的分片同一口径 */
+    /** 旧切分器：仅供 {@link #rebuildLegacy} 使用；B1a 起预览与正式重建都走结构层。 */
+    @Deprecated
     public static List<String> split(String text) {
         List<String> segs = new ArrayList<>();
         if (text == null || text.isBlank()) return segs;
