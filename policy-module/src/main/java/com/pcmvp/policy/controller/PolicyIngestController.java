@@ -98,9 +98,9 @@ public class PolicyIngestController {
     @ExceptionHandler(IngestDuplicateException.class)
     public ResponseEntity<Map<String, Object>> onDuplicate(IngestDuplicateException e) {
         Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "POLICY_FILE_DUPLICATE");
         body.put("message", "该文件已入库");
-        body.put("policyId", e.policyId());
-        body.put("fileId", e.fileId());
+        body.putAll(service.duplicateInfo(e.policyId(), e.fileId()));
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
 

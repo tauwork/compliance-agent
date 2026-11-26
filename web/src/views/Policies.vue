@@ -191,6 +191,28 @@
         <el-button type="primary" @click="addLibrary">创建</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="dupDlg" title="文件已入库" width="520px" @closed="duplicate = null">
+      <div class="dup-body">
+        <p class="dup-lead">
+          文件「{{ duplicate?.localName || duplicate?.fileName || '所选文件' }}」的内容与已入库政策完全一致，
+          系统按文件内容去重，无需重复导入。
+        </p>
+        <el-descriptions v-if="duplicate?.policyTitle" :column="1" border size="small">
+          <el-descriptions-item label="政策">《{{ duplicate.policyTitle }}》</el-descriptions-item>
+          <el-descriptions-item v-if="duplicate.docNo" label="文号">{{ duplicate.docNo }}</el-descriptions-item>
+          <el-descriptions-item v-if="duplicate.ingestedAt" label="入库时间">{{ formatTime(duplicate.ingestedAt) }}</el-descriptions-item>
+          <el-descriptions-item label="政策 ID">{{ duplicate.policyId }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert v-else type="warning" :closable="false" show-icon
+                  title="已入库记录指向的政策不存在，请重新选择文件。"/>
+        <el-alert v-if="duplicate?.policyTitle && !duplicateAccessible" type="warning" :closable="false" show-icon
+                  style="margin-top: 8px" title="目标政策所在知识库当前账号无权访问。"/>
+      </div>
+      <template #footer>
+        <el-button @click="reselectDuplicate">重新选择文件</el-button>
+        <el-button v-if="duplicateAccessible" type="primary" @click="openDuplicatePolicy">打开已有政策</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -227,10 +249,21 @@ const ingest = ref({})
 const draft = ref({ text: '', title: '', docNo: '', issuer: '' })
 const pageNo = ref(1)
 const pending = ref([])
+// 重复文件不是错误：弹窗说明“已入库”并给出打开/重选两个出口，不自动跳转
+const dupDlg = ref(false)
+const duplicate = ref(null)
+
 const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
   ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
   : '')
 const ratioType = computed(() => (ingest.value.clauseHintRatio ?? 1) >= 0.8 ? 'success' : 'warning')
+
+// 409 时是否允许跳转到已有政策：与详情页同一套知识库权限口径
+const duplicateAccessible = computed(() => {
+  const d = duplicate.value
+  if (!d?.policyId || d.libraryId == null) return false
+  return session.libraryIds.map(Number).includes(Number(d.libraryId))
+})
 
 const UNIT_LABEL = { chapter: '章', section: '节', table: '表格', preamble: '前言', paragraph: '段落', clause: '条款' }
 const MODE_LABEL = { ARTICLE: '按条', ITEM: '按项', PARAGRAPH: '按段', FALLBACK: '兜底', EMPTY: '空文档' }
@@ -359,17 +392,37 @@ async function doIngest() {
     const status = e?.response?.status
     const data = e?.response?.data
     if (status === 409 && data?.policyId) {
-      ElMessage.warning(`${data.message}（政策 ID=${data.policyId}）`)
-      dlg.value = false
-      await loadTree()
-      await loadPolicies()
-      router.push(`/policies/${data.policyId}`)
+      duplicate.value = { ...data, localName: picked.value?.name || data.fileName || '' }
+      dupDlg.value = true
       return
     }
     ElMessage.error(data?.message || '上传失败')
   } finally {
     busy.value = false
   }
+}
+
+function reselectDuplicate() {
+  dupDlg.value = false
+  duplicate.value = null
+  fileList.value = []
+  picked.value = null
+}
+
+async function openDuplicatePolicy() {
+  const d = duplicate.value
+  if (!d?.policyId) return
+  dupDlg.value = false
+  dlg.value = false
+  duplicate.value = null
+  await loadTree()
+  await loadPolicies()
+  router.push(`/policies/${d.policyId}`)
+}
+
+function formatTime(v) {
+  if (!v) return ''
+  return String(v).replace('T', ' ').slice(0, 16)
 }
 
 function enterPreview(res) {
@@ -557,6 +610,7 @@ const statusText = (s) => s === 'decomposed' ? '已拆解' : s === 'decomposing'
 .preview-sum { margin-top: 12px; }
 .preview-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .preview-head .hint { margin-top: 0; }
+.dup-lead { margin: 0 0 12px; line-height: 1.7; color: #3d4d63; }
 .page-img { width: 280px; height: 380px; background: #f5f7fa; border: 1px solid #e6ebf2; border-radius: 6px; }
 .page-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 12px; color: #8b99ad; }
 .hint { font-size: 12px; color: #8b99ad; margin-top: 6px; line-height: 1.6; }

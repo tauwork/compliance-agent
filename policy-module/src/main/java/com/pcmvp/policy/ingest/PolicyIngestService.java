@@ -227,6 +227,31 @@ public class PolicyIngestService {
         return view;
     }
 
+    /**
+     * 409 重复文件的结构化提示：政策标题、文号、知识库与入库时间。
+     * <p>只在重复路径调用；政策已被删除时返回 null 字段，前端据此降级提示。
+     */
+    public Map<String, Object> duplicateInfo(Long policyId, Long fileId) {
+        Policy p = null;
+        if (policyId != null) {
+            try {
+                p = policyService.get(policyId);
+            } catch (RuntimeException ignored) {
+                // 来源文件还指向一个已删除的政策：不要让 409 变成 500，前端只展示“原政策不存在”
+            }
+        }
+        PolicySourceFile f = fileId == null ? null : fileMapper.selectById(fileId);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("policyId", policyId);
+        m.put("fileId", fileId);
+        m.put("policyTitle", p == null ? null : p.getTitle());
+        m.put("docNo", p == null ? null : p.getDocNo());
+        m.put("libraryId", p == null ? null : p.getLibraryId());
+        m.put("fileName", f == null ? null : f.getOriginalName());
+        m.put("ingestedAt", f == null ? null : f.getUpdatedAt());
+        return m;
+    }
+
     // ---------------- 查询 ----------------
 
     public Map<String, Object> detail(Long fileId) {
