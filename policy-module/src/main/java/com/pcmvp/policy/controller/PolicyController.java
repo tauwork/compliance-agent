@@ -1,6 +1,7 @@
 package com.pcmvp.policy.controller;
 
 import com.pcmvp.policy.domain.Policy;
+import com.pcmvp.policy.ingest.PolicyIngestService;
 import com.pcmvp.policy.service.PolicyService;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.PersistResult;
@@ -19,12 +20,14 @@ public class PolicyController {
     private final PolicyService service;
     private final com.pcmvp.policy.service.PolicyDocService docs;
     private final PolicyStructureService structureService;
+    private final PolicyIngestService ingestService;
 
     public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs,
-                            PolicyStructureService structureService) {
+                            PolicyStructureService structureService, PolicyIngestService ingestService) {
         this.service = service;
         this.docs = docs;
         this.structureService = structureService;
+        this.ingestService = ingestService;
     }
 
     @GetMapping("/tree")
@@ -119,6 +122,15 @@ public class PolicyController {
     }
 
     // ---------------- 结构层（B1a）：预览 / 单政策重建 / 全量回填 ----------------
+
+    /**
+     * 粘贴全文的结构预览：不落库、不建草稿，用于“先看结构、再确认入库”。
+     * <p>字段与文件摄取预览一致，前端复用同一块结构预览表格。
+     */
+    @PostMapping("/structure/preview")
+    public Map<String, Object> structurePreviewText(@RequestBody(required = false) Map<String, String> body) {
+        return ingestService.previewText(body == null ? null : body.get("text"));
+    }
 
     /** 纯解析预览，不写库；与正式重建共用 StructureScanner，保证“预览=入库”。 */
     @GetMapping("/{id}/structure/preview")

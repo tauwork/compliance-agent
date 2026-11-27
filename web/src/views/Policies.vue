@@ -65,7 +65,7 @@
               <el-form-item label="生效日期"><el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
               <el-form-item label="失效日期"><el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" /></el-form-item>
               <el-form-item label="政策全文">
-                <el-input v-model="form.sourceText" type="textarea" :rows="8" placeholder="粘贴政策全文。入库后按条款自动分片，规则仍通过「发起拆解」生成。" />
+                <el-input v-model="form.sourceText" type="textarea" :rows="8" placeholder="粘贴政策全文，点「预览结构」确认分片后再入库。" />
               </el-form-item>
             </el-form>
           </el-tab-pane>
@@ -77,6 +77,55 @@
           <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
           <el-form-item label="生效日期"><el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
           <el-form-item label="失效日期"><el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" /></el-form-item>
+        </el-form>
+      </template>
+
+      <template v-else-if="mode === 'paste'">
+        <el-alert type="info" :closable="false" show-icon
+                  title="以下为按当前正文解析出的结构。确认无误后入库；入库后仍可在详情页调整分片。" />
+        <div class="ingest-bar" style="margin-top: 10px">
+          <el-tag size="small" type="success">结构 {{ modeLabel(pastePreview.structureMode) }}</el-tag>
+          <span class="meta">
+            {{ pastePreview.charCount || 0 }} 字 ·
+            {{ pastePreview.clauseCount || 0 }} 条 ·
+            共 {{ pastePreview.previewTotal || 0 }} 片
+          </span>
+          <el-tag v-if="pastePreview.clauseHintRatio != null" size="small"
+                  :type="(pastePreview.clauseHintRatio ?? 1) >= 0.8 ? 'success' : 'warning'">
+            条款号命中率 {{ Math.round(pastePreview.clauseHintRatio * 100) }}%
+          </el-tag>
+        </div>
+        <el-input v-model="form.sourceText" type="textarea" :rows="14" placeholder="粘贴政策全文" />
+        <div class="hint">修改正文后请点「重新预览」，结构统计会按新正文重算。</div>
+        <div class="preview-sum">
+          <div class="preview-head">
+            <span class="hint">
+              共 {{ pastePreview.previewTotal || 0 }} 片<template v-if="(pastePreview.preview || []).length">，展示前 {{ pastePreview.preview.length }} 片</template>
+            </span>
+          </div>
+          <el-table v-if="pastePreview.preview?.length" :data="pastePreview.preview" size="small" border>
+            <el-table-column prop="seq" label="#" width="52" />
+            <el-table-column label="类型" width="76">
+              <template #default="{ row }">{{ unitLabel(row.unitType) || '条款' }}</template>
+            </el-table-column>
+            <el-table-column prop="heading" label="标题" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="page" label="页" width="60" />
+            <el-table-column prop="chars" label="字数" width="70" />
+          </el-table>
+          <el-alert v-if="pastePreview.previewWarnings?.length" :title="pastePreview.previewWarnings.join('；')"
+                    type="warning" :closable="false" show-icon style="margin-top: 8px" />
+        </div>
+        <el-form label-width="90px" style="margin-top: 12px">
+          <el-form-item label="所属子库"><el-input :model-value="libraryName" disabled /></el-form-item>
+          <el-form-item label="政策标题"><el-input v-model="form.title" /></el-form-item>
+          <el-form-item label="文号"><el-input v-model="form.docNo" /></el-form-item>
+          <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
+          <el-form-item label="生效日期">
+            <el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" />
+          </el-form-item>
+          <el-form-item label="失效日期">
+            <el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" placeholder="不填则长期有效" />
+          </el-form-item>
         </el-form>
       </template>
 
@@ -148,8 +197,13 @@
 
       <template #footer>
         <el-button @click="dlg = false">取消</el-button>
-        <el-button v-if="step === 1 && mode === 'paste'" type="primary" @click="upload">上传并入库</el-button>
+        <el-button v-if="step === 1 && mode === 'paste'" type="primary" :loading="pasteBusy" @click="doPastePreview">预览结构</el-button>
         <el-button v-else-if="step === 1" type="primary" :disabled="!picked" :loading="busy" @click="doIngest">解析文件</el-button>
+        <template v-else-if="mode === 'paste'">
+          <el-button @click="step = 1">返回修改</el-button>
+          <el-button :loading="pasteBusy" @click="doPastePreview">重新预览</el-button>
+          <el-button type="primary" :loading="busy" @click="upload">确认入库</el-button>
+        </template>
         <template v-else>
           <template v-if="ingest.parseStatus === 'unsupported'">
             <el-button :loading="busy" @click="doAbandon">放弃</el-button>
@@ -222,7 +276,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createCategory, createLibrary, createPolicy, getPolicies, getPolicyTree,
          ingestPolicy, getIngest, saveIngestText, confirmIngest, abandonIngest, getPendingIngests,
-         reparseIngest, startIngestOcr } from '../api'
+         reparseIngest, startIngestOcr, previewPolicyStructure } from '../api'
 import { session } from '../session'
 
 const router = useRouter()
@@ -252,6 +306,9 @@ const pending = ref([])
 // 重复文件不是错误：弹窗说明“已入库”并给出打开/重选两个出口，不自动跳转
 const dupDlg = ref(false)
 const duplicate = ref(null)
+// 粘贴入库的预览结果：不落库，只用于 step 2 的结构表格
+const pastePreview = ref({})
+const pasteBusy = ref(false)
 
 const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
   ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
@@ -330,13 +387,37 @@ async function upload() {
   if (!form.value.title || !form.value.sourceText) {
     ElMessage.warning('标题与全文必填'); return
   }
-  const p = await createPolicy({ ...form.value, libraryId: libraryId.value })
-  dlg.value = false
-  form.value = { title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' }
-  await loadTree()
-  await loadPolicies()
-  ElMessage.success(`已入库并完成分片：${p.title}`)
-  router.push(`/policies/${p.id}`)
+  busy.value = true
+  try {
+    const p = await createPolicy({ ...form.value, libraryId: libraryId.value })
+    dlg.value = false
+    form.value = { title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' }
+    pastePreview.value = {}
+    await loadTree()
+    await loadPolicies()
+    ElMessage.success(`已入库并完成分片：${p.title}`)
+    router.push(`/policies/${p.id}`)
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '入库失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+// 粘贴预览：先看结构再入库，避免“直接建完才发现切错”
+async function doPastePreview() {
+  if (!form.value.title || !form.value.sourceText) {
+    ElMessage.warning('标题与全文必填'); return
+  }
+  pasteBusy.value = true
+  try {
+    pastePreview.value = await previewPolicyStructure({ text: form.value.sourceText })
+    step.value = 2
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '结构预览失败')
+  } finally {
+    pasteBusy.value = false
+  }
 }
 
 // ---------------- 文件摄取 ----------------
@@ -344,6 +425,7 @@ async function upload() {
 function openDialog() {
   step.value = 1
   mode.value = 'file'
+  pastePreview.value = {}
   loadPending()
   dlg.value = true
 }
@@ -510,6 +592,7 @@ async function switchToPaste() {
   }
   form.value.sourceText = draft.value.text || ''
   form.value.title = draft.value.title || form.value.title
+  pastePreview.value = {}
   step.value = 1
   mode.value = 'paste'
 }
@@ -556,6 +639,7 @@ function onDialogClosed() {
   picked.value = null
   ingest.value = {}
   draft.value = { text: '', title: '', docNo: '', issuer: '' }
+  pastePreview.value = {}
   pageNo.value = 1
 }
 async function addCategory() {

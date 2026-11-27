@@ -42,6 +42,8 @@ export const createLibrary = (body) => http.post('/policies/libraries', body).th
 export const getPolicies = (params) => http.get('/policies', { params }).then(r => r.data)
 export const getPolicy = (id) => http.get(`/policies/${id}`).then(r => r.data)
 export const createPolicy = (p) => http.post('/policies', p).then(r => r.data)
+// 粘贴全文的结构预览：不落库，仅返回条款/分片统计与预览列表
+export const previewPolicyStructure = (body) => http.post('/policies/structure/preview', body).then(r => r.data)
 export const updatePolicy = (id, p) => http.put(`/policies/${id}`, p).then(r => r.data)
 export const getChunks = (id) => http.get(`/policies/${id}/chunks`).then(r => r.data)
 export const rebuildChunks = (id) => http.post(`/policies/${id}/chunks/rebuild`).then(r => r.data)

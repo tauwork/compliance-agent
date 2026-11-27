@@ -17,6 +17,7 @@ import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicySourceFileMapper;
 import com.pcmvp.policy.service.PolicyService;
+import com.pcmvp.policy.structure.PlainTextBlockBuilder;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.ChunkUnit;
 import com.pcmvp.policy.structure.model.StructuredDocument;
@@ -625,17 +626,46 @@ public class PolicyIngestService {
     }
 
     /**
+     * 粘贴入库前的结构预览：不落库、不建草稿，与文件摄取预览共用同一套 StructureScanner。
+     * <p>返回字段与摄取预览保持一致（previewTotal/structureMode/previewWarnings），前端复用同一块预览表格。
+     */
+    public Map<String, Object> previewText(String text) {
+        if (text == null || text.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "全文不能为空");
+        }
+        if (text.length() > props.getMaxChars()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文本超过 " + props.getMaxChars() + " 字符上限");
+        }
+        // 不做字符清洗：预览必须和 create() 实际入库的 sourceText 完全一致，否则偏移与分片会失真
+        StructuredDocument doc = structureService.buildPreview(text, PlainTextBlockBuilder.build(text), 0L);
+        PreviewResult preview = shape(doc);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("charCount", text.length());
+        m.put("clauseCount", doc.clauses().size());
+        m.put("chunkCount", doc.chunks().size());
+        m.put("clauseHintRatio", ClauseDiagnostics.ratio(text));
+        m.put("preview", preview.items());
+        m.put("previewTotal", preview.total());
+        m.put("structureMode", preview.mode());
+        m.put("previewWarnings", preview.warnings());
+        return m;
+    }
+
+    /**
      * 预览与实际入库同一口径：都走 PolicyStructureService 的 StructureScanner。
      * <p>这是 CHUNK-03 的关键——预览如果还按旧 split() 切，用户会看到“预览 X 片、入库 Y 片”。
      */
     private PreviewResult preview(PolicySourceFile row) {
-        List<Map<String, Object>> out = new ArrayList<>();
         String text = row.getTextContent();
         if (text == null || text.isBlank()) {
-            return new PreviewResult(out, 0, "EMPTY", List.of());
+            return new PreviewResult(List.of(), 0, "EMPTY", List.of());
         }
         List<DocBlock> blocks = codec.decode(row.getBlocksJson());
-        StructuredDocument doc = structureService.buildPreview(text, blocks, row.getId());
+        return shape(structureService.buildPreview(text, blocks, row.getId()));
+    }
+
+    private PreviewResult shape(StructuredDocument doc) {
+        List<Map<String, Object>> out = new ArrayList<>();
         int limit = Math.min(8, doc.chunks().size());
         for (int i = 0; i < limit; i++) {
             ChunkUnit u = doc.chunks().get(i);
