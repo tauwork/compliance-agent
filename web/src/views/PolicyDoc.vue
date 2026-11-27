@@ -77,7 +77,7 @@
 
       <el-tab-pane :label="`分片 ${chunks.length}`" name="chunks">
         <div class="bar">
-          <span class="hint">条款与分片由同一份结构生成。人工改过的分片会标记「人工修订」，重新分片时保留内容。</span>
+          <span class="hint">条款与分片由同一份结构生成。人工改过的分片会标记「人工修订」，重新分片时保留内容。禁用后问答立即不再引用该分片（软失效，不删除原文）。</span>
           <el-button size="small" :loading="busy" @click="rebuild">重新分片</el-button>
         </div>
         <el-card v-for="c in chunks" :key="c.id" shadow="never" class="block">
@@ -94,7 +94,7 @@
           <el-input v-model="c.content" type="textarea" :rows="4" />
           <div class="ops">
             <el-button size="small" type="primary" @click="save(c)">保存</el-button>
-            <el-button size="small" type="danger" plain @click="removeChunk(c)">删除</el-button>
+            <el-button size="small" type="danger" plain @click="disableChunk(c)">禁用（问答不再引用）</el-button>
           </div>
         </el-card>
       </el-tab-pane>
@@ -163,7 +163,7 @@ const route = useRoute()
 const denied = ref(false)
 const policy = ref(null)
 const expireDate = ref(null)
-const tab = ref('clauses')
+const tab = ref(route.query.tab === 'chunks' ? 'chunks' : 'clauses')
 const chunks = ref([])
 const clauseViews = ref([])
 const clauseBusy = ref(false)
@@ -260,9 +260,19 @@ async function save(c) {
   Object.assign(c, saved)
   ElMessage.success('分片已保存')
 }
-async function removeChunk(c) {
+async function disableChunk(c) {
+  try {
+    await ElMessageBox.confirm(
+      '禁用后该分片不再参与问答检索，问答侧不会引用它；原文不会被删除。条款、规则等联动处理后续另行确定。',
+      '禁用分片',
+      { confirmButtonText: '禁用', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
   await deleteChunk(id(), c.id)
   chunks.value = chunks.value.filter(x => x.id !== c.id)
+  ElMessage.success('分片已禁用，问答不再引用')
 }
 async function generate(replace) {
   busy.value = true

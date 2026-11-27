@@ -37,6 +37,7 @@
           </div>
           <el-tag :type="p.validity === 'expired' ? 'info' : 'success'" size="small">{{ p.validity === 'expired' ? '过期' : '有效' }}</el-tag>
           <el-tag :type="statusType(p.status)" size="small">{{ statusText(p.status) }}</el-tag>
+          <el-button size="small" @click.stop="openChunks(p.id)">管理分片</el-button>
         </div>
       </el-card>
     </div>
@@ -463,6 +464,9 @@ async function loadPolicies() {
 }
 function openDoc(id) {
   router.push(`/policies/${id}`)
+}
+function openChunks(id) {
+  router.push({ path: `/policies/${id}`, query: { tab: 'chunks' } })
 }
 async function upload() {
   if (!form.value.title || !form.value.sourceText) {

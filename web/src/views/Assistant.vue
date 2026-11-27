@@ -50,9 +50,17 @@
             <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
               <div class="av">{{ m.role === 'user' ? '问' : '答' }}</div>
               <div class="bb">
-                <div class="txt">{{ m.text }}</div>
+                <div v-if="m.mode === 'no-hit'" class="nohit">{{ m.text }}</div>
+                <div v-else-if="m.role === 'assistant'" class="txt">
+                  <template v-for="(seg, si) in splitRefs(m.text)" :key="si">
+                    <span v-if="seg.type === 'text'">{{ seg.text }}</span>
+                    <button v-else type="button" class="cite" :class="{ active: m.flash === seg.n }"
+                            @click="jumpToSource(m, seg.n, $event)">[{{ seg.n }}]</button>
+                  </template>
+                </div>
+                <div v-else class="txt">{{ m.text }}</div>
 
-                <div v-if="m.sources?.length" class="src">
+                <div v-if="m.mode !== 'no-hit' && m.sources?.length" class="src">
                   <button class="src-head" @click="m.open = !m.open">
                     <span class="src-k">依据条款</span>
                     <span class="src-n">{{ m.sources.length }}</span>
@@ -62,17 +70,18 @@
                     </svg>
                   </button>
                   <div v-show="m.open" class="src-list">
-                    <div v-for="(s, j) in m.sources" :key="j" class="src-item">
-                      <span class="src-idx">{{ j + 1 }}</span>
+                    <div v-for="(s, j) in m.sources" :key="j" class="src-item"
+                         :class="{ flash: m.flash === srcIndex(s, j) }" :data-idx="srcIndex(s, j)">
+                      <span class="src-idx">{{ srcIndex(s, j) }}</span>
                       <div class="src-body">
-                        <div class="src-t">《{{ s.policy }}》{{ s.clauseNo }}<span v-if="s.page" class="src-p"> · P{{ s.page }}</span></div>
+                        <div class="src-t">《{{ s.policy }}》{{ sourceLabel(s) }}<span v-if="s.page" class="src-p"> · P{{ s.page }}</span></div>
                         <div class="src-c">{{ brief(s.content) }}</div>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div v-if="m.mode" class="mode">{{ m.mode === 'deepseek' ? 'DeepSeek 生成' : '条款原文直接作答（降级模式）' }}</div>
+                <div v-if="m.mode" class="mode">{{ modeLabel(m.mode) }}</div>
               </div>
             </div>
           </div>
@@ -112,6 +121,67 @@ function brief(text) {
   return s.length > 72 ? s.slice(0, 72) + '…' : s
 }
 
+/** 把回答切成普通文本与 [n] 引用标记，前端只认方括号数字 */
+function splitRefs(text) {
+  const source = text || ''
+  const out = []
+  const re = /\[(\d+)\]/g
+  let last = 0
+  let m
+  while ((m = re.exec(source))) {
+    if (m.index > last) out.push({ type: 'text', text: source.slice(last, m.index) })
+    out.push({ type: 'ref', n: Number(m[1]) })
+    last = re.lastIndex
+  }
+  if (last < source.length) out.push({ type: 'text', text: source.slice(last) })
+  return out
+}
+
+/** 旧消息没有 index，按数组下标兜底 */
+function srcIndex(s, j) {
+  return s && s.index != null ? s.index : j + 1
+}
+
+/** 依据标题：第X条（第n部分/表格），无父条款时显示前言/表格/段落 */
+function sourceLabel(s) {
+  if (!s) return ''
+  const heading = s.heading ? '：' + s.heading : ''
+  if (s.unitType === 'qa') return s.clauseNo ? s.clauseNo + '（问答）' : '问答'
+  if (s.clauseNo) {
+    let label = s.clauseNo
+    if (s.partNo > 1) label += `（第${s.partNo}部分）`
+    if (s.unitType === 'table') label += '（表格）'
+    return label
+  }
+  if (s.unitType === 'table') return '表格' + heading
+  if (s.unitType === 'preamble') return '前言'
+  if (s.unitType === 'paragraph') return '段落' + heading
+  if (s.unitType === 'qa') return '问答'
+  return ''
+}
+
+function modeLabel(mode) {
+  if (mode === 'deepseek') return 'DeepSeek 生成'
+  if (mode === 'no-hit') return '未检索到依据'
+  return '条款原文直接作答（降级模式）'
+}
+
+/** 点击 [n]：展开依据条，滚动到对应条目并短暂高亮 */
+function jumpToSource(m, n, ev) {
+  if (!m.sources?.length) return
+  m.open = true
+  nextTick(() => {
+    const root = ev?.currentTarget?.closest('.bb')
+    const el = root?.querySelector('.src-item[data-idx="' + n + '"]')
+    if (!el) return
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    m.flash = n
+    setTimeout(() => {
+      if (m.flash === n) m.flash = null
+    }, 1400)
+  })
+}
+
 function parseSources(raw) {
   if (!raw) return []
   try {
@@ -143,7 +213,7 @@ function toBubbles(rows) {
   return rows.map(r => {
     const sources = parseSources(r.sources)
     // 依据条款：3 条以内直接展开，多了默认收起，避免长列表把气泡撑满
-    return { role: r.role, text: r.content, sources, open: sources.length <= 3, mode: r.mode }
+    return { role: r.role, text: r.content, sources, open: sources.length <= 3, mode: r.mode, flash: null }
   })
 }
 
@@ -211,7 +281,7 @@ async function ask(q) {
     const r = await chat(text, activeId.value || undefined)
     if (r.conversationId) activeId.value = r.conversationId
     const src = r.sources || []
-    messages.value.push({ role: 'assistant', text: r.answer, sources: src, open: src.length <= 3, mode: r.mode })
+    messages.value.push({ role: 'assistant', text: r.answer, sources: src, open: src.length <= 3, mode: r.mode, flash: null })
     await loadList() // 标题由首问生成、时间已更新
   } catch (e) {
     messages.value.push({ role: 'assistant', text: '查询失败：' + (e.response?.data?.message || e.message) })
@@ -288,6 +358,13 @@ watch(() => session.user?.id, () => {
 .msg.user .bb { background: #0A1B33; border-color: #0A1B33; color: #fff;
   border-radius: 10px 2px 10px 10px; }
 .txt { white-space: pre-wrap; word-break: break-word; }
+.cite { display: inline; margin: 0 1px; padding: 0 2px; border: none; border-radius: 3px;
+  background: transparent; color: #2C75B8; font: inherit; line-height: 1; cursor: pointer;
+  vertical-align: baseline; }
+.cite:hover { background: #eaf2fc; }
+.cite.active { background: #2C75B8; color: #fff; }
+.nohit { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: #f6f7f9;
+  color: #8b97a8; font-size: 12px; }
 
 /* 依据条款：卡片式折叠，默认收起只显示条数 */
 .src { margin-top: 10px; border: 1px solid #e9eef5; border-radius: 8px; background: #fafbfd;
@@ -304,7 +381,9 @@ watch(() => session.user?.id, () => {
   stroke-linecap: round; stroke-linejoin: round; transition: transform .18s; }
 .src-arrow.open { transform: rotate(90deg); }
 .src-list { padding: 0 10px 8px; }
-.src-item { display: flex; gap: 8px; padding: 7px 0; border-top: 1px solid #eef1f6; }
+.src-item { display: flex; gap: 8px; padding: 7px 0; border-top: 1px solid #eef1f6;
+  transition: background .2s, box-shadow .2s; }
+.src-item.flash { background: #fff7e6; box-shadow: inset 2px 0 0 #e6a23c; }
 .src-idx { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 4px; background: #eef3f9;
   color: #6d7d92; font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; }
 .src-body { min-width: 0; }
