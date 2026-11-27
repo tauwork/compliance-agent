@@ -112,6 +112,8 @@ const activeId = ref(null)
 const question = ref('')
 const loading = ref(false)
 const chatBox = ref(null)
+// 会话加载序号：新建对话/切换会话后，丢弃迟到的旧请求结果，避免 activeId 被写回
+let convLoadSeq = 0
 const quicks = ['资产转让什么情况下可以不进场交易？', '评估报告能用多久？', '挂牌价可以低于评估值吗？', '处置立项需要哪些决策要件？']
 
 const currentTitle = computed(() => conversations.value.find(c => c.id === activeId.value)?.title || '新对话')
@@ -227,25 +229,26 @@ async function loadList() {
   conversations.value = await getConversations()
 }
 
-/** 首次进入 / 切换用户：拉列表并默认选中第一条 */
+/** 首次进入 / 切换用户：只拉会话列表，默认停在「新对话」，不自动恢复最近会话 */
 async function initList() {
+  const seq = ++convLoadSeq
   await loadList()
-  if (!conversations.value.some(c => c.id === activeId.value)) {
-    activeId.value = null
-    messages.value = []
-  }
-  if (!activeId.value && conversations.value.length) {
-    await openConv(conversations.value[0].id)
-  }
+  if (seq !== convLoadSeq) return
+  activeId.value = null
+  messages.value = []
 }
 
 async function openConv(id) {
+  const seq = ++convLoadSeq
   activeId.value = id
-  messages.value = toBubbles(await getMessages(id))
+  const rows = await getMessages(id)
+  if (seq !== convLoadSeq) return
+  messages.value = toBubbles(rows)
   await scrollBottom()
 }
 
 function newChat() {
+  convLoadSeq++
   activeId.value = null
   messages.value = []
   question.value = ''
@@ -275,19 +278,23 @@ async function ask(q) {
   question.value = ''
   messages.value.push({ role: 'user', text })
   loading.value = true
+  const seq = ++convLoadSeq
   await scrollBottom()
   try {
     // activeId 为空时由后端新建会话，返回的 conversationId 成为当前会话
     const r = await chat(text, activeId.value || undefined)
+    if (seq !== convLoadSeq) return
     if (r.conversationId) activeId.value = r.conversationId
     const src = r.sources || []
     messages.value.push({ role: 'assistant', text: r.answer, sources: src, open: src.length <= 3, mode: r.mode, flash: null })
     await loadList() // 标题由首问生成、时间已更新
   } catch (e) {
-    messages.value.push({ role: 'assistant', text: '查询失败：' + (e.response?.data?.message || e.message) })
+    if (seq === convLoadSeq) {
+      messages.value.push({ role: 'assistant', text: '查询失败：' + (e.response?.data?.message || e.message) })
+    }
   } finally {
     loading.value = false
-    await scrollBottom()
+    if (seq === convLoadSeq) await scrollBottom()
   }
 }
 
