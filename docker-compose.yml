@@ -37,6 +37,11 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       TZ: Asia/Shanghai
       STRUCTURE_V2_ENABLED: "true"
+      # 问答召回开关与阈值：回滚用 CHAT_RETRIEVAL=clause
+      CHAT_RETRIEVAL: ${CHAT_RETRIEVAL:-auto}
+      CHAT_MAX_SOURCES: ${CHAT_MAX_SOURCES:-5}
+      CHAT_MIN_SCORE: ${CHAT_MIN_SCORE:-2.0}
+      CHAT_MAX_CONTEXT_CHARS: ${CHAT_MAX_CONTEXT_CHARS:-12000}
     ports:
       - "8080:8080"
     volumes:

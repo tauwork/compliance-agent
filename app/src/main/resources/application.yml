@@ -30,6 +30,12 @@ app:
       # 结构层开关（B1a）：默认关闭 = 只加表，行为与旧实现一致。
       # 回填完成并验证通过后再打开，新政策走 clause + policy_chunk 双写。
       enabled: ${STRUCTURE_V2_ENABLED:false}
+  chat:
+    # auto: 有可用 chunk 用 chunk，否则回退 clause；chunk/clause 可强制
+    retrieval: ${CHAT_RETRIEVAL:auto}
+    max-sources: ${CHAT_MAX_SOURCES:5}
+    min-score: ${CHAT_MIN_SCORE:2.0}
+    max-context-chars: ${CHAT_MAX_CONTEXT_CHARS:12000}
   ingest:
     # 政策多格式摄取。默认值在 IngestProperties 里，这里只列需要运维改的项
     storage-path: ${INGEST_STORAGE_PATH:policy-files}
