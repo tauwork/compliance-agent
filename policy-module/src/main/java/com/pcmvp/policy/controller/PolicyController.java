@@ -1,11 +1,15 @@
 package com.pcmvp.policy.controller;
 
 import com.pcmvp.policy.domain.Policy;
+import com.pcmvp.policy.dedup.PolicyDedupService;
+import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.ingest.PolicyIngestService;
 import com.pcmvp.policy.service.PolicyService;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.PersistResult;
 import com.pcmvp.policy.structure.model.StructuredDocument;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -21,13 +25,16 @@ public class PolicyController {
     private final com.pcmvp.policy.service.PolicyDocService docs;
     private final PolicyStructureService structureService;
     private final PolicyIngestService ingestService;
+    private final PolicyDedupService dedupService;
 
     public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs,
-                            PolicyStructureService structureService, PolicyIngestService ingestService) {
+                            PolicyStructureService structureService, PolicyIngestService ingestService,
+                            PolicyDedupService dedupService) {
         this.service = service;
         this.docs = docs;
         this.structureService = structureService;
         this.ingestService = ingestService;
+        this.dedupService = dedupService;
     }
 
     @GetMapping("/tree")
@@ -125,11 +132,23 @@ public class PolicyController {
 
     /**
      * 粘贴全文的结构预览：不落库、不建草稿，用于“先看结构、再确认入库”。
-     * <p>字段与文件摄取预览一致，前端复用同一块结构预览表格。
+     * <p>同时返回 L1/L2/L3 去重结果，字段与文件摄取预览一致，前端复用同一块结构预览表格。
      */
     @PostMapping("/structure/preview")
-    public Map<String, Object> structurePreviewText(@RequestBody(required = false) Map<String, String> body) {
-        return ingestService.previewText(body == null ? null : body.get("text"));
+    public Map<String, Object> structurePreviewText(@RequestBody(required = false) Map<String, Object> body) {
+        String text = body == null ? null : stringValue(body.get("text"));
+        String docNo = body == null ? null : stringValue(body.get("docNo"));
+        Long libraryId = body == null ? null : longValue(body.get("libraryId"));
+        return ingestService.previewText(text, docNo, libraryId);
+    }
+
+    /**
+     * 手动回填存量政策的正文指纹；dryRun=true 只统计不写库。
+     * <p>启动时会自动回填一次，这个接口用于运维复核或修复历史数据；仅内网使用。
+     */
+    @PostMapping("/dedup/backfill")
+    public Map<String, Object> dedupBackfill(@RequestParam(defaultValue = "true") boolean dryRun) {
+        return dedupService.backfill(dryRun);
     }
 
     /** 纯解析预览，不写库；与正式重建共用 StructureScanner，保证“预览=入库”。 */
@@ -189,5 +208,26 @@ public class PolicyController {
             @PathVariable Long id,
             @RequestBody com.pcmvp.policy.domain.Obligation in) {
         return service.reviseObligation(id, in);
+    }
+
+    /** 入库去重拦截：统一 409，响应体带 dedup 明细供前端展示候选政策。 */
+    @ExceptionHandler(PolicyDuplicateException.class)
+    public ResponseEntity<Map<String, Object>> onDuplicate(PolicyDuplicateException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(e.body());
+    }
+
+    private static String stringValue(Object v) {
+        return v == null ? null : v.toString();
+    }
+
+    private static Long longValue(Object v) {
+        if (v == null || v.toString().isBlank()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(v.toString());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

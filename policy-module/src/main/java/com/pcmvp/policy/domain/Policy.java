@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -42,6 +43,20 @@ public class Policy {
     private String status;   // draft/decomposing/decomposed
 
     private String sourceText;
+
+    /** 归一化正文 SHA-256：入库去重（L1），由 PolicyDedupService 计算 */
+    private String contentHash;
+
+    /** 归一化正文 SimHash：近似重复提示（L2） */
+    private Long contentSimhash;
+
+    /**
+     * 仅创建请求使用：L2/L3 命中后，用户坚持入库时填写的原因。
+     * <p>WRITE_ONLY：允许请求体传入，但不会出现在任何响应里；也不落库。
+     */
+    @TableField(exist = false)
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String dedupReason;
 
     /** paste/md/txt/docx/pdf/ocr，粘贴入库为 paste */
     private String sourceType;

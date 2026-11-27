@@ -2,6 +2,10 @@ package com.pcmvp.policy.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.pcmvp.policy.audit.PolicyAudit;
+import com.pcmvp.policy.dedup.DedupCheck;
+import com.pcmvp.policy.dedup.PolicyDedupService;
+import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.Obligation;
 import com.pcmvp.policy.domain.Policy;
@@ -12,6 +16,9 @@ import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyCategoryMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +38,8 @@ import java.util.Map;
 @Service
 public class PolicyService {
 
+    private static final Logger log = LoggerFactory.getLogger(PolicyService.class);
+
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
     private final ObligationMapper obligationMapper;
@@ -38,11 +47,14 @@ public class PolicyService {
     private final PolicyCategoryMapper categoryMapper;
     private final PolicyLibraryMapper libraryMapper;
     private final PolicyDocService docService;
+    private final PolicyDedupService dedupService;
+    private final ObjectProvider<PolicyAudit> auditProvider;
 
     public PolicyService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                          ObligationMapper obligationMapper, com.pcmvp.rule.mapper.RuleMapper ruleMapper,
                          PolicyCategoryMapper categoryMapper, PolicyLibraryMapper libraryMapper,
-                         PolicyDocService docService) {
+                         PolicyDocService docService, PolicyDedupService dedupService,
+                         ObjectProvider<PolicyAudit> auditProvider) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -50,6 +62,8 @@ public class PolicyService {
         this.categoryMapper = categoryMapper;
         this.libraryMapper = libraryMapper;
         this.docService = docService;
+        this.dedupService = dedupService;
+        this.auditProvider = auditProvider;
     }
 
     public List<Map<String, Object>> tree() {
@@ -132,8 +146,26 @@ public class PolicyService {
 
     @Transactional
     public Policy create(Policy p) {
+        DedupCheck check = dedupService.check(p.getSourceText(), p.getDocNo(), p.getLibraryId(), null);
+        if (check.blocked()) {
+            // 拦截本身由 409 响应与请求日志留痕；这里不再写审计链：
+            // 抛异常会回滚当前事务，写进去的审计行也会一起消失
+            throw PolicyDuplicateException.exact(check);
+        }
+        String reason = p.getDedupReason() == null ? null : p.getDedupReason().trim();
+        if (check.needsAck() && (reason == null || reason.isEmpty())) {
+            throw PolicyDuplicateException.needsAck(check);
+        }
         Policy saved = insertDraft(p);
         docService.rebuild(saved.getId());
+        if (check.needsAck()) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("reason", reason);
+            payload.put("candidates", check.candidateIds().toString());
+            payload.put("sourceType", p.getSourceType() == null ? "paste" : p.getSourceType());
+            payload.put("title", saved.getTitle());
+            audit("DEDUP_OVERRIDE", saved.getId(), payload);
+        }
         return get(saved.getId());
     }
 
@@ -147,6 +179,8 @@ public class PolicyService {
         p.setId(null);
         p.setStatus("draft");
         p.setVersion(p.getVersion() == null ? "v1" : p.getVersion());
+        // 正文指纹只在这里算一次：粘贴创建与文件确认入库都会经过
+        dedupService.fillFingerprint(p);
         if (p.getLibraryId() == null) {
             PolicyLibrary fallback = libraryMapper.selectOne(new LambdaQueryWrapper<PolicyLibrary>()
                     .eq(PolicyLibrary::getName, "未归类").last("LIMIT 1"));
@@ -237,5 +271,21 @@ public class PolicyService {
                         .or().like(com.pcmvp.rule.domain.Rule::getCode, "D-" + id + "-")
                         .orderByAsc(com.pcmvp.rule.domain.Rule::getCode)));
         return out;
+    }
+
+    /** 政策级审计只做 best-effort：审计写入失败不能影响政策入库本身。 */
+    private void audit(String action, Long policyId, Map<String, Object> payload) {
+        if (policyId == null) {
+            return;
+        }
+        PolicyAudit sink = auditProvider.getIfAvailable();
+        if (sink == null) {
+            return;
+        }
+        try {
+            sink.record(action, policyId, payload);
+        } catch (RuntimeException e) {
+            log.warn("policy audit failed action={} policyId={} reason={}", action, policyId, e.getMessage());
+        }
     }
 }

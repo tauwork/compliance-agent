@@ -1,5 +1,6 @@
 package com.pcmvp.policy.controller;
 
+import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.ingest.IngestDuplicateException;
 import com.pcmvp.policy.ingest.PolicyIngestService;
 import com.pcmvp.policy.ingest.model.DocumentParseException;
@@ -78,8 +79,9 @@ public class PolicyIngestController {
     }
 
     @PostMapping("/{fileId}/confirm")
-    public Map<String, Object> confirm(@PathVariable Long fileId) {
-        return service.confirm(fileId);
+    public Map<String, Object> confirm(@PathVariable Long fileId,
+                                       @RequestBody(required = false) Map<String, String> body) {
+        return service.confirm(fileId, body == null ? null : body.get("dedupReason"));
     }
 
     @DeleteMapping("/{fileId}")
@@ -102,6 +104,12 @@ public class PolicyIngestController {
         body.put("message", "该文件已入库");
         body.putAll(service.duplicateInfo(e.policyId(), e.fileId()));
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    /** 正文级去重拦截（跨渠道）：与粘贴入库共用同一套判定。 */
+    @ExceptionHandler(PolicyDuplicateException.class)
+    public ResponseEntity<Map<String, Object>> onContentDuplicate(PolicyDuplicateException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(e.body());
     }
 
     @ExceptionHandler(DocumentParseException.class)

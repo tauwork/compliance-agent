@@ -64,7 +64,7 @@ export const getIngest = (fileId) => http.get(`/policies/ingest/${fileId}`).then
 export const saveIngestText = (fileId, body) => http.put(`/policies/ingest/${fileId}/text`, body).then(r => r.data)
 export const reparseIngest = (fileId) => http.post(`/policies/ingest/${fileId}/reparse`).then(r => r.data)
 export const startIngestOcr = (fileId) => http.post(`/policies/ingest/${fileId}/ocr`).then(r => r.data)
-export const confirmIngest = (fileId) => http.post(`/policies/ingest/${fileId}/confirm`).then(r => r.data)
+export const confirmIngest = (fileId, body) => http.post(`/policies/ingest/${fileId}/confirm`, body || {}).then(r => r.data)
 export const abandonIngest = (fileId) => http.delete(`/policies/ingest/${fileId}`).then(r => r.data)
 export const getPendingIngests = (libraryId) => http.get('/policies/ingest/pending', { params: { libraryId } }).then(r => r.data)
 

@@ -95,6 +95,22 @@
             条款号命中率 {{ Math.round(pastePreview.clauseHintRatio * 100) }}%
           </el-tag>
         </div>
+        <el-alert v-if="pasteDedup?.exact" type="error" :closable="false" show-icon style="margin-bottom: 10px">
+          <template #title>
+            该正文已入库：《{{ pasteDedup.exact.policyTitle || '已有政策' }}》。为避免重复分片，请直接打开已有政策。
+          </template>
+          <el-button link type="primary" @click="openDedupPolicy(pasteDedup.exact)">打开已有政策</el-button>
+        </el-alert>
+        <el-alert v-else-if="pasteNeedsAck" type="warning" :closable="false" show-icon style="margin-bottom: 10px"
+                  title="发现相似或同文号的政策，确认不是重复后再入库。">
+          <div v-for="c in pasteDedup.similar" :key="'s' + c.policyId" class="dedup-line">
+            相似度 {{ Math.round(c.similarity * 100) }}% · 《{{ c.policyTitle }}》
+            <span v-if="c.docNo" class="hint">{{ c.docNo }}</span>
+          </div>
+          <div v-for="c in pasteDedup.docNoMatches" :key="'d' + c.policyId" class="dedup-line">
+            同文号 · 《{{ c.policyTitle }}》<span v-if="c.docNo" class="hint">{{ c.docNo }}</span>
+          </div>
+        </el-alert>
         <el-input v-model="form.sourceText" type="textarea" :rows="14" placeholder="粘贴政策全文" />
         <div class="hint">修改正文后请点「重新预览」，结构统计会按新正文重算。</div>
         <div class="preview-sum">
@@ -120,6 +136,9 @@
           <el-form-item label="政策标题"><el-input v-model="form.title" /></el-form-item>
           <el-form-item label="文号"><el-input v-model="form.docNo" /></el-form-item>
           <el-form-item label="发文机关"><el-input v-model="form.issuer" /></el-form-item>
+          <el-form-item v-if="pasteNeedsAck" label="入库原因" required>
+            <el-input v-model="ackReason" placeholder="例如：修订版 / 不同单位同文号，必填" />
+          </el-form-item>
           <el-form-item label="生效日期">
             <el-date-picker v-model="form.effectDate" type="date" value-format="YYYY-MM-DD" />
           </el-form-item>
@@ -202,7 +221,9 @@
         <template v-else-if="mode === 'paste'">
           <el-button @click="step = 1">返回修改</el-button>
           <el-button :loading="pasteBusy" @click="doPastePreview">重新预览</el-button>
-          <el-button type="primary" :loading="busy" @click="upload">确认入库</el-button>
+          <el-button type="primary" :loading="busy"
+                     :disabled="pasteBlocked || (pasteNeedsAck && !ackReason.trim())"
+                     @click="upload">确认入库</el-button>
         </template>
         <template v-else>
           <template v-if="ingest.parseStatus === 'unsupported'">
@@ -267,6 +288,49 @@
         <el-button v-if="duplicateAccessible" type="primary" @click="openDuplicatePolicy">打开已有政策</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="dedupDlg" :title="dedupIsExact ? '内容已入库' : '疑似重复入库'"
+               width="560px">
+      <template v-if="dedupIsExact">
+        <p class="dup-lead">
+          该正文与已入库政策完全一致，系统已阻止重复导入，避免生成两套条款与分片。
+        </p>
+        <el-descriptions :column="1" border size="small">
+          <el-descriptions-item label="政策">《{{ dedup.dedup.exact.policyTitle || '已有政策' }}》</el-descriptions-item>
+          <el-descriptions-item v-if="dedup.dedup.exact.docNo" label="文号">{{ dedup.dedup.exact.docNo }}</el-descriptions-item>
+          <el-descriptions-item v-if="dedup.dedup.exact.issuer" label="发文机关">{{ dedup.dedup.exact.issuer }}</el-descriptions-item>
+          <el-descriptions-item v-if="dedup.dedup.exact.createdAt" label="入库时间">{{ formatTime(dedup.dedup.exact.createdAt) }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert v-if="!dedupCandidateAccessible(dedup.dedup.exact)" type="warning" :closable="false" show-icon
+                  style="margin-top: 8px" title="目标政策所在知识库当前账号无权访问。"/>
+      </template>
+      <template v-else>
+        <p class="dup-lead">{{ dedup?.message || '发现相似或同文号的政策，确认不是重复后再入库。' }}</p>
+        <div v-for="c in dedup?.dedup?.similar || []" :key="'s' + c.policyId" class="dedup-line">
+          相似度 {{ Math.round(c.similarity * 100) }}% · 《{{ c.policyTitle }}》
+          <span v-if="c.docNo" class="hint">{{ c.docNo }}</span>
+        </div>
+        <div v-for="c in dedup?.dedup?.docNoMatches || []" :key="'d' + c.policyId" class="dedup-line">
+          同文号 · 《{{ c.policyTitle }}》<span v-if="c.docNo" class="hint">{{ c.docNo }}</span>
+        </div>
+        <el-form-item label="入库原因" required style="margin-top: 14px">
+          <el-input v-model="dedupReasonInput" type="textarea" :rows="2"
+                    placeholder="例如：修订版 / 不同单位同文号，必填" />
+        </el-form-item>
+      </template>
+      <template #footer>
+        <template v-if="dedupIsExact">
+          <el-button @click="dedupDlg = false">返回修改</el-button>
+          <el-button v-if="dedupCandidateAccessible(dedup.dedup.exact)" type="primary"
+                     @click="openDedupPolicy(dedup.dedup.exact)">打开已有政策</el-button>
+        </template>
+        <template v-else>
+          <el-button @click="dedupDlg = false">取消</el-button>
+          <el-button type="primary" :loading="busy" :disabled="!dedupReasonInput.trim()"
+                     @click="retryWithAck">仍然入库</el-button>
+        </template>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -309,6 +373,12 @@ const duplicate = ref(null)
 // 粘贴入库的预览结果：不落库，只用于 step 2 的结构表格
 const pastePreview = ref({})
 const pasteBusy = ref(false)
+// 入库去重：ackReason 是 L2/L3 命中后用户填写的原因；dedup 是 409 返回的明细
+const ackReason = ref('')
+const dedupDlg = ref(false)
+const dedup = ref(null)
+const dedupReasonInput = ref('')
+const dedupSource = ref('paste')
 
 const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
   ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
@@ -321,6 +391,17 @@ const duplicateAccessible = computed(() => {
   if (!d?.policyId || d.libraryId == null) return false
   return session.libraryIds.map(Number).includes(Number(d.libraryId))
 })
+
+// 粘贴预览里的去重结果：exact 硬拦，similar/docNoMatches 需要填写原因
+const pasteDedup = computed(() => pastePreview.value.dedup || null)
+const pasteBlocked = computed(() => !!pasteDedup.value?.exact)
+const pasteNeedsAck = computed(() => !pasteBlocked.value
+  && ((pasteDedup.value?.similar?.length || 0) + (pasteDedup.value?.docNoMatches?.length || 0) > 0))
+const dedupIsExact = computed(() => !!dedup.value?.dedup?.exact)
+
+function dedupCandidateAccessible(c) {
+  return c?.libraryId != null && session.libraryIds.map(Number).includes(Number(c.libraryId))
+}
 
 const UNIT_LABEL = { chapter: '章', section: '节', table: '表格', preamble: '前言', paragraph: '段落', clause: '条款' }
 const MODE_LABEL = { ARTICLE: '按条', ITEM: '按项', PARAGRAPH: '按段', FALLBACK: '兜底', EMPTY: '空文档' }
@@ -389,16 +470,27 @@ async function upload() {
   }
   busy.value = true
   try {
-    const p = await createPolicy({ ...form.value, libraryId: libraryId.value })
+    const p = await createPolicy({
+      ...form.value,
+      libraryId: libraryId.value,
+      dedupReason: ackReason.value.trim() || undefined
+    })
     dlg.value = false
     form.value = { title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' }
     pastePreview.value = {}
+    ackReason.value = ''
     await loadTree()
     await loadPolicies()
     ElMessage.success(`已入库并完成分片：${p.title}`)
     router.push(`/policies/${p.id}`)
   } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '入库失败')
+    const data = e?.response?.data
+    // 409 去重：exact 只能打开已有政策；similar/docNo 可填写原因后强制入库
+    if (data?.dedup) {
+      openDedup(data, 'paste')
+      return
+    }
+    ElMessage.error(data?.message || '入库失败')
   } finally {
     busy.value = false
   }
@@ -411,7 +503,12 @@ async function doPastePreview() {
   }
   pasteBusy.value = true
   try {
-    pastePreview.value = await previewPolicyStructure({ text: form.value.sourceText })
+    ackReason.value = ''
+    pastePreview.value = await previewPolicyStructure({
+      text: form.value.sourceText,
+      docNo: form.value.docNo,
+      libraryId: libraryId.value
+    })
     step.value = 2
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || '结构预览失败')
@@ -420,12 +517,45 @@ async function doPastePreview() {
   }
 }
 
+// ---------------- 入库去重（L2/L3 强制入库与 409 兜底） ----------------
+
+function openDedup(data, source) {
+  dedup.value = data
+  dedupSource.value = source
+  dedupReasonInput.value = ackReason.value || ''
+  dedupDlg.value = true
+}
+
+function resetDedup() {
+  dedup.value = null
+  dedupReasonInput.value = ''
+}
+
+async function retryWithAck() {
+  const reason = dedupReasonInput.value.trim()
+  if (!reason) return
+  ackReason.value = reason
+  dedupDlg.value = false
+  if (dedupSource.value === 'file') await doConfirm()
+  else await upload()
+}
+
+async function openDedupPolicy(c) {
+  if (!c?.policyId) return
+  dedupDlg.value = false
+  dlg.value = false
+  await loadTree()
+  await loadPolicies()
+  router.push(`/policies/${c.policyId}`)
+}
+
 // ---------------- 文件摄取 ----------------
 
 function openDialog() {
   step.value = 1
   mode.value = 'file'
   pastePreview.value = {}
+  ackReason.value = ''
   loadPending()
   dlg.value = true
 }
@@ -510,6 +640,7 @@ function formatTime(v) {
 function enterPreview(res) {
   ingest.value = res
   draft.value = { text: res.text || '', title: res.title || '', docNo: res.docNo || '', issuer: res.issuer || '' }
+  ackReason.value = ''
   pageNo.value = 1
   step.value = 2
   startPolling()
@@ -593,6 +724,7 @@ async function switchToPaste() {
   form.value.sourceText = draft.value.text || ''
   form.value.title = draft.value.title || form.value.title
   pastePreview.value = {}
+  ackReason.value = ''
   step.value = 1
   mode.value = 'paste'
 }
@@ -619,14 +751,22 @@ async function doConfirm() {
       docNo: draft.value.docNo,
       issuer: draft.value.issuer
     })
-    const res = await confirmIngest(ingest.value.fileId)
+    const res = await confirmIngest(ingest.value.fileId, {
+      dedupReason: ackReason.value.trim() || undefined
+    })
     dlg.value = false
+    ackReason.value = ''
     await loadTree()
     await loadPolicies()
     ElMessage.success(`已入库并完成分片：${res.chunks} 片`)
     router.push(`/policies/${res.policyId}`)
   } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '确认入库失败')
+    const data = e?.response?.data
+    if (data?.dedup) {
+      openDedup(data, 'file')
+      return
+    }
+    ElMessage.error(data?.message || '确认入库失败')
   } finally {
     busy.value = false
   }
@@ -640,6 +780,8 @@ function onDialogClosed() {
   ingest.value = {}
   draft.value = { text: '', title: '', docNo: '', issuer: '' }
   pastePreview.value = {}
+  ackReason.value = ''
+  resetDedup()
   pageNo.value = 1
 }
 async function addCategory() {
@@ -695,6 +837,8 @@ const statusText = (s) => s === 'decomposed' ? '已拆解' : s === 'decomposing'
 .preview-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .preview-head .hint { margin-top: 0; }
 .dup-lead { margin: 0 0 12px; line-height: 1.7; color: #3d4d63; }
+.dedup-line { margin-top: 6px; line-height: 1.7; color: #3d4d63; font-size: 13px; }
+.dedup-line .hint { margin-left: 8px; }
 .page-img { width: 280px; height: 380px; background: #f5f7fa; border: 1px solid #e6ebf2; border-radius: 6px; }
 .page-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 12px; color: #8b99ad; }
 .hint { font-size: 12px; color: #8b99ad; margin-top: 6px; line-height: 1.6; }

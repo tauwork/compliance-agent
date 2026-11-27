@@ -17,6 +17,9 @@ import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicySourceFileMapper;
 import com.pcmvp.policy.service.PolicyService;
+import com.pcmvp.policy.dedup.DedupCheck;
+import com.pcmvp.policy.dedup.PolicyDedupService;
+import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.structure.PlainTextBlockBuilder;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.ChunkUnit;
@@ -72,6 +75,7 @@ public class PolicyIngestService {
     private final PolicyOcrWorker ocrWorker;
     private final ObjectProvider<IngestAudit> auditProvider;
     private final PolicyStructureService structureService;
+    private final PolicyDedupService dedupService;
 
     public PolicyIngestService(PolicySourceFileMapper fileMapper, PolicyChunkMapper chunkMapper,
                                PolicyLibraryMapper libraryMapper, PolicyService policyService,
@@ -79,7 +83,7 @@ public class PolicyIngestService {
                                List<DocumentParser> parsers, BlockCodec codec, IngestProperties props,
                                PdfPageRenderer renderer, OcrEngine ocr,
                                PolicyOcrWorker ocrWorker, ObjectProvider<IngestAudit> auditProvider,
-                               PolicyStructureService structureService) {
+                               PolicyStructureService structureService, PolicyDedupService dedupService) {
         this.fileMapper = fileMapper;
         this.chunkMapper = chunkMapper;
         this.libraryMapper = libraryMapper;
@@ -94,6 +98,7 @@ public class PolicyIngestService {
         this.ocrWorker = ocrWorker;
         this.auditProvider = auditProvider;
         this.structureService = structureService;
+        this.dedupService = dedupService;
     }
 
     // ---------------- 摄取 ----------------
@@ -441,6 +446,14 @@ public class PolicyIngestService {
 
     @Transactional
     public Map<String, Object> confirm(Long fileId) {
+        return confirm(fileId, null);
+    }
+
+    /**
+     * @param dedupReason L2/L3 命中后用户坚持入库的原因；为空表示未确认
+     */
+    @Transactional
+    public Map<String, Object> confirm(Long fileId, String dedupReason) {
         PolicySourceFile row = require(fileId);
         if (row.getPolicyId() != null) {
             Map<String, Object> again = new LinkedHashMap<>();
@@ -476,6 +489,17 @@ public class PolicyIngestService {
         p.setSourceType(row.getSourceType());
         p.setSourceFileId(row.getId());
 
+        // 跨渠道去重：上传 PDF 与粘贴全文最终都落到 policy.source_text，必须用同一套正文指纹
+        DedupCheck check = dedupService.check(text, p.getDocNo(), p.getLibraryId(), null);
+        if (check.blocked()) {
+            // 与粘贴入库一致：拦截用 409 留痕，不写审计链（异常会回滚事务）
+            throw PolicyDuplicateException.exact(check);
+        }
+        String reason = dedupReason == null ? null : dedupReason.trim();
+        if (check.needsAck() && (reason == null || reason.isEmpty())) {
+            throw PolicyDuplicateException.needsAck(check);
+        }
+
         // 先插政策、再回填 file.policy_id、最后 rebuild：
         // 顺序反了的话 rebuild 里的 AnchorService 按 policy_id 查不到来源文件，页码会全丢
         Policy saved = policyService.insertDraft(p);
@@ -488,6 +512,14 @@ public class PolicyIngestService {
         long chunks = chunkMapper.selectCount(new LambdaQueryWrapper<PolicyChunk>()
                 .eq(PolicyChunk::getPolicyId, saved.getId()));
         audit("CONFIRM", row.getId(), Map.of("policyId", saved.getId(), "chars", text.length(), "chunks", chunks));
+        if (check.needsAck()) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("policyId", saved.getId());
+            payload.put("reason", reason);
+            payload.put("candidates", check.candidateIds().toString());
+            payload.put("sourceType", row.getSourceType());
+            audit("DEDUP_OVERRIDE", row.getId(), payload);
+        }
         log.info("policy ingest confirmed fileId={} policyId={} chunks={}", row.getId(), saved.getId(), chunks);
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -625,11 +657,16 @@ public class PolicyIngestService {
         return "png";
     }
 
+    public Map<String, Object> previewText(String text) {
+        return previewText(text, null, null);
+    }
+
     /**
      * 粘贴入库前的结构预览：不落库、不建草稿，与文件摄取预览共用同一套 StructureScanner。
-     * <p>返回字段与摄取预览保持一致（previewTotal/structureMode/previewWarnings），前端复用同一块预览表格。
+     * <p>返回字段与摄取预览保持一致（previewTotal/structureMode/previewWarnings），
+     * 同时附带 L1/L2/L3 去重结果，前端可在确认入库前提示。
      */
-    public Map<String, Object> previewText(String text) {
+    public Map<String, Object> previewText(String text, String docNo, Long libraryId) {
         if (text == null || text.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "全文不能为空");
         }
@@ -648,6 +685,7 @@ public class PolicyIngestService {
         m.put("previewTotal", preview.total());
         m.put("structureMode", preview.mode());
         m.put("previewWarnings", preview.warnings());
+        m.put("dedup", dedupService.check(text, docNo, libraryId, null).toMap());
         return m;
     }
 
