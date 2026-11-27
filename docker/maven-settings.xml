@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  镜像内 Maven 配置：
+  1) 阿里云公共仓镜像，避免从 Maven Central 慢速拉取；
+  2) 显式固定 localRepository，与 Dockerfile 里 BuildKit cache 挂载路径保持一致。
+  （官方 maven 镜像默认 settings-docker.xml 会把仓库指到 /usr/share/maven/ref/repository，
+    这里覆盖成 /root/.m2/repository，便于 BuildKit 跨次构建复用依赖缓存。）
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+
+    <localRepository>/root/.m2/repository</localRepository>
+
+    <mirrors>
+        <mirror>
+            <id>aliyun-public</id>
+            <name>Aliyun Public</name>
+            <url>https://maven.aliyun.com/repository/public</url>
+            <!-- 只镜像 central，避免影响其他显式声明的仓库 -->
+            <mirrorOf>central</mirrorOf>
+        </mirror>
+    </mirrors>
+</settings>

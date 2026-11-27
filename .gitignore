@@ -12,3 +12,23 @@ backups/
 
 # 预审 skill 的个人服务地址配置（模板 config.example.json 仍进 git）
 .workbuddy/pcm-config.json
+
+# 本地一键重建镜像/重启容器脚本（个人环境专用，不入库）
+/rebuild-local.ps1
+/rebuild-local.cmd
+/start-web-main.ps1
+/start-web-main.cmd
+/start-web-baseline.ps1
+/start-web-baseline.cmd
+/start-baseline-backend.ps1
+/start-baseline-backend.cmd
+/web/vite.baseline.config.js
+
+# 本地 IDE、个人工具与一次性草稿（不入库）
+.vscode/
+.idea/
+*.iml
+.workbuddy/
+Dockerfile.local
+mcp-server/.verify/
+docs/_drafts/

@@ -1,6 +1,10 @@
 # 政策合规智能体 MVP · 单体应用镜像（多阶段构建：JDK21编译 → JRE21运行）
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
+
+# 阿里云镜像源 + 固定 localRepository（与下面的 cache 挂载路径一致）
+COPY docker/maven-settings.xml /root/.m2/settings.xml
+
 COPY pom.xml .
 COPY rule-module rule-module
 COPY audit-module audit-module
@@ -9,7 +13,9 @@ COPY policy-module policy-module
 COPY agent-module agent-module
 COPY llm-module llm-module
 COPY app app
-RUN mvn -q -DskipTests package
+# 依赖缓存：跨次构建复用 ~/.m2/repository，源码改动时只重新编译，不重新下载依赖
+RUN --mount=type=cache,target=/root/.m2/repository \
+    mvn -q -DskipTests package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
