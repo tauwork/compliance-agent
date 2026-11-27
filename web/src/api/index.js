@@ -42,6 +42,8 @@ export const createLibrary = (body) => http.post('/policies/libraries', body).th
 export const getPolicies = (params) => http.get('/policies', { params }).then(r => r.data)
 export const getPolicy = (id) => http.get(`/policies/${id}`).then(r => r.data)
 export const createPolicy = (p) => http.post('/policies', p).then(r => r.data)
+// 政策条款视图（只读）：条款 + 义务，用于详情页“条款”Tab
+export const getPolicyClauseView = (id) => http.get(`/policies/${id}/decompose`).then(r => r.data)
 // 粘贴全文的结构预览：不落库，仅返回条款/分片统计与预览列表
 export const previewPolicyStructure = (body) => http.post('/policies/structure/preview', body).then(r => r.data)
 export const updatePolicy = (id, p) => http.put(`/policies/${id}`, p).then(r => r.data)

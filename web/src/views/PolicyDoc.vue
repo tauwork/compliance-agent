@@ -17,6 +17,64 @@
     </div>
 
     <el-tabs v-model="tab">
+      <el-tab-pane :label="`条款 ${clauseViews.length}`" name="clauses">
+        <div class="bar">
+          <span class="hint">
+            条款是引用单位：规则、问答与审计都指向条款；分片是检索单位，可在「分片」页编辑。
+            条款正文来自原文，人工修订第 1 部分分片时会同步回条款。
+          </span>
+          <el-button size="small" :loading="clauseBusy" @click="loadClauses">刷新</el-button>
+        </div>
+        <el-empty v-if="!clauseViews.length" description="还没有条款。可到「分片」页重新分片，或检查正文条号体例。" />
+        <el-table v-else :data="clauseRows" stripe row-key="id" empty-text="还没有条款">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="clause-body">
+                <div class="clause-text">{{ row.content || '（空）' }}</div>
+                <div class="clause-sub">
+                  <div>
+                    <b>所属分片（{{ row.chunks.length }}）</b>
+                    <div v-if="!row.chunks.length" class="hint">该条款没有启用的分片</div>
+                    <div v-for="k in row.chunks" :key="k.id" class="line">
+                      #{{ k.seq }} · {{ chunkLabel(k) }}
+                      <el-tag v-if="k.revisedBy === 'human'" size="small" type="warning" style="margin-left: 6px">人工修订</el-tag>
+                    </div>
+                  </div>
+                  <div>
+                    <b>义务（{{ row.obligations.length }}）</b>
+                    <div v-if="!row.obligations.length" class="hint">尚未拆出义务</div>
+                    <div v-for="o in row.obligations" :key="o.id" class="line">
+                      {{ o.description }}
+                      <span v-if="o.dept || o.threshold || o.deadline" class="hint">
+                        {{ [o.dept, o.threshold, o.deadline].filter(Boolean).join(' · ') }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="clauseNo" label="条号" width="110" />
+          <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="path" label="章节路径" min-width="200" show-overflow-tooltip />
+          <el-table-column label="页" width="70">
+            <template #default="{ row }">{{ row.pageNo ? `P${row.pageNo}` : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="分片" width="70">
+            <template #default="{ row }">{{ row.chunks.length }}</template>
+          </el-table-column>
+          <el-table-column label="义务" width="70">
+            <template #default="{ row }">{{ row.obligations.length }}</template>
+          </el-table-column>
+          <el-table-column label="来源" width="96">
+            <template #default="{ row }">
+              <el-tag v-if="row.revisedBy === 'human'" size="small" type="warning">人工修订</el-tag>
+              <span v-else class="hint">AI</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
       <el-tab-pane :label="`分片 ${chunks.length}`" name="chunks">
         <div class="bar">
           <span class="hint">条款与分片由同一份结构生成。人工改过的分片会标记「人工修订」，重新分片时保留内容。</span>
@@ -92,12 +150,12 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  createQa, deleteChunk, deleteQa, decompose, generateQas, getChunks, getPolicy, getPolicyRules, getQas,
-  rebuildChunks, saveChunk, updatePolicy
+  createQa, deleteChunk, deleteQa, decompose, generateQas, getChunks, getPolicy, getPolicyClauseView,
+  getPolicyRules, getQas, rebuildChunks, saveChunk, updatePolicy
 } from '../api'
 import { session } from '../session'
 
@@ -105,8 +163,10 @@ const route = useRoute()
 const denied = ref(false)
 const policy = ref(null)
 const expireDate = ref(null)
-const tab = ref('chunks')
+const tab = ref('clauses')
 const chunks = ref([])
+const clauseViews = ref([])
+const clauseBusy = ref(false)
 const qas = ref([])
 const rules = ref([])
 const busy = ref(false)
@@ -134,6 +194,34 @@ function chunkLabel(c) {
   return c.heading
 }
 
+// 条款行：把义务与启用中的分片按 clauseId 挂到条款上，避免模板里反复查找
+const clauseRows = computed(() => {
+  const byClause = new Map()
+  for (const k of chunks.value) {
+    if (k.clauseId == null) continue
+    const list = byClause.get(k.clauseId) || []
+    list.push(k)
+    byClause.set(k.clauseId, list)
+  }
+  return clauseViews.value.map(v => ({
+    ...v.clause,
+    obligations: v.obligations || [],
+    chunks: byClause.get(v.clause.id) || []
+  }))
+})
+
+async function loadClauses() {
+  clauseBusy.value = true
+  try {
+    const d = await getPolicyClauseView(id())
+    clauseViews.value = d.clauses || []
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '条款加载失败')
+  } finally {
+    clauseBusy.value = false
+  }
+}
+
 onMounted(load)
 async function load() {
   denied.value = false
@@ -147,6 +235,7 @@ async function load() {
   chunks.value = await getChunks(id())
   qas.value = await getQas(id())
   rules.value = await getPolicyRules(id())
+  await loadClauses()
 }
 async function saveExpire() {
   policy.value = await updatePolicy(id(), { expireDate: expireDate.value, libraryId: policy.value.libraryId })
@@ -159,6 +248,7 @@ async function rebuild() {
   busy.value = true
   try {
     chunks.value = await rebuildChunks(id())
+    await loadClauses()
     const kept = chunks.value.filter(x => x.revisedBy === 'human').length
     ElMessage.success(kept
       ? `已分成 ${chunks.value.length} 片，保留 ${kept} 处人工修订`
@@ -198,6 +288,7 @@ async function runDecompose() {
     const r = await decompose(id())
     rules.value = await getPolicyRules(id())
     policy.value = await getPolicy(id())
+    await loadClauses()
     if (r.clauses === 0) {
       ElMessage.warning(r.message || '未识别到条款，请检查编号体例')
     } else {
@@ -218,6 +309,11 @@ async function runDecompose() {
 .block { margin-bottom: 10px; }
 .chunk-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
 .path { font-size: 12px; color: #7b8aa0; margin-bottom: 8px; }
+.clause-body { padding: 4px 8px 10px; }
+.clause-text { white-space: pre-wrap; line-height: 1.8; color: #2b3547; background: #fafbfd;
+  border: 1px solid #eef1f6; border-radius: 6px; padding: 10px 12px; max-height: 320px; overflow: auto; }
+.clause-sub { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 12px; font-size: 13px; }
+.clause-sub .line { margin-top: 6px; color: #3d4d63; line-height: 1.6; }
 .ops { margin-top: 8px; }
 .q { font-weight: 700; margin-bottom: 6px; }
 .a { color: #3d4d63; line-height: 1.7; white-space: pre-wrap; }
