@@ -25,7 +25,8 @@ public final class SystemCatalog {
             new Group("系统管理", List.of(
                     new Item("/system/users", "用户管理"),
                     new Item("/system/roles", "角色权限"),
-                    new Item("/system/models", "模型配置")))
+                    new Item("/system/models", "模型配置"),
+                    new Item("/system/audit", "审计日志")))
     );
 
     public static final List<String> KEYS = GROUPS.stream().flatMap(g -> g.items().stream()).map(Item::key).toList();

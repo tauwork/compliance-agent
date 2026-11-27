@@ -2,13 +2,16 @@ package com.pcmvp.audit.controller;
 
 import com.pcmvp.audit.domain.Declaration;
 import com.pcmvp.audit.domain.PrecheckOpinion;
+import com.pcmvp.audit.service.AuditLogQueryService;
 import com.pcmvp.audit.service.HashChainService;
 import com.pcmvp.audit.service.PrecheckService;
 import com.pcmvp.audit.service.RiskEventService;
 import com.pcmvp.audit.service.StatsService;
 import com.pcmvp.audit.domain.RiskEvent;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -20,10 +23,12 @@ public class AuditController {
     private final RiskEventService riskEventService;
     private final StatsService statsService;
     private final HashChainService chainService;
+    private final AuditLogQueryService auditLogQueryService;
     private final com.pcmvp.audit.service.InspectionService inspectionService;
 
     public AuditController(PrecheckService precheckService, RiskEventService riskEventService,
                            StatsService statsService, HashChainService chainService,
+                           AuditLogQueryService auditLogQueryService,
                            com.pcmvp.audit.service.GuaranteePrecheckService guaranteePrecheckService,
                            com.pcmvp.audit.service.LeasePrecheckService leasePrecheckService,
                            com.pcmvp.audit.service.InspectionService inspectionService) {
@@ -31,6 +36,7 @@ public class AuditController {
         this.riskEventService = riskEventService;
         this.statsService = statsService;
         this.chainService = chainService;
+        this.auditLogQueryService = auditLogQueryService;
         this.guaranteePrecheckService = guaranteePrecheckService;
         this.leasePrecheckService = leasePrecheckService;
         this.inspectionService = inspectionService;
@@ -144,5 +150,24 @@ public class AuditController {
     @GetMapping("/api/audit/chain/verify")
     public Map<String, Object> verifyChain() {
         return chainService.verifyChain();
+    }
+
+    /**
+     * 审计日志只读分页查询。时间格式与前端 date-picker 保持一致：yyyy-MM-dd HH:mm:ss。
+     * <p>keyword 只匹配 payload（原因、标题、政策 ID 等事实快照）。
+     */
+    @GetMapping("/api/audit/logs")
+    public Map<String, Object> auditLogs(
+            @RequestParam(required = false) String bizType,
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String entityRef,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false)
+            @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime from,
+            @RequestParam(required = false)
+            @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime to,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return auditLogQueryService.page(bizType, action, entityRef, keyword, from, to, page, size);
     }
 }

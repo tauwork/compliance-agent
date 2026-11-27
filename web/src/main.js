@@ -18,6 +18,7 @@ import Usage from './views/Usage.vue'
 import Users from './views/Users.vue'
 import Roles from './views/Roles.vue'
 import ModelConfig from './views/ModelConfig.vue'
+import AuditLogs from './views/AuditLogs.vue'
 import { loadSession } from './session'
 
 const router = createRouter({
@@ -36,7 +37,8 @@ const router = createRouter({
     { path: '/usage', component: Usage },
     { path: '/system/users', component: Users },
     { path: '/system/roles', component: Roles },
-    { path: '/system/models', component: ModelConfig }
+    { path: '/system/models', component: ModelConfig },
+    { path: '/system/audit', component: AuditLogs }
   ]
 })
 

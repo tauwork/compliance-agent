@@ -25,6 +25,8 @@ http.interceptors.response.use(
 export const getOverview = () => http.get('/stats/overview').then(r => r.data)
 export const getPrecheckFeed = () => http.get('/precheck/feed').then(r => r.data)
 export const verifyChain = () => http.get('/audit/chain/verify').then(r => r.data)
+// 审计日志只读查询：按动作/业务类型/实体/关键字分页
+export const getAuditLogs = (params) => http.get('/audit/logs', { params }).then(r => r.data)
 
 // 用量看板（仅 admin / officer 菜单可见）
 export const getLlmUsage = (params) => http.get('/stats/llm-usage', { params }).then(r => r.data)
