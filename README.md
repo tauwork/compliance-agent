@@ -4,18 +4,18 @@
 
 ## 架构
 
-单体 = 一个后端jar + 一个MySQL实例（Docker两容器）。六业务模块进程内聚合：
+单体 = 一个后端jar + 一个PostgreSQL实例（Docker两容器）。六业务模块进程内聚合：
 
 | 模块 | 职责 | 状态 |
 |------|------|------|
 | policy-module | 政策/条款/义务/控制点管理、五级视图、义务人工修正 | ✅ |
 | rule-module | 规则DSL管理 + 确定性评估（内置解释器，同数据同规则必同结论） | ✅ |
-| audit-module | 三场景前置预审/申报单/风险事件/分口径统计 + MySQL哈希链防篡改留痕 | ✅ |
+| audit-module | 三场景前置预审/申报单/风险事件/分口径统计 + 哈希链防篡改留痕 | ✅ |
 | remediation-module | 整改工单状态机（复核通过联动风险事件闭环） | ✅ |
 | agent-module | 政策拆解流水线（五步+人工门禁）/ AI归因 / 对话助手 | ✅ |
 | llm-module | DeepSeek客户端（OpenAI兼容，脱敏/限流/留痕/降级） | ✅ |
 
-技术栈：Java 21 · Spring Boot 3.3 · MyBatis-Plus · Flyway · MySQL 8 · Vue 3 · Vite · Element Plus · Pinia · Vue Router
+技术栈：Java 21 · Spring Boot 3.3 · MyBatis-Plus · Flyway · PostgreSQL 16 · Vue 3 · Vite · Element Plus · Pinia · Vue Router
 
 ## 快速开始
 
@@ -63,7 +63,7 @@ sh scripts/acceptance-m1.sh    # M1专项（含篡改检测）
 
 ```
 policy-compliance-mvp/
-├── docker-compose.yml / Dockerfile   # app + mysql 两容器
+├── docker-compose.yml / Dockerfile   # app + postgres 两容器
 ├── app/                # 启动模块（Flyway V1/V2迁移）
 ├── rule-module/ ... llm-module/      # 六业务模块
 ├── web/                # Vue3 + Element Plus 七屏

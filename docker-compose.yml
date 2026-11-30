@@ -1,8 +1,31 @@
-# 政策合规智能体 MVP · 部署编排（单体：app + mysql 两容器）
+# 政策合规智能体 MVP · 部署编排（单体：app + postgres 两容器）
 # 启动：docker compose up -d --build
 # 访问：http://localhost:8080 （API）；前端开发模式见 web/README
+# 回滚到 MySQL：docker compose --profile mysql up -d
 services:
+  postgres:
+    image: postgres:16
+    container_name: pcm-postgres
+    environment:
+      POSTGRES_DB: pcm
+      POSTGRES_USER: pcm
+      POSTGRES_PASSWORD: pcm123456
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
+    ports:
+      - "5433:5432"          # 避开本机可能已有的 5432
+    volumes:
+      - pcm-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U pcm -d pcm" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # A 阶段保留 MySQL 容器与卷，默认不启动；切回时加 --profile mysql
   mysql:
+    profiles: ["mysql"]
     image: mysql:8.4
     container_name: pcm-mysql
     environment:
@@ -26,14 +49,14 @@ services:
     build: .
     container_name: pcm-app
     depends_on:
-      mysql:
+      postgres:
         condition: service_healthy
     environment:
-      MYSQL_HOST: mysql
-      MYSQL_PORT: "3306"
-      MYSQL_DB: pcm
-      MYSQL_USER: pcm
-      MYSQL_PASSWORD: pcm123456
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_DB: pcm
+      PG_USER: pcm
+      PG_PASSWORD: pcm123456
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       TZ: Asia/Shanghai
       STRUCTURE_V2_ENABLED: "true"
@@ -51,4 +74,5 @@ services:
       - ./policy-files:/app/policy-files
 
 volumes:
+  pcm-pg-data:
   pcm-mysql-data:

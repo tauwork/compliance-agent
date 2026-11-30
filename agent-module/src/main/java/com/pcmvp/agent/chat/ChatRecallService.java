@@ -203,6 +203,7 @@ public class ChatRecallService {
                 .eq(PolicyChunk::getEnabled, true)
                 .in(PolicyChunk::getUnitType, CITABLE_UNITS)
                 .and(x -> applyOrLike(x, terms, PolicyChunk::getContent, PolicyChunk::getHeading))
+                .orderByAsc(PolicyChunk::getId)
                 .last("LIMIT " + CANDIDATE_LIMIT);
         List<PolicyChunk> rows = chunkMapper.selectList(w);
         return rows == null ? List.of() : rows;
@@ -213,6 +214,7 @@ public class ChatRecallService {
                 .in(Clause::getPolicyId, policyIds)
                 .eq(Clause::getStatus, "active")
                 .and(x -> applyOrLike(x, terms, Clause::getContent, Clause::getTitle))
+                .orderByAsc(Clause::getId)
                 .last("LIMIT " + CANDIDATE_LIMIT);
         List<Clause> rows = clauseMapper.selectList(w);
         return rows == null ? List.of() : rows;
@@ -291,6 +293,7 @@ public class ChatRecallService {
         LambdaQueryWrapper<PolicyQa> w = new LambdaQueryWrapper<PolicyQa>()
                 .in(PolicyQa::getPolicyId, policyIds)
                 .and(x -> applyOrLike(x, terms, PolicyQa::getQuestion, PolicyQa::getAnswer))
+                .orderByAsc(PolicyQa::getId)
                 .last("LIMIT " + QA_CANDIDATE_LIMIT);
         List<PolicyQa> rows = qaMapper.selectList(w);
         if (rows == null || rows.isEmpty()) {

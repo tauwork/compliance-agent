@@ -5,15 +5,13 @@
 --   3) 进程重启后 queued/running 的草稿由启动补偿重新入队，不依赖内存队列
 
 ALTER TABLE policy_source_file
-  ADD COLUMN ocr_state VARCHAR(16) NOT NULL DEFAULT 'none'
-    COMMENT 'none=无需OCR / queued / running / done / failed',
-  ADD COLUMN ocr_engine VARCHAR(64) NULL COMMENT '实际使用的 OCR 引擎标识',
-  ADD COLUMN ocr_pages_total INT NOT NULL DEFAULT 0 COMMENT '需要 OCR 的页数',
-  ADD COLUMN ocr_pages_done INT NOT NULL DEFAULT 0 COMMENT '已完成页数',
-  ADD COLUMN ocr_message VARCHAR(512) NULL COMMENT 'OCR 完成后的质量提示（页级失败、置信度低）',
-  ADD COLUMN ocr_started_at DATETIME NULL,
-  ADD COLUMN ocr_finished_at DATETIME NULL;
+  ADD COLUMN ocr_state VARCHAR(16) NOT NULL DEFAULT 'none',
+  ADD COLUMN ocr_engine VARCHAR(64),
+  ADD COLUMN ocr_pages_total INT NOT NULL DEFAULT 0,
+  ADD COLUMN ocr_pages_done INT NOT NULL DEFAULT 0,
+  ADD COLUMN ocr_message VARCHAR(512),
+  ADD COLUMN ocr_started_at TIMESTAMP,
+  ADD COLUMN ocr_finished_at TIMESTAMP;
 
 -- 启动补偿与列表查询都要扫这个组合
-ALTER TABLE policy_source_file
-  ADD KEY idx_ocr_state (ocr_state, policy_id);
+CREATE INDEX idx_source_file_ocr_state ON policy_source_file (ocr_state, policy_id);

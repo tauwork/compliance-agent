@@ -5,14 +5,15 @@ spring:
   application:
     name: policy-compliance-mvp
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DB:pcm}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-    username: ${MYSQL_USER:pcm}
-    password: ${MYSQL_PASSWORD:pcm123456}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:postgresql://${PG_HOST:localhost}:${PG_PORT:5432}/${PG_DB:pcm}
+    username: ${PG_USER:pcm}
+    password: ${PG_PASSWORD:pcm123456}
+    driver-class-name: org.postgresql.Driver
   flyway:
     enabled: true
     locations: classpath:db/migration
-    baseline-on-migrate: true
+    # PG 侧不允许“遇到非空 schema 就 baseline 跳过迁移”，必须让 Flyway 明确报错
+    baseline-on-migrate: false
 
 mybatis-plus:
   configuration:

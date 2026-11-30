@@ -1,6 +1,6 @@
 #!/bin/bash
 # 一键启动（本地开发模式：构建后端 + 启动前端dev）
-# 前置：JDK21+、Maven、Node18+、本地MySQL 8已运行且可建库
+# 前置：JDK21+、Maven、Node18+、Docker（用 compose 起 PostgreSQL 16）
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p logs
@@ -8,16 +8,12 @@ mkdir -p logs
 echo "[1/4] 构建后端..."
 mvn -q clean package -DskipTests
 
-echo "[2/4] 准备数据库（需要root权限，仅本地演示库pcm）..."
-mysql -h${MYSQL_HOST:-127.0.0.1} -P${MYSQL_PORT:-3306} -uroot -e \
-  "CREATE DATABASE IF NOT EXISTS pcm DEFAULT CHARACTER SET utf8mb4;
-   CREATE USER IF NOT EXISTS 'pcm'@'%' IDENTIFIED BY 'pcm123456';
-   CREATE USER IF NOT EXISTS 'pcm'@'localhost' IDENTIFIED BY 'pcm123456';
-   GRANT ALL ON pcm.* TO 'pcm'@'%'; GRANT ALL ON pcm.* TO 'pcm'@'localhost'; FLUSH PRIVILEGES;" \
-  || echo "跳过建库（可能已存在或无root权限，Flyway将自动建表）"
+echo "[2/4] 准备数据库（docker compose postgres）..."
+docker compose up -d postgres
 
 echo "[3/4] 启动后端 :8080 ..."
-MYSQL_HOST=${MYSQL_HOST:-127.0.0.1} MYSQL_PORT=${MYSQL_PORT:-3306} \
+PG_HOST=${PG_HOST:-127.0.0.1} PG_PORT=${PG_PORT:-5433} PG_DB=${PG_DB:-pcm} \
+  PG_USER=${PG_USER:-pcm} PG_PASSWORD=${PG_PASSWORD:-pcm123456} \
   java -jar app/target/app-1.0.0-M1.jar >> logs/backend.log 2>&1 &
 APP_PID=$!
 sleep 8

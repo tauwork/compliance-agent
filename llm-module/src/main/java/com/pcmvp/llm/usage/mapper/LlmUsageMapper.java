@@ -25,7 +25,7 @@ import java.util.List;
 public interface LlmUsageMapper {
 
     /** 第一条真实采集 token 的日期；无采集数据时返回 NULL。不写死迁移日期。 */
-    @Select("SELECT DATE(MIN(created_at)) FROM llm_call_log WHERE prompt_tokens IS NOT NULL")
+    @Select("SELECT CAST(MIN(created_at) AS date) FROM llm_call_log WHERE prompt_tokens IS NOT NULL")
     LocalDate tokenSince();
 
     @Select("""
@@ -49,7 +49,7 @@ public interface LlmUsageMapper {
 
     @Select("""
             <script>
-            SELECT DATE(created_at) AS day,
+            SELECT CAST(created_at AS date) AS day,
                    COUNT(*) AS calls,
                    SUM(CASE WHEN prompt_tokens IS NOT NULL THEN total_tokens END) AS tokens,
                    SUM(CASE WHEN prompt_tokens IS NOT NULL THEN prompt_tokens END) AS prompt_tokens,
@@ -57,7 +57,7 @@ public interface LlmUsageMapper {
             FROM llm_call_log
             WHERE created_at &gt;= #{from} AND created_at &lt; #{toExclusive}
             <if test="userId != null">AND user_id = #{userId}</if>
-            GROUP BY DATE(created_at)
+            GROUP BY CAST(created_at AS date)
             ORDER BY day
             </script>
             """)

@@ -5,6 +5,6 @@
 --   3) 两列都允许 NULL，启动时按需回填存量政策，旧代码可继续运行
 
 ALTER TABLE policy
-  ADD COLUMN content_hash CHAR(64) NULL COMMENT '归一化正文 SHA-256，入库去重',
-  ADD COLUMN content_simhash BIGINT NULL COMMENT '归一化正文 SimHash（64 位），近似重复提示',
-  ADD KEY idx_policy_content_hash (content_hash);
+  ADD COLUMN content_hash CHAR(64) NULL,
+  ADD COLUMN content_simhash BIGINT NULL;
+CREATE INDEX idx_policy_content_hash ON policy (content_hash);
