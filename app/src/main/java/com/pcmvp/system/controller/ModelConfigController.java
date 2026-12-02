@@ -4,6 +4,8 @@ import com.pcmvp.llm.KeyCipher;
 import com.pcmvp.llm.LlmProperties;
 import com.pcmvp.llm.ModelConfigService;
 import com.pcmvp.llm.ModelProvider;
+import com.pcmvp.llm.ModelTypes;
+import com.pcmvp.policy.search.SearchModelService;
 import com.pcmvp.system.domain.SysRole;
 import com.pcmvp.system.domain.SysUser;
 import com.pcmvp.system.mapper.SysRoleMapper;
@@ -29,13 +31,16 @@ public class ModelConfigController {
     private final LlmProperties props;
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
+    private final SearchModelService searchModelService;
 
     public ModelConfigController(ModelConfigService service, LlmProperties props,
-                                 SysUserMapper userMapper, SysRoleMapper roleMapper) {
+                                 SysUserMapper userMapper, SysRoleMapper roleMapper,
+                                 SearchModelService searchModelService) {
         this.service = service;
         this.props = props;
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
+        this.searchModelService = searchModelService;
     }
 
     /** 列表 + 当前生效来源（database / env / none） */
@@ -54,6 +59,12 @@ public class ModelConfigController {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("activeSource", source);
+        Map<String, String> byType = new LinkedHashMap<>();
+        for (String type : List.of(ModelTypes.LLM, ModelTypes.EMBEDDING, ModelTypes.RERANKER)) {
+            ModelProvider p = service.active(type);
+            byType.put(type, p == null ? "none" : "database");
+        }
+        out.put("activeSourceByType", byType);
         out.put("items", service.list().stream().map(this::view).toList());
         return out;
     }
@@ -94,8 +105,11 @@ public class ModelConfigController {
     public Map<String, Object> setDefault(@RequestHeader(value = "X-User-Id", required = false) Long userId,
                                           @PathVariable Long id) {
         requireAdmin(userId);
+        // 先校验：维度已探测 + 该维度有 HNSW 索引；失败不改默认
+        searchModelService.beforeSetDefault(id);
         service.setDefault(id);
-        return Map.of("ok", true);
+        int enqueued = searchModelService.afterSetDefault(id);
+        return Map.of("ok", true, "enqueued", enqueued);
     }
 
     @PutMapping("/{id}/toggle")
@@ -120,7 +134,14 @@ public class ModelConfigController {
         int timeout = 60;
         Long t = longVal(body.get("timeoutSeconds"));
         if (t != null) timeout = t.intValue();
-        return service.test(str(body.get("baseUrl")), key, str(body.get("model")), timeout);
+        String type = str(body.get("modelType"));
+        if (type == null && id != null) {
+            ModelProvider saved = service.get(id);
+            if (saved != null) type = saved.getModelType();
+        }
+        String model = str(body.get("model"));
+        if (model == null || model.isBlank()) model = str(body.get("chatModel"));
+        return service.test(str(body.get("baseUrl")), key, model, timeout, type);
     }
 
     /** 管理员校验：所有端点（含 GET）都要过 */
@@ -138,9 +159,15 @@ public class ModelConfigController {
         if (body.containsKey("provider")) in.setProvider(str(body.get("provider")));
         if (body.containsKey("baseUrl")) in.setBaseUrl(str(body.get("baseUrl")));
         if (body.containsKey("apiKey")) in.setApiKey(str(body.get("apiKey")));
+        if (body.containsKey("modelType")) in.setModelType(ModelTypes.normalize(str(body.get("modelType"))));
+        if (body.containsKey("modelName")) in.setModelName(str(body.get("modelName")));
         if (body.containsKey("chatModel")) in.setChatModel(str(body.get("chatModel")));
         if (body.containsKey("reasonerModel")) in.setReasonerModel(str(body.get("reasonerModel")));
         if (body.containsKey("remark")) in.setRemark(str(body.get("remark")));
+        Long dim = longVal(body.get("dim"));
+        if (dim != null) in.setDim(dim.intValue());
+        Long maxTokens = longVal(body.get("maxTokens"));
+        if (maxTokens != null) in.setMaxTokens(maxTokens.intValue());
         Long timeout = longVal(body.get("timeoutSeconds"));
         if (timeout != null) in.setTimeoutSeconds(timeout.intValue());
         Boolean enabled = bool(body.get("enabled"));
@@ -151,8 +178,14 @@ public class ModelConfigController {
 
     /** 必填与格式校验；不合法直接 400 */
     private void validate(ModelProvider in) {
+        if (in.getModelType() != null) {
+            in.setModelType(ModelTypes.normalize(in.getModelType()));
+        }
+        if (isBlank(in.getChatModel()) && !isBlank(in.getModelName())) {
+            in.setChatModel(in.getModelName());
+        }
         if (isBlank(in.getName()) || isBlank(in.getBaseUrl()) || isBlank(in.getChatModel())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "名称、Base URL、对话模型均不能为空");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "名称、Base URL、模型名称均不能为空");
         }
         String url = in.getBaseUrl().trim();
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -178,11 +211,15 @@ public class ModelConfigController {
         m.put("id", p.getId());
         m.put("name", p.getName());
         m.put("provider", p.getProvider());
+        m.put("modelType", ModelTypes.normalize(p.getModelType()));
+        m.put("modelName", p.getModelName());
         m.put("baseUrl", p.getBaseUrl());
         m.put("hasKey", hasKey);
         m.put("apiKeyMasked", masked);
         m.put("chatModel", p.getChatModel());
         m.put("reasonerModel", p.getReasonerModel());
+        m.put("dim", p.getDim());
+        m.put("maxTokens", p.getMaxTokens());
         m.put("timeoutSeconds", p.getTimeoutSeconds());
         m.put("enabled", p.getEnabled());
         m.put("isDefault", p.getIsDefault());

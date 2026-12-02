@@ -4,7 +4,9 @@
 # 回滚到 MySQL：docker compose --profile mysql up -d
 services:
   postgres:
-    image: postgres:16
+    # B 阶段：基于官方 postgres:16，仅多 pgvector 扩展；同主版本，pcm-pg-data 可直接复用。
+    # 生产请钉具体 tag；0.8.x 提供 hnsw.iterative_scan。
+    image: pgvector/pgvector:0.8.0-pg16
     container_name: pcm-postgres
     environment:
       POSTGRES_DB: pcm
@@ -65,6 +67,16 @@ services:
       CHAT_MAX_SOURCES: ${CHAT_MAX_SOURCES:-5}
       CHAT_MIN_SCORE: ${CHAT_MIN_SCORE:-2.0}
       CHAT_MAX_CONTEXT_CHARS: ${CHAT_MAX_CONTEXT_CHARS:-12000}
+      # B 阶段检索层：回滚手段是 SEARCH_MODE=legacy，不是换镜像
+      SEARCH_MODE: ${SEARCH_MODE:-hybrid}
+      SEARCH_LEXICAL_ENABLED: ${SEARCH_LEXICAL_ENABLED:-true}
+      SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
+      SEARCH_STRUCTURED_ENABLED: ${SEARCH_STRUCTURED_ENABLED:-true}
+      FUSION_MODE: ${FUSION_MODE:-rrf}
+      RERANK_ENABLED: ${RERANK_ENABLED:-true}
+      GATE_MODE: ${GATE_MODE:-shadow}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://embed:80}
+      RERANK_BASE_URL: ${RERANK_BASE_URL:-http://rerank:80}
     ports:
       - "8080:8080"
     volumes:
@@ -72,6 +84,56 @@ services:
       - ./logs:/app/logs
       # 政策原文件与解析草稿：删容器不丢，原页预览仍可用
       - ./policy-files:/app/policy-files
+
+  # 语义检索 serving：两个 TEI 容器（embed + rerank）。
+  # 默认不启动（profile=search）：必须先下载模型并确认 ghcr.io 可达，否则 compose up 会卡在拉镜像。
+  # 启动：docker compose --profile search up -d embed rerank
+  embed:
+    profiles: ["search"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    container_name: pcm-tei-embed
+    # 512 token 模型：4096 batch tokens 足够，warmup 更快；32 是应用侧单批上限
+    command: ["--model-id", "/data", "--pooling", "cls", "--port", "80",
+              "--max-client-batch-size", "32", "--max-batch-tokens", "4096",
+              "--max-concurrent-requests", "4"]
+    environment:
+      OMP_NUM_THREADS: ${EMBED_OMP_NUM_THREADS:-4}
+      TZ: Asia/Shanghai
+    volumes:
+      # 模型权重从 ModelScope 下载到宿主目录，运行时不再联网
+      - ${EMBED_MODEL_DIR:-./models/bge-large-zh-v1.5}:/data:ro
+    ports:
+      - "8081:80"
+    cpus: 4.0
+    healthcheck:
+      # TEI 镜像没有 wget，只有 curl
+      test: ["CMD-SHELL", "curl -fsS http://localhost:80/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  rerank:
+    profiles: ["search"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    container_name: pcm-tei-rerank
+    # reranker max_input=8192：4k batch + auto-truncate 才能稳定在 CPU 上跑
+    # max-concurrent-requests 不能太小，否则评测并发时 TEI 队列会 panic(Full)
+    command: ["--model-id", "/data", "--port", "80",
+              "--max-client-batch-size", "16", "--max-batch-tokens", "4096",
+              "--max-concurrent-requests", "64", "--auto-truncate"]
+    environment:
+      OMP_NUM_THREADS: ${RERANK_OMP_NUM_THREADS:-4}
+      TZ: Asia/Shanghai
+    volumes:
+      - ${RERANK_MODEL_DIR:-./models/bge-reranker-v2-m3}:/data:ro
+    ports:
+      - "8082:80"
+    cpus: 4.0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:80/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
 
 volumes:
   pcm-pg-data:

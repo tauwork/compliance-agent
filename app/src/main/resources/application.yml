@@ -37,6 +37,33 @@ app:
     max-sources: ${CHAT_MAX_SOURCES:5}
     min-score: ${CHAT_MIN_SCORE:2.0}
     max-context-chars: ${CHAT_MAX_CONTEXT_CHARS:12000}
+  search:
+    # legacy: A 阶段行为（默认，保证 parity）；hybrid: 通道 + RRF + rerank + gate
+    mode: ${SEARCH_MODE:legacy}
+    lexical-enabled: ${SEARCH_LEXICAL_ENABLED:true}
+    semantic-enabled: ${SEARCH_SEMANTIC_ENABLED:true}
+    structured-enabled: ${SEARCH_STRUCTURED_ENABLED:true}
+    fusion-mode: ${FUSION_MODE:rrf}
+    rerank-enabled: ${RERANK_ENABLED:true}
+    gate-mode: ${GATE_MODE:shadow}
+    gate-threshold: ${GATE_THRESHOLD:0.35}
+    rrf-k: ${RRF_K:60}
+    top-k: ${SEARCH_TOP_K:60}
+    lexical-top-k: ${SEARCH_LEXICAL_TOP_K:100}
+    semantic-top-k: ${SEARCH_SEMANTIC_TOP_K:60}
+    structured-top-k: ${SEARCH_STRUCTURED_TOP_K:20}
+    rerank-top-k: ${RERANK_TOP_K:15}
+    default-dim: ${SEARCH_DEFAULT_DIM:1024}
+    default-max-tokens: ${SEARCH_DEFAULT_MAX_TOKENS:512}
+    # 模型配置里有 Base URL 时优先用配置；这里用于单机/离线兜底
+    embedding-base-url: ${EMBEDDING_BASE_URL:}
+    rerank-base-url: ${RERANK_BASE_URL:}
+    worker-enabled: ${SEARCH_EMBEDDING_WORKER_ENABLED:true}
+    worker-initial-delay-ms: ${SEARCH_WORKER_INITIAL_DELAY_MS:20000}
+    worker-delay-ms: ${SEARCH_WORKER_DELAY_MS:15000}
+    text-backfill-on-startup: ${SEARCH_TEXT_BACKFILL_ON_STARTUP:true}
+    # 可选 jieba 用户词典；变更后调用 POST /api/search/text/backfill?dryRun=false
+    user-dict: ${SEARCH_USER_DICT:}
   ingest:
     # 政策多格式摄取。默认值在 IngestProperties 里，这里只列需要运维改的项
     storage-path: ${INGEST_STORAGE_PATH:policy-files}

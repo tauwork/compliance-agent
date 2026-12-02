@@ -4,8 +4,10 @@ import com.pcmvp.agent.chat.ChatHit;
 import com.pcmvp.agent.chat.ChatProperties;
 import com.pcmvp.agent.chat.ChatRecallService;
 import com.pcmvp.agent.chat.ChatSource;
+import com.pcmvp.agent.chat.ChatTimings;
 import com.pcmvp.agent.domain.AgentConversation;
 import com.pcmvp.agent.domain.AgentMessage;
+import com.pcmvp.agent.retrieval.RetrievalTimings;
 import com.pcmvp.llm.DeepSeekClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -129,6 +132,27 @@ class ChatCitationTest {
 
         assertEquals("no-hit", out.get("mode"));
         verify(recallService, times(1)).recall(anyLong(), anyString());
+    }
+
+    @Test
+    void timingDebugReturnsStageTimingsWithoutChangingDefaultResponse() {
+        when(recallService.recall(anyLong(), anyString())).thenReturn(
+                new ChatRecallService.RecallResult(
+                        List.of(hit(301L, "第八条", 88L, "clause", 1, "第八条", "12", 6.0, "租期不得超过五年")),
+                        1, 1, 1, "chunk", 6.0, "off",
+                        RetrievalTimings.empty().withTotalMs(12.5)));
+        when(llm.isConfigured()).thenReturn(false);
+
+        Map<String, Object> normal = service.chat(1L, null, "租期多久");
+        Map<String, Object> debug = service.chat(1L, null, "租期多久", true);
+
+        assertFalse(normal.containsKey("timings"));
+        ChatTimings timings = (ChatTimings) debug.get("timings");
+        assertTrue(timings != null);
+        assertTrue(timings.chatTotalMs() >= 0);
+        assertTrue(timings.retrievalMs() >= 0);
+        assertEquals("chunk", timings.retrievalMode());
+        assertEquals(12.5, timings.retrieval().totalMs(), 0.001);
     }
 
     @Test

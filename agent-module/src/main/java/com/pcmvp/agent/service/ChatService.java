@@ -5,6 +5,7 @@ import com.pcmvp.agent.chat.ChatHit;
 import com.pcmvp.agent.chat.ChatProperties;
 import com.pcmvp.agent.chat.ChatRecallService;
 import com.pcmvp.agent.chat.ChatSource;
+import com.pcmvp.agent.chat.ChatTimings;
 import com.pcmvp.agent.domain.AgentConversation;
 import com.pcmvp.agent.domain.AgentMessage;
 import com.pcmvp.llm.DeepSeekClient;
@@ -66,6 +67,16 @@ public class ChatService {
 
     /** 一轮对话：conversationId 为空则新建会话；有历史时结合上下文作答 */
     public Map<String, Object> chat(Long userId, Long conversationId, String question) {
+        return chat(userId, conversationId, question, false);
+    }
+
+    /**
+     * 同一轮对话；timingDebug=true 时额外返回分段耗时。
+     * <p>计时对象只存在于本次调用内，不跨线程复用。
+     */
+    public Map<String, Object> chat(Long userId, Long conversationId, String question,
+                                    boolean timingDebug) {
+        long startedNs = System.nanoTime();
         String q = question == null ? "" : question.trim();
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -73,6 +84,10 @@ public class ChatService {
         if (q.isEmpty()) {
             out.put("answer", "请输入问题");
             out.put("sources", List.of());
+            if (timingDebug) {
+                out.put("timings", ChatTimings.of(elapsedMs(startedNs), 0, 0, 0, 0, 0,
+                        "none", "empty-question", null));
+            }
             return out;
         }
 
@@ -90,9 +105,11 @@ public class ChatService {
         // 2. 先取历史（此时不含本轮），再落本轮提问，顺序不能颠倒
         List<AgentMessage> past = history.recent(conv.getId(), RECENT_TURNS);
         history.addUser(conv.getId(), q);
+        long afterHistoryNs = System.nanoTime();
 
         // 3. 召回：当前问题优先；仅当它是明显的指代追问且零命中时，才用上一轮问题兜底。
         // 不能对任意零命中问题都拼历史，否则「上一轮问挂牌、这一轮问处置」会串主题。
+        long retrievalStartNs = System.nanoTime();
         ChatRecallService.RecallResult recalled = recallService.recall(userId, q);
         if (recalled.noHit()) {
             String prev = lastUserQuestion(past);
@@ -100,6 +117,7 @@ public class ChatService {
                 recalled = recallService.recall(userId, prev + " " + q);
             }
         }
+        long retrievalEndNs = System.nanoTime();
 
         // 4. 编号依据 + 上下文预算：sources 与 [n] 必须一一对应
         List<ChatSource> sources = new ArrayList<>();
@@ -117,6 +135,7 @@ public class ChatService {
             ctx.append(block);
             sources.add(ChatSource.of(sources.size() + 1, h));
         }
+        long contextEndNs = System.nanoTime();
 
         String mode;
         String answer;
@@ -130,7 +149,7 @@ public class ChatService {
             String prompt = historyPart(past) + "问题：" + q + "\n\n依据条款：\n" + ctx;
 
             String llmOut = null;
-            long t0 = System.currentTimeMillis();
+            long t0 = System.nanoTime();
             if (llm.isConfigured()) {
                 try {
                     llmOut = llm.chat("chat", SYSTEM_PROMPT, prompt);
@@ -140,7 +159,7 @@ public class ChatService {
                     llmOut = null;
                 }
             }
-            latencyMs = (int) (System.currentTimeMillis() - t0);
+            latencyMs = (int) Math.round(elapsedMs(t0));
 
             if (llmOut != null && !llmOut.startsWith("[LLM_UNAVAILABLE]")) {
                 mode = "deepseek";
@@ -153,18 +172,42 @@ public class ChatService {
         }
 
         // 5. 落库（降级/拒答也落库），返回体带上会话与消息 id
+        long persistenceStartNs = System.nanoTime();
         AgentMessage saved = history.addAssistant(conv.getId(), answer, toJson(sources), mode, latencyMs);
+        long persistenceEndNs = System.nanoTime();
 
         out.put("answer", answer);
         out.put("sources", sources);
         out.put("mode", mode);
         out.put("conversationId", conv.getId());
         out.put("messageId", saved.getId());
+        ChatTimings timings = ChatTimings.of(
+                elapsedMs(startedNs),
+                elapsedMs(startedNs, afterHistoryNs),
+                elapsedMs(retrievalStartNs, retrievalEndNs),
+                elapsedMs(retrievalEndNs, contextEndNs),
+                latencyMs,
+                elapsedMs(persistenceStartNs, persistenceEndNs),
+                recalled.retrievalMode(), recalled.gateReason(), recalled.timings());
+        if (timingDebug) {
+            out.put("timings", timings);
+            log.info("chat timing userId={} messageId={} timings={}",
+                    userId, saved.getId(), timings);
+        }
         log.info("chat recall userId={} libs={} policies={} candidates={} hits={} topScore={} "
-                        + "rerank={} mode={} latency={}ms",
+                        + "retrieval={} mode={} llmLatency={}ms total={}ms",
                 userId, recalled.libraryCount(), recalled.policyCount(), recalled.candidateCount(),
-                sources.size(), recalled.topScore(), recalled.retrievalMode(), mode, latencyMs);
+                sources.size(), recalled.topScore(), recalled.retrievalMode(), mode, latencyMs,
+                timings.chatTotalMs());
         return out;
+    }
+
+    private static double elapsedMs(long startNs) {
+        return elapsedMs(startNs, System.nanoTime());
+    }
+
+    private static double elapsedMs(long startNs, long endNs) {
+        return (endNs - startNs) / 1_000_000.0;
     }
 
     /** 一个引用单位一个块：[1] 《政策》第X条（第n部分/表格）：正文 */

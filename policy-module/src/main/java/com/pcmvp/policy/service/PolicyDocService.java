@@ -15,6 +15,7 @@ import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import com.pcmvp.policy.search.ChunkIndexer;
 import com.pcmvp.policy.structure.Hashes;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.StructureProperties;
@@ -55,11 +56,12 @@ public class PolicyDocService {
     private final IngestProperties props;
     private final StructureProperties structureProps;
     private final PolicyStructureService structureService;
+    private final ChunkIndexer indexer;
 
     public PolicyDocService(PolicyMapper policyMapper, PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
                             ClauseMapper clauseMapper, AnchorService anchors, BlockCodec codec,
                             IngestProperties props, StructureProperties structureProps,
-                            PolicyStructureService structureService) {
+                            PolicyStructureService structureService, ChunkIndexer indexer) {
         this.policyMapper = policyMapper;
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
@@ -69,6 +71,7 @@ public class PolicyDocService {
         this.props = props;
         this.structureProps = structureProps;
         this.structureService = structureService;
+        this.indexer = indexer;
     }
 
     @Transactional
@@ -138,6 +141,7 @@ public class PolicyDocService {
                 anchored++;
             }
             chunkMapper.insert(chunk);
+            indexer.index(chunk);
         }
         List<PolicyChunk> rows = listChunks(policyId);
         log.info("policy chunks rebuilt (legacy) policyId={} chunks={} anchored={} sourceType={}",
@@ -160,6 +164,9 @@ public class PolicyDocService {
             chunk.setEnabled(enabled);
         }
         chunkMapper.updateById(chunk);
+        if (Boolean.TRUE.equals(chunk.getEnabled())) {
+            indexer.index(chunk);
+        }
 
         // 只有条款片才同步父条款；表格片即使挂在条款下，也不能把表格文本写回 clause.content
         boolean clauseChunk = chunk.getUnitType() == null || "clause".equals(chunk.getUnitType());

@@ -3,16 +3,20 @@
     <div class="head">
       <div>
         <h2 class="pt">模型配置</h2>
-        <p class="pdesc">核心合规判定不依赖大模型；此处配置影响政策拆解、归因分析与对话助手</p>
+        <p class="pdesc">核心合规判定不依赖大模型；此处配置影响政策拆解、归因分析、对话助手与语义检索</p>
       </div>
-      <el-button type="primary" @click="openCreate">＋ 新增服务商</el-button>
+      <el-button type="primary" @click="openCreate">+ 新增服务商</el-button>
     </div>
 
     <el-alert v-if="!loading && !forbidden" :title="alertText" :type="alertType" :closable="false" show-icon class="alert" />
     <el-alert v-if="forbidden" title="仅系统管理员可查看模型配置" type="error" :closable="false" show-icon class="alert" />
 
-    <div v-if="items.length" class="grid">
-      <div v-for="p in items" :key="p.id" class="card" :class="{ off: !p.enabled }">
+    <el-tabs v-model="activeType" class="tabs">
+      <el-tab-pane v-for="t in tabs" :key="t.value" :label="t.label" :name="t.value" />
+    </el-tabs>
+
+    <div v-if="filtered.length" class="grid">
+      <div v-for="p in filtered" :key="p.id" class="card" :class="{ off: !p.enabled }">
         <div class="card-head">
           <span class="dot" :class="{ on: p.enabled }"></span>
           <span class="name" :title="p.name">{{ p.name }}</span>
@@ -25,11 +29,15 @@
         </div>
         <div class="row">
           <span class="k">模型</span>
-          <span class="v">对话 {{ p.chatModel }}<template v-if="p.reasonerModel"> · 推理 {{ p.reasonerModel }}</template></span>
+          <span class="v">{{ modelText(p) }}</span>
+        </div>
+        <div v-if="p.modelType === 'EMBEDDING'" class="row">
+          <span class="k">维度/上下文</span>
+          <span class="v" :class="{ warn: !p.dim }">{{ p.dim || '未探测' }} / {{ p.maxTokens || 512 }} tokens</span>
         </div>
         <div class="row">
           <span class="k">密钥</span>
-          <span class="v" :class="{ warn: !p.hasKey }">{{ keyText(p) }}</span>
+          <span class="v" :class="{ warn: !p.hasKey && p.modelType === 'LLM' }">{{ keyText(p) }}</span>
         </div>
         <div class="row">
           <span class="k">上次测试</span>
@@ -47,28 +55,41 @@
     </div>
 
     <el-card v-else-if="!loading && !forbidden" shadow="never" class="empty">
-      <div class="empty-t">还没有配置任何模型服务商</div>
-      <div class="empty-d">点右上角「新增服务商」填 Base URL 与 API Key，或在环境变量 APP_LLM_API_KEY 中配置</div>
+      <div class="empty-t">当前分类还没有模型服务商</div>
+      <div class="empty-d">点右上角「新增服务商」，或在迁移后刷新页面使用内置本地 TEI 配置</div>
     </el-card>
 
-    <el-dialog v-model="dlg" :title="form.id ? '编辑服务商' : '新增服务商'" width="560px" @closed="onClosed">
-      <el-form label-width="92px">
+    <el-dialog v-model="dlg" :title="form.id ? '编辑服务商' : '新增服务商'" width="580px" @closed="onClosed">
+      <el-form label-width="96px">
+        <el-form-item label="类型" required>
+          <el-select v-model="form.modelType" style="width: 100%">
+            <el-option v-for="t in tabs" :key="t.value" :label="t.label" :value="t.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="名称" required>
-          <el-input v-model="form.name" placeholder="如 DeepSeek 主力模型" />
+          <el-input v-model="form.name" placeholder="如 DeepSeek 主力模型 / 本地向量模型" />
         </el-form-item>
         <el-form-item label="Base URL" required>
-          <el-input v-model="form.baseUrl" placeholder="https://api.deepseek.com/v1" />
-          <div class="hint">填到 /v1 为止，不要带 /chat/completions</div>
+          <el-input v-model="form.baseUrl" placeholder="LLM: https://api.deepseek.com/v1；TEI: http://embed:80" />
+          <div class="hint">填到 /v1 或 TEI 根地址为止，不要带 /chat/completions、/embed、/rerank</div>
         </el-form-item>
         <el-form-item label="API Key">
           <el-input v-model="form.apiKey" type="password" show-password :placeholder="keyPlaceholder" />
-          <div class="hint">AES-GCM 加密落库，接口只返回脱敏值；留空表示不修改</div>
+          <div class="hint">AES-GCM 加密落库，接口只返回脱敏值；本地 TEI 可留空</div>
         </el-form-item>
-        <el-form-item label="对话模型" required>
-          <el-input v-model="form.chatModel" placeholder="deepseek-chat" />
+        <el-form-item :label="form.modelType === 'LLM' ? '对话模型' : '模型名称'" required>
+          <el-input v-model="form.modelName" :placeholder="modelPlaceholder" />
         </el-form-item>
-        <el-form-item label="推理模型">
+        <el-form-item v-if="form.modelType === 'LLM'" label="推理模型">
           <el-input v-model="form.reasonerModel" placeholder="deepseek-reasoner（可空）" />
+        </el-form-item>
+        <el-form-item v-if="form.modelType === 'EMBEDDING'" label="维度">
+          <el-input v-model.number="form.dim" disabled placeholder="点“测试连接”自动探测" />
+          <div class="hint">手填维度必错；维度决定 HNSW 部分索引，填错会静默全表扫</div>
+        </el-form-item>
+        <el-form-item v-if="form.modelType === 'EMBEDDING'" label="上下文 tokens">
+          <el-input-number v-model="form.maxTokens" :min="128" :max="32768" :step="128" />
+          <div class="hint">决定切分粒度：target_chars = max_tokens × 0.75，splitter_ver = v1:max_tokens</div>
         </el-form-item>
         <el-form-item label="超时秒数">
           <el-input-number v-model="form.timeoutSeconds" :min="5" :max="300" :step="5" />
@@ -102,8 +123,15 @@ import {
   setDefaultModel, testModel, toggleModel, updateModelProvider
 } from '../api'
 
+const tabs = [
+  { value: 'LLM', label: '对话模型' },
+  { value: 'EMBEDDING', label: '向量模型' },
+  { value: 'RERANKER', label: '重排模型' }
+]
+
 const items = ref([])
-const activeSource = ref('none')
+const activeType = ref('LLM')
+const activeSourceByType = ref({})
 const loading = ref(true)
 const forbidden = ref(false)
 const dlg = ref(false)
@@ -112,39 +140,52 @@ const testing = ref(false)
 const testResult = ref(null)
 const form = ref(blank())
 
+const filtered = computed(() => items.value.filter(p => (p.modelType || 'LLM') === activeType.value))
+
 function blank() {
   return {
     id: null, hasKey: false, apiKeyMasked: '',
-    name: '', baseUrl: '', apiKey: '',
-    chatModel: '', reasonerModel: '', timeoutSeconds: 60, remark: ''
+    modelType: 'LLM', name: '', baseUrl: '', apiKey: '',
+    modelName: '', reasonerModel: '', dim: null, maxTokens: 512,
+    timeoutSeconds: 60, remark: ''
   }
 }
 
-const activeName = computed(() => {
-  const p = items.value.find(x => x.isDefault && x.enabled && x.hasKey)
-  return p ? p.name : ''
+const alertType = computed(() => {
+  const s = activeSourceByType.value[activeType.value]
+  return s === 'database' ? 'success' : (s === 'env' ? 'warning' : 'info')
 })
-
-const alertType = computed(() => ({ database: 'success', env: 'warning' }[activeSource.value] || 'info'))
 const alertText = computed(() => {
-  if (activeSource.value === 'database') return `当前生效：${activeName.value || '界面配置'}（界面配置）`
-  if (activeSource.value === 'env') return '当前生效：环境变量（未在界面启用任何配置）'
-  return '未配置任何模型，AI 功能将走确定性降级'
+  const s = activeSourceByType.value[activeType.value]
+  if (s === 'database') return `当前分类已启用默认配置（界面配置）`
+  if (s === 'env') return '当前分类未在界面启用默认配置，回退环境变量'
+  return '当前分类未配置默认模型；相关能力将走确定性降级或纯词面检索'
 })
 
 const keyPlaceholder = computed(() => form.value.id && form.value.hasKey
   ? `已配置 ${form.value.apiKeyMasked}，留空表示不修改`
-  : 'sk-...')
+  : 'sk-...（本地 TEI 可留空）')
+
+const modelPlaceholder = computed(() => form.value.modelType === 'LLM'
+  ? 'deepseek-chat'
+  : (form.value.modelType === 'EMBEDDING' ? 'BAAI/bge-large-zh-v1.5' : 'BAAI/bge-reranker-v2-m3'))
+
+function modelText(p) {
+  if (p.modelType === 'LLM') {
+    return `对话 ${p.chatModel}` + (p.reasonerModel ? ` · 推理 ${p.reasonerModel}` : '')
+  }
+  return p.modelName || p.chatModel
+}
 
 function keyText(p) {
-  if (!p.hasKey) return '未配置'
+  if (!p.hasKey) return p.modelType === 'LLM' ? '未配置' : '本地服务免密钥'
   if (p.apiKeyMasked === '****') return '密钥需重新填写'
   return `已配置 ${p.apiKeyMasked}`
 }
 
 function testText(p) {
   if (!p.lastTestAt) return '未测试'
-  return p.lastTestOk ? `✓ ${p.lastTestMs || 0}ms` : '✗ 失败'
+  return p.lastTestOk ? `正常 · ${p.lastTestMs || 0}ms` : '失败'
 }
 
 async function load() {
@@ -152,7 +193,7 @@ async function load() {
   try {
     const d = await getModelProviders()
     items.value = d.items || []
-    activeSource.value = d.activeSource || 'none'
+    activeSourceByType.value = d.activeSourceByType || {}
     forbidden.value = false
   } catch (e) {
     if (e.response?.status === 403) {
@@ -170,6 +211,7 @@ onMounted(load)
 
 function openCreate() {
   form.value = blank()
+  form.value.modelType = activeType.value
   testResult.value = null
   dlg.value = true
 }
@@ -177,9 +219,14 @@ function openCreate() {
 function openEdit(p) {
   form.value = {
     id: p.id, hasKey: p.hasKey, apiKeyMasked: p.apiKeyMasked,
+    modelType: p.modelType || 'LLM',
     name: p.name, baseUrl: p.baseUrl, apiKey: '',
-    chatModel: p.chatModel, reasonerModel: p.reasonerModel || '',
-    timeoutSeconds: p.timeoutSeconds || 60, remark: p.remark || ''
+    modelName: p.modelName || p.chatModel || '',
+    reasonerModel: p.reasonerModel || '',
+    dim: p.dim || null,
+    maxTokens: p.maxTokens || 512,
+    timeoutSeconds: p.timeoutSeconds || 60,
+    remark: p.remark || ''
   }
   testResult.value = null
   dlg.value = true
@@ -190,24 +237,30 @@ function onClosed() {
 }
 
 async function save() {
-  if (!form.value.name || !form.value.baseUrl || !form.value.chatModel) {
-    ElMessage.warning('名称、Base URL、对话模型必填')
+  if (!form.value.name || !form.value.baseUrl || !form.value.modelName) {
+    ElMessage.warning('名称、Base URL、模型名称必填')
     return
   }
   saving.value = true
   try {
     const payload = {
+      modelType: form.value.modelType,
       name: form.value.name,
       baseUrl: form.value.baseUrl,
       apiKey: form.value.apiKey,
-      chatModel: form.value.chatModel,
+      modelName: form.value.modelName,
+      // 对话模型复用 chatModel；向量/重排也写同一列，保证旧表 NOT NULL 约束
+      chatModel: form.value.modelName,
       reasonerModel: form.value.reasonerModel,
+      dim: form.value.modelType === 'EMBEDDING' ? form.value.dim : null,
+      maxTokens: form.value.modelType === 'EMBEDDING' ? form.value.maxTokens : null,
       timeoutSeconds: form.value.timeoutSeconds,
       remark: form.value.remark
     }
     if (form.value.id) await updateModelProvider(form.value.id, payload)
     else await createModelProvider(payload)
     dlg.value = false
+    activeType.value = form.value.modelType
     await load()
     ElMessage.success('已保存')
   } catch (e) {
@@ -218,23 +271,26 @@ async function save() {
 }
 
 async function doTest() {
-  if (!form.value.baseUrl || !form.value.chatModel) {
-    ElMessage.warning('请先填写 Base URL 与对话模型')
+  if (!form.value.baseUrl || !form.value.modelName) {
+    ElMessage.warning('请先填写 Base URL 与模型名称')
     return
   }
   testing.value = true
   testResult.value = null
   try {
     const r = await testModel({
-      // 编辑态未重填密钥时，带 id 让后端复用库里已保存的密钥
       id: form.value.id || undefined,
+      modelType: form.value.modelType,
       baseUrl: form.value.baseUrl,
       apiKey: form.value.apiKey,
-      model: form.value.chatModel,
+      model: form.value.modelName,
       timeoutSeconds: form.value.timeoutSeconds
     })
+    if (r.ok && form.value.modelType === 'EMBEDDING' && r.dim) {
+      form.value.dim = r.dim
+    }
     testResult.value = r.ok
-      ? { ok: true, text: `连接成功 · ${r.latencyMs}ms · ${r.model}` }
+      ? { ok: true, text: `连接成功 · ${r.latencyMs}ms` + (r.dim ? ` · 维度 ${r.dim}` : '') + (r.scoreMin != null ? ` · 分数 ${r.scoreMin}~${r.scoreMax}` : '') }
       : { ok: false, text: r.message }
   } catch (e) {
     testResult.value = { ok: false, text: e.response?.data?.message || e.message }
@@ -245,9 +301,10 @@ async function doTest() {
 
 async function makeDefault(p) {
   try {
-    await setDefaultModel(p.id)
+    const r = await setDefaultModel(p.id)
     await load()
-    ElMessage.success(`已将「${p.name}」设为默认`)
+    const extra = r.enqueued ? `，已入队 ${r.enqueued} 条向量任务` : ''
+    ElMessage.success(`已将「${p.name}」设为默认${extra}`)
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '操作失败')
   }
@@ -285,6 +342,7 @@ async function remove(p) {
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .head .pdesc { margin-bottom: 16px; }
 .alert { margin-bottom: 14px; }
+.tabs { margin-bottom: 4px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
 .card { border: 1px solid #e4e9f1; border-radius: 12px; background: #fff; padding: 14px 16px 8px;
   display: flex; flex-direction: column; transition: box-shadow .15s, border-color .15s; }
@@ -297,7 +355,7 @@ async function remove(p) {
   text-overflow: ellipsis; }
 .tag { margin-left: auto; flex: none; }
 .row { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.9; }
-.row .k { width: 62px; flex: none; color: #9aa7b8; }
+.row .k { width: 74px; flex: none; color: #9aa7b8; }
 .row .v { min-width: 0; color: #3e4e63; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .v.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .row .v.warn { color: #c0392b; }

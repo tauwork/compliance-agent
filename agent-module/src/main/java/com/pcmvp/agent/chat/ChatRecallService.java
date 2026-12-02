@@ -2,6 +2,8 @@ package com.pcmvp.agent.chat;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
+import com.pcmvp.agent.retrieval.HybridRecallService;
+import com.pcmvp.agent.retrieval.RetrievalTimings;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.domain.PolicyChunk;
@@ -13,6 +15,7 @@ import com.pcmvp.policy.mapper.PolicyQaMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -60,6 +63,10 @@ public class ChatRecallService {
     private final ChatProperties props;
     private final ObjectProvider<ChatAccessProvider> accessProvider;
 
+    /** B 阶段混合召回；单测手工构造时为 null，自动走 legacy。 */
+    @Autowired(required = false)
+    private HybridRecallService hybridRecall;
+
     private final AtomicBoolean accessWarned = new AtomicBoolean(false);
 
     public ChatRecallService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
@@ -74,6 +81,24 @@ public class ChatRecallService {
     }
 
     public RecallResult recall(Long userId, String question) {
+        long started = System.nanoTime();
+        RecallResult result = recallInternal(userId, question);
+        double totalMs = (System.nanoTime() - started) / 1_000_000.0;
+        return result.withTimings(result.timings().withTotalMs(totalMs));
+    }
+
+    private RecallResult recallInternal(Long userId, String question) {
+        // B 阶段开关：hybrid 走通道 + RRF + rerank + gate；legacy 保留 A 阶段行为
+        if (hybridRecall != null && hybridRecall.enabled()) {
+            try {
+                HybridRecallService.HybridResult r = hybridRecall.recall(userId, question);
+                return new RecallResult(r.hits(), r.libraryCount(), r.policyCount(),
+                        r.candidateCount(), r.retrievalMode(), r.topScore(), r.gateReason(), r.timings());
+            } catch (RuntimeException e) {
+                // 通道内部已降级；这里兜住混合链路的意外异常，回退 legacy 而不是 500
+                log.warn("hybrid recall failed, fallback to legacy: {}", e.getMessage());
+            }
+        }
         List<Long> libs = resolveLibraries(userId);
         int libraryCount = libs == null ? -1 : libs.size();
         if (libs != null && libs.isEmpty()) {
@@ -523,7 +548,20 @@ public class ChatRecallService {
 
     /** 召回结果：hits 已按阈值过滤、去重并截断到 maxSources。 */
     public record RecallResult(List<ChatHit> hits, int libraryCount, int policyCount,
-                               int candidateCount, String retrievalMode, double topScore) {
+                               int candidateCount, String retrievalMode, double topScore,
+                               String gateReason, RetrievalTimings timings) {
+
+        /** 兼容既有构造点：没有门禁信息与分段耗时。 */
+        public RecallResult(List<ChatHit> hits, int libraryCount, int policyCount,
+                            int candidateCount, String retrievalMode, double topScore) {
+            this(hits, libraryCount, policyCount, candidateCount, retrievalMode, topScore,
+                    null, RetrievalTimings.empty());
+        }
+
+        public RecallResult withTimings(RetrievalTimings value) {
+            return new RecallResult(hits, libraryCount, policyCount, candidateCount,
+                    retrievalMode, topScore, gateReason, value);
+        }
 
         static RecallResult noHit(int libraryCount, int policyCount, String retrievalMode) {
             return new RecallResult(List.of(), libraryCount, policyCount, 0, retrievalMode, 0.0);

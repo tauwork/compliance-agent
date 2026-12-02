@@ -23,6 +23,17 @@
       <groupId>com.pcmvp</groupId>
       <artifactId>rule-module</artifactId>
     </dependency>
+    <!-- 检索层：模型配置 / TEI 客户端在 llm-module；policy 不反向依赖 agent -->
+    <dependency>
+      <groupId>com.pcmvp</groupId>
+      <artifactId>llm-module</artifactId>
+    </dependency>
+    <!-- 中文词面索引：jieba 全模式分词，词典随 jar 内置，不依赖运行时联网 -->
+    <dependency>
+      <groupId>com.huaban</groupId>
+      <artifactId>jieba-analysis</artifactId>
+      <version>1.0.2</version>
+    </dependency>
     <!-- 政策多格式摄取：docx 解析。Spring Boot BOM 不管 POI 版本，必须显式指定 -->
     <dependency>
       <groupId>org.apache.poi</groupId>

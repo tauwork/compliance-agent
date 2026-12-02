@@ -15,6 +15,7 @@ import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
 import com.pcmvp.policy.mapper.PolicySourceFileMapper;
+import com.pcmvp.policy.search.ChunkIndexer;
 import com.pcmvp.policy.structure.model.ChunkUnit;
 import com.pcmvp.policy.structure.model.ClauseUnit;
 import com.pcmvp.policy.structure.model.PersistResult;
@@ -53,11 +54,12 @@ public class PolicyStructureService {
     private final PolicyChunkMapper chunkMapper;
     private final PolicyQaMapper qaMapper;
     private final IngestProperties props;
+    private final ChunkIndexer indexer;
 
     public PolicyStructureService(PolicyMapper policyMapper, PolicySourceFileMapper fileMapper,
                                   BlockCodec codec, ClauseMapper clauseMapper,
                                   PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
-                                  IngestProperties props) {
+                                  IngestProperties props, ChunkIndexer indexer) {
         this.policyMapper = policyMapper;
         this.fileMapper = fileMapper;
         this.codec = codec;
@@ -65,6 +67,7 @@ public class PolicyStructureService {
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
         this.props = props;
+        this.indexer = indexer;
     }
 
     /** 纯解析，不写库；dry-run 与正式重建共用。 */
@@ -253,6 +256,7 @@ public class PolicyStructureService {
                 k.setCreatedAt(LocalDateTime.now());
                 chunkMapper.insert(k);
                 chunksInserted++;
+                indexer.index(k, u.clauseNo());
             } else {
                 matchedChunkIds.add(k.getId());
                 boolean human = "human".equals(k.getRevisedBy())
@@ -278,8 +282,15 @@ public class PolicyStructureService {
                     k.setContentHash(u.contentHash());
                     k.setEnabled(u.citable());
                 }
+                boolean contentChanged = !Objects.equals(oldContent.get(k.getId()), k.getContent());
                 chunkMapper.updateById(k);
                 chunksUpdated++;
+                // 内容没变就不重嵌；但 clauseNo/heading 变了也要刷新词面索引
+                if (contentChanged) {
+                    indexer.index(k, u.clauseNo());
+                } else {
+                    indexer.indexTextOnly(k, u.clauseNo());
+                }
             }
         }
 

@@ -72,10 +72,13 @@ public class AgentController {
     /** 对话式合规助手：问一句答一句，带 conversationId 即为追问（会话按 X-User-Id 隔离） */
     @PostMapping("/chat")
     public Map<String, Object> chat(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                                    @RequestHeader(value = "X-Timing-Debug", required = false) String timingDebug,
                                     @RequestBody Map<String, Object> body) {
         Long uid = uid(userId);
         Object q = body.get("question");
-        return chatService.chat(uid, parseId(body.get("conversationId")), q == null ? "" : q.toString());
+        boolean withTimings = "1".equals(timingDebug) || "true".equalsIgnoreCase(timingDebug);
+        return chatService.chat(uid, parseId(body.get("conversationId")),
+                q == null ? "" : q.toString(), withTimings);
     }
 
     /** 当前用户的会话列表（最近更新在前，最多 20 条） */
