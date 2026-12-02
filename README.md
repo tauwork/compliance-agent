@@ -15,7 +15,11 @@
 | agent-module | 政策拆解流水线（五步+人工门禁）/ AI归因 / 对话助手 | ✅ |
 | llm-module | DeepSeek客户端（OpenAI兼容，脱敏/限流/留痕/降级） | ✅ |
 
-技术栈：Java 21 · Spring Boot 3.3 · MyBatis-Plus · Flyway · PostgreSQL 16 · Vue 3 · Vite · Element Plus · Pinia · Vue Router
+技术栈：Java 21 · Spring Boot 3.3 · MyBatis-Plus · Flyway · PostgreSQL 16 + pgvector · Vue 3 · Vite · Element Plus · Pinia · Vue Router
+
+> 当前检索层：默认 `SEARCH_MODE=hybrid`（结构/词面/语义 + RRF + rerank + EvidenceGate shadow）。
+> 语义通道需要 TEI `embed`/`rerank` 容器与模型权重，未启动时自动降级为纯词面。
+> 当前实施状态见 `docs/current/检索层-实施状态.md`；当前 E1–E6 评测矩阵见 `docs/current/检索层-评测矩阵.md`；待修复问题见 `docs/current/问题清单.md`；历史方案统一在 `docs/archive/`。
 
 ## 快速开始
 
@@ -24,8 +28,8 @@
 docker compose up -d --build
 sh scripts/demo-seed.sh
 
-# 或本地一键（见 docs/操作手册与演示剧本.md）
-sh scripts/start-all.sh
+# 需要语义/精排时再启动 TEI
+docker compose --profile search up -d embed rerank
 ```
 
 前端 http://localhost:5173 ｜ API http://localhost:8080/api/stats/overview
@@ -53,6 +57,15 @@ sh scripts/acceptance-all.sh   # 全链路12项断言
 sh scripts/acceptance-m1.sh    # M1专项（含篡改检测）
 ```
 
+检索评测（清洗后 E1–E6，当前只跑 dev）：
+
+```powershell
+python scripts\audit_p0_eval_quality.py
+powershell -ExecutionPolicy Bypass -File docs\eval\run_e1_e6.ps1 -Split dev -Repeat 3 -Warmup 3
+```
+
+评测资产统一在 `docs/eval/`；历史实验与旧跑分结果不参与当前矩阵。
+
 ## LLM策略（如实口径）
 
 拆解/归因/问答支持DeepSeek与确定性降级双路径：配置`DEEPSEEK_API_KEY`走LLM（结构化JSON提示词），未配置或失败自动降级（界面标注模式）。**核心判定从不依赖LLM**——规则评估确定性可复现。
@@ -67,6 +80,10 @@ policy-compliance-mvp/
 ├── app/                # 启动模块（Flyway V1/V2迁移）
 ├── rule-module/ ... llm-module/      # 六业务模块
 ├── web/                # Vue3 + Element Plus 七屏
-├── scripts/            # start-all / demo-seed / acceptance-all / acceptance-m1
-└── docs/操作手册与演示剧本.md
+├── scripts/            # demo-seed / acceptance / p0 数据质量工具
+└── docs/
+    ├── current/        # 当前实施状态、E1–E6 矩阵、参数与复现手册
+    ├── eval/           # 当前 golden、评测脚本与耗时对比
+    ├── prompts/        # 当前 prompt / precheck 说明
+    └── archive/        # 历史方案，仅供追溯
 ```
