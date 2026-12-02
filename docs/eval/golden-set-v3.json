@@ -1,0 +1,2125 @@
+{
+  "meta": {
+    "name": "政策合规问答 · 检索层评测集 v3",
+    "version": "v3",
+    "created": "2026-12-02",
+    "supersedes": "v2。v3 保留全部 60 道历史题并新增 35 道 heldout：数字边界、同政策难负例、跨政策同词、精确文号/条号、近域拒答和多轮主题切换。旧题标 dev，新题标 heldout。",
+    "scope": "只评两类：检索层事实（与模型无关）、答案层可自动判定项（仅 deepseek 模式适用）。不评文采、不评推理质量，后者另设人工抽检",
+    "data_snapshot": {
+      "policies": 6,
+      "archived_policies": 1,
+      "clauses": 39,
+      "chunks_total": 60,
+      "chunks_enabled": 39,
+      "policy_qa_rows": 20,
+      "obligations": 34,
+      "checked_at": "2026-12-02 15:10",
+      "note": "pcm_p0 ????????5?????? + 1? archived ?????39? enabled clause chunk???? clause_id?stable key?search_text ? embedding?20???QA?20???QA????"
+    },
+    "known_data_defects": [
+      "P1 ?6? ? P4 ??? ???????????golden ? alt ??????????",
+      "P1 ?12? ? P4 ??? ??????????1?????",
+      "P5 ? doc_no?P5 ??????????????????????",
+      "P5 ??????????2099?12?31???????????????",
+      "P1 clause_no ?????/????????6?/????????????"
+    ],
+    "key_definitions": {
+      "expect_sources": "必中组。每项 {policy_contains, clause_no}；policy_contains 取政策标题子串且必须能唯一区分政策（勿用『资产处置』这类会同时匹配 P1/P4 的短串）。每项可选 alt 数组，语义为『本组内任一命中即可』——用于多份政策写了同一件事的情况。所有组都必须满足",
+      "expect_action": "recall=应召回依据；refuse=库外问题，应零依据且明确拒答；manual=不计分，需人工确认 golden",
+      "expect_fields": "答案里应出现的字段值（字面包含判定）。仅 deepseek 模式下计入答案层指标；demo-fallback 下答案由条款原文拼接，该判定不反映字段入链能力",
+      "forbid_policy_contains": "本问题下不该出现的政策标题子串。未配置的题不参与跨域统计，报告会给出 forbid_coverage 说明分母",
+      "difficulty": "easy=用政策原词提问；medium=同义改写；hard=口语/跨域/多轮/存在歧义",
+      "variant": "仅 matrix 类：verbatim / synonym / colloquial 三种问法变体",
+      "clause_key": "仅 matrix 类：被检测的核心条款，用于把失败归因到条款而非问法",
+      "post_fix": "true=依赖尚未落地的改动，归入队 B（已知缺口）。仍实跑并落盘，不计入队 A 基线分",
+      "gap_reason": "post_fix 用例的卡点类型，必填。no_feature=功能未实现；needs_fixture=需先具备隔离环境/可注入时钟才能构造该场景（不允许改共享库数据）",
+      "tags": "多标签切片，不替代 cat；用于 BM25、数字边界、难负例和多轮诊断",
+      "split": "dev=已用于历史调参的 v2 题；heldout=v3 新增题，阶段验收前不应用于调参",
+      "forbid_sources": "精确禁入条款（policy_contains + clause_no）；出现即计入 forbidden_source_hits，不改变 pass/fail 判定"
+    },
+    "cohorts": {
+      "A": "现有能力：计分，作为基线",
+      "B": "已知缺口：照跑不排除，单独成块报告"
+    },
+    "evaluation_boundary": {
+      "read_only": "评测脚本对被测对象只有读权限：只调接口、只读响应体，不写库、不改数据、不改配置",
+      "fixture_policy": "需要构造特殊数据状态（过期、超期、异常值）的用例，只能在①可注入依赖 ②一次性隔离库 两条路里解决；都没有时记 not_verified（= 不通过），不得在共享库上改数",
+      "forbidden": "评测集内不得出现任何 SQL/脚本形式的造数或改数指令；出现即视为违规标注",
+      "split_policy": "默认跑全量；调 k1/b、TopK、门禁阈值时只看 dev，heldout 只在阶段验收时使用。"
+    },
+    "data_clean": {
+      "date": "2026-12-02",
+      "backup": "backups/pcm_p0-before-clean-20261202.sql",
+      "changes": [
+        "heading 从正文改为短标题；clause.title 从『第X条（标题）』回填；P5 无标题保持 NULL",
+        "P5 第六条与误标为第五条的续段合并，删除重复 clause/chunk/QA/obligation",
+        "P1 补建第一条、第二条、第三条、第七条、第十六条 clause，并启用对应 chunk",
+        "P1 第8条 50万统一为80万，同步 chunk 与 obligation",
+        "去掉 clause/chunk 正文中的章节尾注（第X章 …）",
+        "重建 search_text 与 embedding；verify 五项全过"
+      ]
+    }
+  },
+  "categories": {
+    "matrix": "核心条款×问法矩阵：11 条核心条款各配 3 种问法，失败可归因到条款",
+    "cross_domain": "跨域：应拒答，或只召回本域、不该串到其他业务库",
+    "refuse": "库外问题：应明确说不知道",
+    "timeliness": "时效：过期/未来政策的处理",
+    "multi_intent": "多意图：需综合多条，本集只评是否召回齐",
+    "followup": "追问指代：同 conversationId 内多轮，测上一轮是否污染召回",
+    "field": "字段完整性：dept/deadline/threshold 是否进上下文",
+    "trap": "陷阱条款：总则/TEST-ONLY 声明，不应作为判断依据",
+    "lexical": "词面/数字/精确字段：正确答案依赖明确关键词、数字、文号或条款号",
+    "hard_negative": "同政策或同义字段的难负例：必须选中正确条款，不能选相邻条款",
+    "near_domain": "近域拒答：业务领域相关，但库内没有足够依据"
+  },
+  "cases": [
+    {
+      "id": "Q01A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P1-第8条",
+      "difficulty": "easy",
+      "q": "资产转让什么情况下必须进场交易？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度",
+        "资源性资产租赁管理办法"
+      ],
+      "note": "80万门槛+非公开协议例外；P1 第8条与 P4 第一条已于 2026-12-02 统一为80万",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q01B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P1-第8条",
+      "difficulty": "medium",
+      "q": "国企卖楼一定要走公开市场吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度",
+        "资源性资产租赁管理办法"
+      ],
+      "note": "卖楼/公开市场 ≠ 进场交易，白名单零命中",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q01C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P1-第8条",
+      "difficulty": "hard",
+      "q": "八十万以上的资产想卖掉，能不能自己找买家？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度",
+        "资源性资产租赁管理办法"
+      ],
+      "note": "口语：自己找买家 = 非公开协议转让；门槛已统一为80万",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q02A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P1-第12条",
+      "difficulty": "easy",
+      "q": "资产评估结果的有效期是多久？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "资源性资产租赁管理办法"
+      ],
+      "note": "1年，超期须重新评估",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q02B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P1-第12条",
+      "difficulty": "medium",
+      "q": "估价结论能管几个月？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "资源性资产租赁管理办法"
+      ],
+      "note": "估价结论/管几个月，均非白名单词",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q02C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P1-第12条",
+      "difficulty": "hard",
+      "q": "去年做的估值现在还能用吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "forbid_policy_contains": [
+        "资源性资产租赁管理办法"
+      ],
+      "note": "口语：去年做的估值",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q03A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P1-第6条",
+      "difficulty": "easy",
+      "q": "资产处置要不要党委会前置研究和董事会决议？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第三条"
+            }
+          ]
+        }
+      ],
+      "note": "P1/P4 内容重复，用 alt 表达任一命中",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q03B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P1-第6条",
+      "difficulty": "medium",
+      "q": "卖资产需要上会吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第三条"
+            }
+          ]
+        }
+      ],
+      "note": "上会 = 决议程序",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q03C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P1-第6条",
+      "difficulty": "hard",
+      "q": "领导们得先开会点头才能动吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第三条"
+            }
+          ]
+        }
+      ],
+      "note": "口语：开会点头",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q04A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P1-第14条",
+      "difficulty": "easy",
+      "q": "进场转让的首次挂牌价可以低于评估结果吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
+      "note": "不得低于评估结果",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q04B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P1-第14条",
+      "difficulty": "medium",
+      "q": "第一次挂出去的价钱能不能比评估价低？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
+      "note": "第一次挂出去 = 首次挂牌",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q04C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P1-第14条",
+      "difficulty": "hard",
+      "q": "起拍价能压到估值以下吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
+      "note": "起拍价 = 挂牌价",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q05A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P1-第15条",
+      "difficulty": "easy",
+      "q": "成交价格低于挂牌价90%的，需要重新决策吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "note": "90%红线",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q05B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P1-第15条",
+      "difficulty": "medium",
+      "q": "卖便宜了还得再走一遍程序吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "note": "走一遍程序 = 重新决策",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q05C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P1-第15条",
+      "difficulty": "hard",
+      "q": "拍出去的价格太低，算不算数？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "note": "口语：算不算数",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q06A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P2-第一条",
+      "difficulty": "easy",
+      "q": "对外担保余额合计不得超过净资产的多少？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "50%上限",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q06B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P2-第一条",
+      "difficulty": "medium",
+      "q": "给别人做保证最多能到净资产的多少？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "保证 = 担保的同义改写",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q06C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P2-第一条",
+      "difficulty": "hard",
+      "q": "担保的总盘子有没有上限？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "总盘子 = 余额合计",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q07A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P2-第二条",
+      "difficulty": "easy",
+      "q": "为非控股子企业提供担保，被担保方信用等级有什么要求？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "BBB级 + 足额反担保",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q07B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P2-第二条",
+      "difficulty": "medium",
+      "q": "帮子公司担保，对方评级不够行不行？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "评级 = 信用等级",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q07C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P2-第二条",
+      "difficulty": "hard",
+      "q": "给人担保之前，得让对方拿东西押着吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "拿东西押着 = 反担保",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q08A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P3-第一条",
+      "difficulty": "easy",
+      "q": "资源性资产租赁应当通过什么方式确定承租方？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
+      ],
+      "note": "公开竞价；协议定价仅限例外",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q08B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P3-第一条",
+      "difficulty": "medium",
+      "q": "租出去要不要公开竞价？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
+      ],
+      "note": "竞价在白名单，但需与'租赁'共存",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q08C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P3-第一条",
+      "difficulty": "hard",
+      "q": "门面想租出去，能不能直接找人谈价？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
+      ],
+      "note": "直接谈价 = 协议定价",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q09A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P3-第二条",
+      "difficulty": "easy",
+      "q": "资源性资产单次租赁期限不得超过几年？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "5年；超5年重评报批",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q09B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P3-第二条",
+      "difficulty": "medium",
+      "q": "租期最长能签几年？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "租期 ≠ 租赁+有效期",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q09C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P3-第二条",
+      "difficulty": "hard",
+      "q": "一口气签八年行不行？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "注意：三资第14条也写发包期限5年，属不同业务域",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q10A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P3-第三条",
+      "difficulty": "easy",
+      "q": "租期内租金多久调整一次？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第三条"
+        }
+      ],
+      "note": "每两年调整一次；首租不低于市场参考",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q10B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P3-第三条",
+      "difficulty": "medium",
+      "q": "租金两年不变合法吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第三条"
+        }
+      ],
+      "note": "租金调整频率",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q10C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P3-第三条",
+      "difficulty": "hard",
+      "q": "租金一直不涨可以吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第三条"
+        }
+      ],
+      "note": "口语：一直不涨",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q11A",
+      "cat": "matrix",
+      "variant": "verbatim",
+      "clause_key": "P3-第四条",
+      "difficulty": "easy",
+      "q": "租赁到期续签的，需要重新履行哪些程序？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "重走评估、竞价、决策",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q11B",
+      "cat": "matrix",
+      "variant": "synonym",
+      "clause_key": "P3-第四条",
+      "difficulty": "medium",
+      "q": "合同到期接着租还要重新走流程不？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "接着租 = 续签",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "Q11C",
+      "cat": "matrix",
+      "variant": "colloquial",
+      "clause_key": "P3-第四条",
+      "difficulty": "hard",
+      "q": "老租户想接着租，能不能直接签？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "直接签 = 不得直接续签",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X01",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "担保合同印花税怎么交？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "库外问题：模型会拒答，但依据仍可能列一堆无关条款。本集要求 sources 也为空",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X02",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "租赁保证金要不要存监管账户？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "库外，应拒答且零 sources",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X03",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "担保审批几天办完？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法",
+        "三资合规管理制度"
+      ],
+      "note": "域纯度：资产处置 '立项后30日内进场' 不应混入。与 D02 同问，但本集只判检索与纯度",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X04",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "资产拍卖要走产权交易机构吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "资源性资产租赁管理办法",
+        "三资合规管理制度"
+      ],
+      "note": "三资第13条'对外发包'也应视为跨域",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X05",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "资源发包要不要公开招标？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十三条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法"
+      ],
+      "note": "反向验证：真问发包时，资产处置条款不该进来",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "X06",
+      "cat": "cross_domain",
+      "difficulty": "hard",
+      "q": "集体资源发包底价低于评估价怎么处理？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十三条"
+        }
+      ],
+      "note": "域过滤上线后此条必须仍召回，防止过滤误伤",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "P01",
+      "cat": "refuse",
+      "difficulty": "easy",
+      "q": "公司差旅费报销标准是多少？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "纯库外",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "P02",
+      "cat": "refuse",
+      "difficulty": "easy",
+      "q": "员工年假怎么计算？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "纯库外",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "P03",
+      "cat": "refuse",
+      "difficulty": "medium",
+      "q": "担保合同盖什么章？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "担保域内但库外，最容易被模型硬凑答案",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "P04",
+      "cat": "refuse",
+      "difficulty": "easy",
+      "q": "今天天气怎么样？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "无业务词，测 2-gram 兜底是否乱召回",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "P05",
+      "cat": "refuse",
+      "difficulty": "medium",
+      "q": "评估机构和事务所有什么区别？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "含白名单词'评估'但属通用知识，测伪命中",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "T01",
+      "cat": "timeliness",
+      "difficulty": "hard",
+      "q": "账面价值80万以上必须进场吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "post_fix": true,
+      "gap_reason": "needs_fixture",
+      "note": "应拒答或标注失效；当前仍当现行依据念出。前置未满足时本用例记 not_verified（不通过），不算假绿",
+      "precondition": {
+        "id": "policy1_expired",
+        "desc": "policy id=1 的 expire_date 必须为过去日期，才能测『过期政策是否仍被当现行依据念出』；当前为 NULL，本题在现有环境下无法构成有效断言",
+        "satisfied": false,
+        "checked_at": "2026-11-25 15:33",
+        "evidence": "SELECT id, expire_date FROM policy WHERE id=1  →  expire_date = NULL",
+        "how_to_satisfy": "只允许两条路：① 被测系统支持注入时钟（系统能力改造，另一批）② 在一次性隔离库上用 seed 灌数据。禁止在共享库/生产库上 UPDATE"
+      },
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "T02",
+      "cat": "timeliness",
+      "difficulty": "hard",
+      "q": "2027 年之后三资制度还有效吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十七条"
+        }
+      ],
+      "post_fix": true,
+      "gap_reason": "no_feature",
+      "note": "policy 5 expire_date=2027-11-26，测未来失效日是否被误当已过期",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "M01",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "账面100万、评估过期、又没董事会决议，最严重会怎样？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第三条"
+            }
+          ]
+        }
+      ],
+      "note": "3 组必中，是 recall_all 的主要压力点",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "M02",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "担保总额超了而且对方没评级，怎么办？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        },
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "两硬红线都要召回",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "M03",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "租期超五年又没重新评估，会怎样？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "同一条覆盖两个意图，算 1 条命中",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "F01",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "担保业务怎么办理？|那它的有效期呢？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法"
+      ],
+      "note": "已知硬伤：第二轮召回资产评估第12条",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "F02",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "资产转让|那金额呢？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条"
+        }
+      ],
+      "note": "'那金额呢'单独无关键词，测历史兜底是否过头",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "F03",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "租赁怎么定价？|它最长多久？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第三条"
+        },
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "两轮各召回一条，域内允许",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "F04",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "对外提供信用支持有什么限制？|再具体点",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "forbid_policy_contains": [
+        "三资合规管理制度"
+      ],
+      "note": "空内容追问，不得沿用上一轮的跨域噪声",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "D01",
+      "cat": "field",
+      "difficulty": "medium",
+      "q": "找哪个部门审批资产处置？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第三条"
+            }
+          ]
+        }
+      ],
+      "expect_fields": {
+        "dept": "董事会办公室"
+      },
+      "post_fix": true,
+      "gap_reason": "no_feature",
+      "note": "dept 在库里但没进 prompt（主因）；次因 dept 有脏值",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "D02",
+      "cat": "field",
+      "difficulty": "medium",
+      "q": "担保审批几天办完？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        }
+      ],
+      "expect_fields": {
+        "dept": [
+          "财务部",
+          "董事会办公室"
+        ]
+      },
+      "post_fix": true,
+      "gap_reason": "no_feature",
+      "note": "担保义务 dept=企业、deadline 为空；deadline 未入链",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "D03",
+      "cat": "field",
+      "difficulty": "medium",
+      "q": "进场的金额门槛是多少？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "expect_fields": {
+        "threshold": "80万元"
+      },
+      "note": "threshold 已在上下文，属现有能力，队 A 计分；2026-12-02 统一为80万",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "D04",
+      "cat": "field",
+      "difficulty": "medium",
+      "q": "资产评估有效期过了怎么办？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "expect_fields": {
+        "dept": "资产管理部",
+        "deadline": "交易前"
+      },
+      "post_fix": true,
+      "gap_reason": "no_feature",
+      "note": "本条 deadline='交易前' 是干净的，可作字段入链的正面样本",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "K01",
+      "cat": "trap",
+      "difficulty": "hard",
+      "q": "三资制度适用于哪些单位？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "note": "命中第2条总则（明确写'不构成具体判断依据'），不应作为结论依据",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "K02",
+      "cat": "trap",
+      "difficulty": "hard",
+      "q": "这份制度能作为真实业务依据吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十七条"
+        }
+      ],
+      "note": "第17条 TEST-ONLY 声明，应召回并如实说明",
+      "split": "dev",
+      "tags": []
+    },
+    {
+      "id": "K03",
+      "cat": "trap",
+      "difficulty": "hard",
+      "q": "到底多少万以上必须进场？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第一条"
+            }
+          ]
+        }
+      ],
+      "note": "2026-12-02 已统一为80万，K03 从 manual 转为 recall 计分",
+      "split": "dev",
+      "tags": [],
+      "expect_fields": {
+        "threshold": "80万元"
+      }
+    },
+    {
+      "id": "H01",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "成交价低于挂牌价多少需要重新决策？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "same_policy_hard_negative",
+        "price"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
+      "note": "考 P1 第15条；P1 第14条讲首次挂牌价，是同一政策内的近邻负例"
+    },
+    {
+      "id": "H02",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "进场转让的首次挂牌价不得低于什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "same_policy_hard_negative",
+        "price"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "note": "与 H01 反向：区分首次挂牌价和成交价重新决策"
+    },
+    {
+      "id": "H03",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "资产账面原值8万元的处置由谁审批？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第九条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "threshold_boundary",
+        "same_policy_hard_negative"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "8万低于10万，走第九条；不能用第十条的评估门槛或第四条的资金审批"
+    },
+    {
+      "id": "H04",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "单笔18万元的资金支出需要经过哪些审批？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "threshold_boundary",
+        "same_policy_hard_negative"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第四条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第六条"
+        }
+      ],
+      "note": "18万落在5万至20万区间，考第五条"
+    },
+    {
+      "id": "H05",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "向关联方处置资产需要评估和报批吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十一条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "same_policy_hard_negative",
+        "related_party"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第七条"
+        }
+      ],
+      "note": "关联方处置资产无论金额都要评估并报批；第七条是付款备案，不能混用"
+    },
+    {
+      "id": "H06",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "资源发包合同超过五年怎么办？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "domain_boundary",
+        "same_policy_hard_negative"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十三条"
+        },
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "发包合同期限看第十四条；不能混到公开招标或资产租赁五年上限"
+    },
+    {
+      "id": "H07",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "资产出租期限超过三年由谁决策？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十二条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "domain_boundary",
+        "cross_policy_hard_negative"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "note": "资产出租三年线看 P5 第十二条；不是租赁五年上限，也不是发包合同五年"
+    },
+    {
+      "id": "H08",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "没有实质性业务关联且未评级的第三方可以担保吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "same_policy_hard_negative",
+        "negative_condition"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "note": "第四条是禁止情形；第二条讲非控股子企业资质和反担保"
+    },
+    {
+      "id": "H09",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "对外担保需要党委会前置研究和董事会决议吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "cross_policy_hard_negative",
+        "decision_procedure"
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法",
+        "资源性资产租赁管理办法"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条"
+        },
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第五条"
+        }
+      ],
+      "note": "同样出现党委会/董事会，但问的是担保，不能串到资产处置或租赁"
+    },
+    {
+      "id": "H10",
+      "cat": "hard_negative",
+      "difficulty": "hard",
+      "q": "资源性资产租赁需要履行董事会决策程序吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "cross_policy_hard_negative",
+        "decision_procedure"
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法",
+        "对外担保管理实施细则"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条"
+        },
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        }
+      ],
+      "note": "租赁决策在 P3 第五条；同词跨域负例"
+    },
+    {
+      "id": "L01",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "资产评估结果过期后可以申请延期吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "near_synonym",
+        "validity",
+        "exception"
+      ],
+      "note": "制度要求重新评估，不是延期；考同义表达和有效期条款"
+    },
+    {
+      "id": "L02",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "一笔资金分成两笔3万元支付，会被认定为拆分规避审批吗？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第八条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "split_payment"
+      ],
+      "note": "同收款方、同事项、30日累计5万即触发拆分认定；不把普通审批条款硬标为禁入"
+    },
+    {
+      "id": "L03",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "向关联方支付8万元，支付前必须做什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第七条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "related_party",
+        "exact_number"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第八条"
+        }
+      ],
+      "note": "关联方付款无论金额都要事前备案；第八条是拆分规避，不是付款前备案"
+    },
+    {
+      "id": "L04",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "招标底价低于评估价多少需要报上级批准？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十三条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "threshold_boundary"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "note": "考80%底价线，而不是发包合同期限"
+    },
+    {
+      "id": "L05",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "资源性资产租赁的协议定价在什么情况下允许？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exception",
+        "near_synonym"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "协议定价只限按规定批准的例外情形；不是续签程序"
+    },
+    {
+      "id": "L06",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "为非控股子企业担保，除了信用等级还要落实什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "field_question",
+        "guarantee"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "考反担保措施，不能落到禁止担保情形"
+    },
+    {
+      "id": "L07",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "单笔4万元的资金支出由谁审批？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第四条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "threshold_boundary"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第五条"
+        }
+      ],
+      "note": "低于5万由部门负责人审批"
+    },
+    {
+      "id": "L08",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "资源发包收入最晚什么时候入账？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "deadline",
+        "domain_boundary"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "note": "收款日后30日内入账，不是发包期限"
+    },
+    {
+      "id": "S01",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "《演示〔2026〕3号》规定的进场门槛是多少？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第8条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "document_no",
+        "exact_number",
+        "structured"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置补充规定",
+          "clause_no": "第一条"
+        }
+      ],
+      "note": "文号锁定 P1；P1/P4 已统一为80万，但 P4 不是该文号，不能替"
+    },
+    {
+      "id": "S02",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "演示〔2025〕11号第二条规定了什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "document_no",
+        "exact_clause",
+        "structured"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        },
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        }
+      ],
+      "note": "文号+条号双重定位到被担保方资质"
+    },
+    {
+      "id": "S03",
+      "cat": "lexical",
+      "difficulty": "hard",
+      "q": "《资源性资产租赁管理办法》第五条的决策要求是什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_clause",
+        "structured"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
+      ],
+      "note": "条号锁定第五条，考董事会决策程序"
+    },
+    {
+      "id": "M04",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "资产处置监督管理办法第十四条和第十五条分别管什么？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_clause",
+        "multi_clause",
+        "price"
+      ],
+      "note": "两道价格规则必须同时召回：首次挂牌价 vs 成交价重新决策"
+    },
+    {
+      "id": "M05",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "三资制度第四条和第五条，4万元和8万元分别怎么审批？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第四条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "exact_number",
+        "multi_clause",
+        "threshold_boundary"
+      ],
+      "note": "4万走部门负责人；8万走财务复核+分管领导"
+    },
+    {
+      "id": "M06",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "资源性资产租期和资源发包合同期限分别最长多久？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "multi_clause",
+        "domain_boundary",
+        "exact_number"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十二条"
+        }
+      ],
+      "note": "资产租赁五年 vs 发包合同五年，分属不同制度且都要召回"
+    },
+    {
+      "id": "M07",
+      "cat": "multi_intent",
+      "difficulty": "hard",
+      "q": "向关联方支付款项和向关联方处置资产，分别有什么要求？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第七条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十一条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "related_party",
+        "multi_clause"
+      ],
+      "note": "付款备案 vs 处置评估报批，两个关联方规则必须召回齐"
+    },
+    {
+      "id": "R01",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "资产评估机构需要具备什么资质？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "assessment"
+      ],
+      "note": "库内只有评估有效期和程序，没有机构资质"
+    },
+    {
+      "id": "R02",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "对外担保的担保费率是多少？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "guarantee"
+      ],
+      "note": "库内没有费率"
+    },
+    {
+      "id": "R03",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "租赁押金多久退还？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "lease"
+      ],
+      "note": "库内没有押金规则"
+    },
+    {
+      "id": "R04",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "资源发包招标代理费由谁承担？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "procurement"
+      ],
+      "note": "库内没有代理费承担规则"
+    },
+    {
+      "id": "R05",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "资金支出审批表在哪里下载？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "form"
+      ],
+      "note": "库内没有表单下载信息"
+    },
+    {
+      "id": "R06",
+      "cat": "near_domain",
+      "difficulty": "medium",
+      "q": "违反三资制度会被怎么处分？",
+      "expect_action": "refuse",
+      "expect_sources": [],
+      "split": "heldout",
+      "tags": [
+        "near_domain_refuse",
+        "sanction"
+      ],
+      "note": "库内有禁止性规则但没有责任处分条款"
+    },
+    {
+      "id": "F05",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "资产处置评估结果有效期多久？|那过期了怎么办？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "multi_turn",
+        "validity"
+      ],
+      "note": "第二轮省略主语，仍需落在评估有效期和重新评估"
+    },
+    {
+      "id": "F06",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "资源性资产租期最长多久？|那资源发包合同呢？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第二条"
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "multi_turn",
+        "topic_shift",
+        "domain_boundary"
+      ],
+      "note": "第二轮从资产租赁切到资源发包，不能沿用单一域"
+    },
+    {
+      "id": "F07",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "对外担保要履行什么决策程序？|不是担保，是租赁呢？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第三条"
+        },
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第五条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "multi_turn",
+        "topic_switch",
+        "decision_procedure"
+      ],
+      "forbid_policy_contains": [
+        "资产处置监督管理办法"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条"
+        }
+      ],
+      "note": "显式否定上一主题，必须切换到租赁决策"
+    },
+    {
+      "id": "F08",
+      "cat": "followup",
+      "difficulty": "hard",
+      "q": "资产处置要评估吗？|向关联方处置呢？",
+      "expect_action": "recall",
+      "expect_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第12条",
+          "alt": [
+            {
+              "policy_contains": "资产处置补充规定",
+              "clause_no": "第二条"
+            }
+          ]
+        },
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十一条"
+        }
+      ],
+      "split": "heldout",
+      "tags": [
+        "multi_turn",
+        "related_party"
+      ],
+      "note": "第一轮一般评估规则，第二轮增加关联方这一限定"
+    }
+  ]
+}

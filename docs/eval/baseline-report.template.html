@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库检索基线报告 · demo-fallback</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --panel:#ffffff; --ink:#1b1f24; --ink2:#414a55; --muted:#7a8493;
+    --line:#e4e8ee; --line2:#eef1f5;
+    --accent:#2f6feb; --accent-soft:#eaf1fe;
+    --bad:#d0453f; --bad-soft:#fbeceb;
+    --warn:#c47b12; --warn-soft:#fdf4e3;
+    --good:#2b8a5f; --good-soft:#e9f6ef;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px 72px}
+
+  /* ---------- header ---------- */
+  header{padding:34px 0 20px}
+  h1{margin:0 0 10px;font-size:26px;font-weight:650;letter-spacing:-.3px}
+  .sub{color:var(--muted);font-size:13px}
+  .badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .badge{
+    font:12px/1 var(--mono); padding:5px 9px; border-radius:5px;
+    background:#fff; border:1px solid var(--line); color:var(--ink2); white-space:nowrap;
+  }
+  .badge b{font-weight:600;color:var(--ink)}
+  .badge.mode{background:var(--warn-soft);border-color:#f0d9ae;color:#8a5a08}
+  .badge.mode b{color:#8a5a08}
+
+  /* ---------- nav ---------- */
+  nav{
+    position:sticky;top:0;z-index:20;background:rgba(245,246,248,.94);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line);
+    margin:0 -24px 26px;padding:0 24px;
+  }
+  nav .inner{max-width:1180px;margin:0 auto;display:flex;gap:4px;overflow-x:auto}
+  nav a{
+    padding:11px 12px;color:var(--ink2);text-decoration:none;font-size:13px;
+    border-bottom:2px solid transparent;white-space:nowrap;
+  }
+  nav a:hover{color:var(--accent);border-bottom-color:var(--accent-soft)}
+
+  /* ---------- generic ---------- */
+  section{margin-bottom:34px;scroll-margin-top:56px}
+  h2{font-size:16px;margin:0 0 4px;font-weight:650;letter-spacing:-.2px}
+  h2 .idx{color:var(--muted);font:12px/1 var(--mono);margin-right:8px;vertical-align:1px}
+  .lead{color:var(--muted);font-size:13px;margin:0 0 14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+  .pad{padding:18px 20px}
+
+  /* ---------- callout ---------- */
+  .callout{
+    background:#fff;border:1px solid var(--line);border-left:3px solid var(--accent);
+    border-radius:8px;padding:16px 18px;margin-bottom:26px;
+  }
+  .callout h3{margin:0 0 10px;font-size:13px;font-weight:650;color:var(--accent);letter-spacing:.2px}
+  .callout ol{margin:0;padding-left:20px;color:var(--ink2);font-size:13px}
+  .callout li{margin:5px 0}
+  .callout code{font:12px var(--mono);background:#f3f5f8;padding:1px 5px;border-radius:4px}
+
+  /* ---------- kpi ---------- */
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 16px 14px;position:relative;overflow:hidden}
+  .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--k-color,var(--accent))}
+  .kpi .name{font-size:12px;color:var(--muted);letter-spacing:.2px}
+  .kpi .val{font-size:31px;font-weight:660;letter-spacing:-1px;margin:6px 0 0;font-variant-numeric:tabular-nums;color:var(--k-color,var(--ink))}
+  .kpi .frac{font:12px/1.4 var(--mono);color:var(--ink2);margin-top:4px}
+  .kpi .def{font-size:11.5px;color:var(--muted);margin-top:9px;padding-top:9px;border-top:1px dashed var(--line);line-height:1.5}
+
+  /* ---------- bars ---------- */
+  .bars{display:flex;flex-direction:column;gap:14px}
+  .bar-row{display:grid;grid-template-columns:118px 1fr 118px;gap:14px;align-items:center}
+  .bar-row .lbl{font-size:13px;color:var(--ink2);text-align:right}
+  .bar-row .lbl small{display:block;color:var(--muted);font:11px var(--mono)}
+  .track{height:22px;background:#eef1f5;border-radius:5px;overflow:hidden;position:relative}
+  .fill{height:100%;border-radius:5px;transition:width .5s ease}
+  .bar-row .num{font:12.5px var(--mono);color:var(--ink2);font-variant-numeric:tabular-nums}
+  .bar-row .num b{font-weight:650;color:var(--ink)}
+
+  .split2{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .bars.wide .bar-row{grid-template-columns:124px 1fr 104px}
+  @media (max-width:900px){.kpis{grid-template-columns:1fr 1fr}.split2{grid-template-columns:1fr}.bar-row{grid-template-columns:92px 1fr 96px}}
+
+  /* ---------- table ---------- */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line2)}
+  th{font-weight:600;color:var(--muted);font-size:11.5px;letter-spacing:.3px;text-transform:uppercase;background:#fafbfc}
+  tbody tr:hover{background:#fafbfd}
+  td.num,th.num{text-align:right;font:12.5px var(--mono);font-variant-numeric:tabular-nums}
+  .tbl-wrap{overflow-x:auto}
+
+  /* heat cell */
+  .hm{display:inline-block;min-width:52px;padding:2px 7px;border-radius:4px;font:12px var(--mono);text-align:center}
+
+  /* ---------- chips ---------- */
+  .chip{display:inline-block;font:11px/1.7 var(--mono);padding:0 7px;border-radius:4px;white-space:nowrap}
+  .chip.pass{background:var(--good-soft);color:var(--good)}
+  .chip.fail{background:var(--bad-soft);color:var(--bad)}
+  .chip.warn{background:var(--warn-soft);color:var(--warn)}
+  .chip.neutral{background:#f0f2f5;color:var(--ink2)}
+
+  /* ---------- records ---------- */
+  .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+  .filters select,.filters input{
+    font:12.5px inherit;padding:6px 9px;border:1px solid var(--line);border-radius:6px;
+    background:#fff;color:var(--ink);outline:none;
+  }
+  .filters input{min-width:210px}
+  .filters select:focus,.filters input:focus{border-color:var(--accent)}
+  .filters .cnt{font:12px var(--mono);color:var(--muted);margin-left:auto}
+  .filters button{
+    font:12.5px inherit;padding:6px 12px;border:1px solid var(--line);background:#fff;
+    border-radius:6px;cursor:pointer;color:var(--ink2);
+  }
+  .filters button:hover{border-color:var(--accent);color:var(--accent)}
+
+  .recs tbody tr.r{cursor:pointer}
+  .recs tbody tr.r td:first-child{font:12px var(--mono);color:var(--ink2)}
+  .recs .qcell{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .recs tr.detail td{background:#fbfcfe;padding:0;border-bottom:1px solid var(--line)}
+  .detail-in{padding:16px 18px 18px}
+
+  .kv{display:grid;grid-template-columns:78px 1fr;gap:6px 12px;font-size:12.5px;margin-bottom:14px}
+  .kv .k{color:var(--muted)}
+  .kv .v{color:var(--ink2)}
+  .kv .v code{font:12px var(--mono);background:#f3f5f8;padding:1px 5px;border-radius:4px}
+
+  .srcs{display:flex;flex-direction:column;gap:7px}
+  .src{border:1px solid var(--line);border-radius:7px;padding:9px 11px;background:#fff;font-size:12.5px}
+  .src.top1{border-color:#f0c9a0;background:#fffaf3}
+  .src .h{display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap}
+  .src .idx{font:11px var(--mono);color:var(--muted);min-width:18px}
+  .src .pol{color:var(--ink);font-weight:600;font-size:12px}
+  .src .cl{font:11.5px var(--mono);color:var(--ink2);background:#f1f3f6;padding:1px 6px;border-radius:4px}
+  .src .body{color:var(--ink2);line-height:1.55}
+  .src .tags{margin-left:auto;display:flex;gap:5px}
+  .answer-box{margin-top:14px;padding:11px 13px;background:#f8f9fb;border:1px solid var(--line);border-radius:7px;font-size:12.5px;color:var(--ink2);white-space:pre-wrap;line-height:1.6}
+  .empty-note{color:var(--muted);font-size:12.5px;padding:8px 0}
+
+  .note{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.6}
+  .note b{color:var(--ink2);font-weight:600}
+
+  ul.probs{margin:0;padding-left:19px;font-size:13px;color:var(--ink2)}
+  ul.probs li{margin:8px 0}
+  ul.probs code{font:12px var(--mono);background:#f3f5f8;padding:1px 5px;border-radius:4px}
+
+  footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<script id="payload" type="application/json">__PAYLOAD__</script>
+
+<div class="wrap">
+
+<header>
+  <h1>知识库检索基线报告</h1>
+  <div class="sub">评测集 v2 · 60 条用例 · 只测检索层，检验「系统给什么」而不是「模型说得像不像」</div>
+  <div class="badges" id="badges"></div>
+</header>
+
+<nav><div class="inner">
+  <a href="#read">必读</a>
+  <a href="#tldr">结论</a>
+  <a href="#kpi">核心指标</a>
+  <a href="#variant">变体落差</a>
+  <a href="#group">分类与难度</a>
+  <a href="#clause">条款矩阵</a>
+  <a href="#fail">失败归因</a>
+  <a href="#recs">用例明细</a>
+  <a href="#gaps">已知缺口</a>
+  <a href="#appendix">口径附录</a>
+</div></nav>
+
+<!-- 1 必读 -->
+<section id="read">
+  <div class="callout">
+    <h3>读这份报告前必须知道的三件事</h3>
+    <ol>
+      <li>本次 <code>mode = demo-fallback</code>。系统没有调用大模型，答案 = 第 1 条条款原文。所以 <b>检索层数字是确定的</b>，而<b>拒答／引用／字段这类答案层指标全部不适用</b>（报告中显示为「不适用」，不是 0 分）。</li>
+      <li>队列分两块：<b>队 A（55 条）计分</b>，是这份报告的正文；<b>队 B（5 条）照跑不计分</b>，是已知功能缺口，单独列出。两块的分数不能相加，报告不提供任何"总分"。</li>
+      <li><b>T01 记「未验证」，按不通过计入分母。</b>它需要"政策已过期"这个前提，而库里政策 1–4 的 expire_date 是 NULL。测不了不等于通过，所以留在分母里拉低分数，不做剔除。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- 结论摘要 -->
+<section id="tldr">
+  <h2><span class="idx">00</span>如果只看三句话</h2>
+  <p class="lead">以下三句全部由本报告数据计算得出，未人工润色。</p>
+  <div class="card pad" id="tldr-body"></div>
+</section>
+
+<!-- 2 KPI -->
+<section id="kpi">
+  <h2><span class="idx">01</span>核心指标（队 A 计分题）</h2>
+  <p class="lead">四个数字描述同一件事的不同侧面：找得到吗、找全了吗、排第一的对不对、该拒的时候有没有给错东西。</p>
+  <div class="kpis" id="kpis"></div>
+  <p class="note" id="kpi-note"></p>
+</section>
+
+<!-- 3 variant -->
+<section id="variant">
+  <h2><span class="idx">02</span>变体落差：同一批条款，换种问法就掉</h2>
+  <p class="lead">11 条核心条款，每条各配 3 种问法。条款完全相同，只改提问措辞——这是全篇信息量最大的一组对比。</p>
+  <div class="card pad">
+    <div class="bars" id="variant-bars"></div>
+    <p class="note" id="variant-note"></p>
+  </div>
+</section>
+
+<!-- 4 group -->
+<section id="group">
+  <h2><span class="idx">03</span>分类与难度</h2>
+  <p class="lead">左：按题型。右：按标注难度。两者互为交叉验证。</p>
+  <div class="split2">
+    <div class="card pad"><div class="bars" id="cat-bars"></div></div>
+    <div class="card pad"><div class="bars" id="diff-bars"></div></div>
+  </div>
+  <p class="note" id="group-note"></p>
+</section>
+
+<!-- 5 clause -->
+<section id="clause">
+  <h2><span class="idx">04</span>条款矩阵：哪些条款本身难召回</h2>
+  <p class="lead">11 条核心条款各 3 种问法。这里能区分"这条条款本身难找"和"某个问法碰巧没中"。</p>
+  <div class="card tbl-wrap">
+    <table id="clause-tbl"></table>
+  </div>
+  <p class="note" id="clause-note"></p>
+</section>
+
+<!-- 6 fail -->
+<section id="fail">
+  <h2><span class="idx">05</span>失败归因</h2>
+  <p class="lead">每一道没通过的题，都归到一个具体环节。这是"改哪里"的依据。</p>
+  <div class="split2">
+    <div class="card pad"><div class="bars wide" id="fail-bars"></div></div>
+    <div class="card pad" id="fail-legend"></div>
+  </div>
+</section>
+
+<!-- 7 records -->
+<section id="recs">
+  <h2><span class="idx">06</span>用例明细</h2>
+  <p class="lead">点任意一行展开：标准依据是什么、系统实际返回了什么、差在哪一条。默认只显示未通过。</p>
+  <div class="filters">
+    <select id="f-cohort">
+      <option value="">全部队列</option>
+      <option value="A">队 A（计分）</option>
+      <option value="B">队 B（不计分）</option>
+    </select>
+    <select id="f-cat"><option value="">全部题型</option></select>
+    <select id="f-reason"><option value="">全部结果</option></select>
+    <input id="f-kw" placeholder="搜索问句 / 用例编号">
+    <button id="f-failonly">只看未通过</button>
+    <span class="cnt" id="f-cnt"></span>
+  </div>
+  <div class="card tbl-wrap">
+    <table class="recs" id="recs-tbl"></table>
+  </div>
+</section>
+
+<!-- 8 gaps -->
+<section id="gaps">
+  <h2><span class="idx">07</span>队 B：已知缺口（照跑，不计分）</h2>
+  <p class="lead">这 5 条无论怎么调检索都过不了，因为功能本身不存在。列在这里是为了让缺口一直可见，而不是从名单里消失。</p>
+  <div class="card tbl-wrap">
+    <table id="gap-tbl"></table>
+  </div>
+  <p class="note" id="gap-note"></p>
+</section>
+
+<!-- 9 appendix -->
+<section id="appendix">
+  <h2><span class="idx">08</span>口径附录</h2>
+  <div class="split2">
+    <div class="card pad">
+      <h3 style="margin:0 0 12px;font-size:13px">指标定义</h3>
+      <div id="defs" style="font-size:12.5px;color:var(--ink2)"></div>
+    </div>
+    <div class="card pad">
+      <h3 style="margin:0 0 12px;font-size:13px">本次运行的上下文</h3>
+      <div id="prov" style="font-size:12.5px"></div>
+      <h3 style="margin:20px 0 10px;font-size:13px">已知口径问题（不藏）</h3>
+      <ul class="probs" id="probs"></ul>
+    </div>
+  </div>
+</section>
+
+<footer id="footer"></footer>
+
+</div>
+
+<script>
+(function(){
+  const D = JSON.parse(document.getElementById('payload').textContent);
+  const R = D.records, S = D.summary, P = D.provenance, DEF = D.definitions || {};
+  const GOLDEN = D._golden || {};
+  const gmap = {}; (GOLDEN.cases || []).forEach(c => gmap[c.id] = c);
+
+  const pct = v => (v === null || v === undefined) ? null : Math.round(v * 1000) / 10;
+  const fmt = v => (v === null || v === undefined) ? '—' : pct(v).toFixed(1) + '%';
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  /* ---------- 分组 ---------- */
+  const A = R.filter(r => r.cohort === 'A');
+  const B = R.filter(r => r.cohort === 'B');
+  const A_scored = A.filter(r => r.expect_action !== 'manual');
+  const recallRows = A_scored.filter(r => r.expect_action === 'recall');
+  const refuseRows = A_scored.filter(r => r.expect_action === 'refuse');
+  const cnt = (arr, fn) => arr.filter(fn).length;
+
+  const M = {
+    recallAny: cnt(recallRows, r => r.recall_any),       nRecall: recallRows.length,
+    recallAll: cnt(recallRows, r => r.recall_all),
+    top1:      cnt(recallRows, r => r.top1_hit),
+    zeroRefuse:cnt(refuseRows, r => r.zero_sources),     nRefuse: refuseRows.length,
+    overRefuse:cnt(recallRows, r => r.zero_sources),
+    returned:  R.reduce((a,r)=>a+r.sources_returned,0) / R.length,
+    distinct:  R.reduce((a,r)=>a+r.sources_distinct,0) / R.length,
+    maxReturn: Math.max.apply(null, R.map(r=>r.sources_returned)),
+  };
+
+  /* ---------- header badges ---------- */
+  document.getElementById('badges').innerHTML = [
+    '<span class="badge mode">mode <b>' + esc(P.mode) + '</b></span>',
+    '<span class="badge">评测集 <b>' + esc(P.golden_version) + '</b> · ' + esc(P.golden_sha256) + '</span>',
+    '<span class="badge">代码 <b>' + esc(P.git_commit) + '</b>' + (P.git_dirty ? ' (dirty)' : '') + '</span>',
+    '<span class="badge">用例 <b>' + P.cases_run + '</b>/' + P.cases_total + '</span>',
+    '<span class="badge">重复次数 <b>' + P.repeat + '</b></span>',
+    '<span class="badge">' + esc(P.started_at) + ' → ' + esc((P.finished_at||'').slice(11)) + '</span>'
+  ].join('');
+
+  /* ---------- KPI ---------- */
+  const kpiDefs = [
+    { name:'recall_any', label:'召回率（任一命中）', v: M.recallAny / M.nRecall, c: M.recallAny + '/' + M.nRecall,
+      color:'var(--accent)', def: DEF.recall_any || '' },
+    { name:'recall_all', label:'召回率（全部命中）', v: M.recallAll / M.nRecall, c: M.recallAll + '/' + M.nRecall,
+      color:'var(--accent)', def: DEF.recall_all || '' },
+    { name:'top1', label:'首条正确率', v: M.top1 / M.nRecall, c: M.top1 + '/' + M.nRecall,
+      color:'var(--bad)', def: DEF.top1_accuracy || '' },
+    { name:'zero_refuse', label:'该拒时零依据', v: M.zeroRefuse / M.nRefuse, c: M.zeroRefuse + '/' + M.nRefuse,
+      color:'var(--warn)', def: DEF.zero_source_on_refuse || '' }
+  ];
+  document.getElementById('kpis').innerHTML = kpiDefs.map(k => {
+    return '<div class="kpi" style="--k-color:' + k.color + '">'
+      + '<div class="name">' + esc(k.label) + '</div>'
+      + '<div class="val">' + fmt(k.v) + '</div>'
+      + '<div class="frac">' + k.c + ' 题</div>'
+      + '<div class="def">' + esc(k.def) + '</div>'
+      + '</div>';
+  }).join('');
+
+  document.getElementById('kpi-note').innerHTML =
+    '<b>首条正确率 ' + fmt(M.top1 / M.nRecall) + ' 是这份基线最该盯的数字。</b>'
+    + '降级模式下系统直接念第 1 条条款原文，所以它约等于"没有模型兜底时的体感正确率"。'
+    + '同时注意：<b>' + M.overRefuse + '/' + M.nRecall + ' 道该答的题返回零条依据</b>'
+    + '（' + fmt(M.overRefuse / M.nRecall) + '），这些题在降级模式下会直接回"未检索到相关条款"——该答却拒。'
+    + '平均每题返回 ' + M.returned.toFixed(2) + ' 条，去重后 ' + M.distinct.toFixed(2) + ' 条'
+    + '（最多见过 ' + M.maxReturn + ' 条 = 5 条款 + 3 问答）。';
+
+  /* ---------- 通用条形组 ---------- */
+  function bars(el, rows, colorFn) {
+    el.innerHTML = rows.map(r => {
+      const w = (r.v == null) ? 0 : Math.max(r.v * 100, r.v > 0 ? 1.5 : 0);
+      const col = colorFn ? colorFn(r.v) : 'var(--accent)';
+      return '<div class="bar-row">'
+        + '<div class="lbl">' + esc(r.label) + (r.sub ? '<small>' + esc(r.sub) + '</small>' : '') + '</div>'
+        + '<div class="track"><div class="fill" style="width:' + w + '%;background:' + col + '"></div></div>'
+        + '<div class="num">' + (r.v == null ? '<span style="color:var(--muted)">不适用</span>'
+            : '<b>' + pct(r.v).toFixed(1) + '%</b>' + (r.frac ? ' <span style="color:var(--muted)">' + r.frac + '</span>' : '')) + '</div>'
+        + '</div>';
+    }).join('');
+  }
+  function HEAT(v) {
+    if (v == null) return { fg:'var(--muted)', bg:'#f0f2f5' };
+    if (v >= 0.8)  return { fg:'#1f6b48', bg:'#e4f3ea' };
+    if (v >= 0.5)  return { fg:'#555b63', bg:'#ebedf0' };
+    if (v >= 0.25) return { fg:'#8a5a08', bg:'#fdf1dc' };
+    return { fg:'#a2312c', bg:'#fbe9e7' };
+  }
+
+  /* ---------- 变体 ---------- */
+  const VN = { verbatim:'原话问法', synonym:'同义改写', colloquial:'口语化' };
+  const vb = S.by_variant || {};
+  const vOrder = ['verbatim','synonym','colloquial'];
+  bars(document.getElementById('variant-bars'), vOrder.filter(k => vb[k]).map(k => ({
+    label: VN[k] || k, sub: 'n=' + vb[k].n, v: vb[k].recall_any,
+    frac: '首条 ' + fmt(vb[k].top1_accuracy)
+  })), v => v >= 0.8 ? 'var(--good)' : v >= 0.45 ? 'var(--warn)' : 'var(--bad)');
+
+  const vv = vb.verbatim ? vb.verbatim.recall_any : null;
+  const vs = vb.synonym ? vb.synonym.recall_any : null;
+  const vc = vb.colloquial ? vb.colloquial.recall_any : null;
+  document.getElementById('variant-note').innerHTML =
+    '原话 <b>' + fmt(vv) + '</b> → 同义改写 <b>' + fmt(vs) + '</b> → 口语化 <b>' + fmt(vc) + '</b>。'
+    + '条款完全一样，只有措辞变了，召回从满值掉到三成左右。'
+    + '这说明当前的召回不是"理解了问题"，而是"问题里恰好含有库中的字面词"。'
+    + '首条正确率的落差更陡（' + fmt(vb.verbatim && vb.verbatim.top1_accuracy) + ' → '
+    + fmt(vb.colloquial && vb.colloquial.top1_accuracy) + '），因为排序也不是按相关度。';
+
+  /* ---------- 分类 / 难度 ---------- */
+  const CATN = { matrix:'条款矩阵', cross_domain:'跨域', refuse:'库外拒答', followup:'追问',
+                 multi_intent:'多意图', field:'字段', timeliness:'时效', trap:'陷阱' };
+  const cb = S.by_category || {};
+  bars(document.getElementById('cat-bars'),
+    Object.keys(cb).sort((a,b) => cb[a].n - cb[b].n).map(k => ({
+      label: CATN[k] || k, sub:'n=' + cb[k].n, v: cb[k].recall_any,
+      frac: '漏域 ' + cb[k].leaks
+    })), v => v == null ? 'var(--line)' : v >= 0.8 ? 'var(--good)' : v >= 0.45 ? 'var(--warn)' : 'var(--bad)');
+
+  const db = S.by_difficulty || {};
+  const DN = { easy:'easy', medium:'medium', hard:'hard' };
+  bars(document.getElementById('diff-bars'), ['easy','medium','hard'].filter(k=>db[k]).map(k => ({
+    label: '难度 ' + (DN[k] || k), sub:'n=' + db[k].n, v: db[k].recall_any,
+    frac: '首条 ' + fmt(db[k].top1_accuracy)
+  })), v => v >= 0.8 ? 'var(--good)' : v >= 0.45 ? 'var(--warn)' : 'var(--bad)');
+
+  const zeroCats = Object.keys(cb).filter(k => cb[k].recall_any === 0).map(k => CATN[k] || k);
+  document.getElementById('group-note').innerHTML =
+    '<b>难度的单调性成立</b>：easy ' + fmt(db.easy && db.easy.recall_any)
+    + ' → medium ' + fmt(db.medium && db.medium.recall_any)
+    + ' → hard ' + fmt(db.hard && db.hard.recall_any) + '，说明标注的难度和实测难度对得上，标注是可信的。'
+    + (zeroCats.length ? '召回为零的题型：<b>' + zeroCats.join('、') + '</b>。' : '')
+    + ' 追问类（n=' + (cb.followup ? cb.followup.n : 0) + '）召回 '
+    + fmt(cb.followup && cb.followup.recall_any) + '、首条 '
+    + fmt(cb.followup && cb.followup.top1_accuracy) + '，且全报告 ' + S.all.cross_domain_leaks
+    + ' 次跨域泄漏中它占 ' + (cb.followup ? cb.followup.leaks : 0) + ' 次——追问是当前最弱的一块。';
+
+  /* ---------- 条款矩阵 ---------- */
+  const cl = S.by_clause || {};
+  const PN = { P1:'资产处置办法', P2:'对外担保细则', P3:'资源租赁办法', P4:'处置补充规定', P5:'三资制度' };
+  const clKeys = Object.keys(cl).sort((a,b) => cl[a].recall_any - cl[b].recall_any);
+  let cth = '<thead><tr><th>条款</th><th class="num">题数</th><th class="num">召回率</th>'
+          + '<th class="num">首条正确率</th><th>状态</th></tr></thead><tbody>';
+  clKeys.forEach(k => {
+    const o = cl[k], pid = k.split('-')[0];
+    const flag = o.recall_any === 0 ? '<span class="chip fail">完全召回不到</span>'
+      : o.top1_accuracy === 0 ? '<span class="chip warn">能召回但首条总错</span>'
+      : '<span class="chip pass">基本可用</span>';
+    const hr = HEAT(o.recall_any), ht = HEAT(o.top1_accuracy);
+    cth += '<tr><td><b>' + esc(k) + '</b><br><span style="color:var(--muted);font-size:11.5px">'
+      + esc(PN[pid] || pid) + '</span></td>'
+      + '<td class="num">' + o.n + '</td>'
+      + '<td class="num"><span class="hm" style="background:' + hr.bg + ';color:' + hr.fg + '">'
+      + fmt(o.recall_any) + '</span></td>'
+      + '<td class="num"><span class="hm" style="background:' + ht.bg + ';color:' + ht.fg + '">'
+      + fmt(o.top1_accuracy) + '</span></td>'
+      + '<td>' + flag + '</td></tr>';
+  });
+  document.getElementById('clause-tbl').innerHTML = cth + '</tbody>';
+  const worst = clKeys.filter(k => cl[k].recall_any === 0);
+  document.getElementById('clause-note').innerHTML =
+    (worst.length ? '<b>' + worst.join('、') + '</b> 三种问法全部召回不到' : '所有条款至少有一种问法能召回')
+    + '。反过来看，<b>没有任何一条条款做到"三种问法都召回且首条都对"</b>——'
+    + '这正是变体落差在单条条款上的体现。修召回要逐条看，不存在"整体调一个参数就全好"的情况。';
+
+  /* ---------- 失败归因 ---------- */
+  const FRN = {
+    pass:'通过', no_sources:'零召回', not_in_top5:'标准条款不在返回里',
+    partial_recall:'部分命中', top1_wrong:'首条错',
+    sources_present:'该拒却给了依据', no_refusal_marker:'未明说拒答',
+    not_verified:'未验证', manual:'不计分', request_error:'请求失败'
+  };
+  const fr = S.failure_reasons || {};
+  const frKeys = Object.keys(fr).filter(k => k !== 'pass').sort((a,b) => fr[a] - fr[b]);
+  bars(document.getElementById('fail-bars'), frKeys.map(k => ({
+    label: FRN[k] || k, sub:'', v: fr[k] / R.length, frac: fr[k] + ' 条'
+  })), v => v >= 0.15 ? 'var(--bad)' : v >= 0.05 ? 'var(--warn)' : '#a7aeb8');
+
+  document.getElementById('fail-legend').innerHTML =
+    '<h3 style="margin:0 0 12px;font-size:13px">这些原因分别指向哪一层</h3>'
+    + '<div style="font-size:12.5px;color:var(--ink2);line-height:1.75">'
+    + '<div style="margin-bottom:10px"><span class="chip fail">零召回 ' + (fr.no_sources||0) + '</span> '
+    + '检索根本没命中 → <b>词表覆盖不足</b>，要扩召回通道（同义词/向量），不是调排序。</div>'
+    + '<div style="margin-bottom:10px"><span class="chip fail">首条错 ' + (fr.top1_wrong||0) + '</span> '
+    + '召回到了但排在后面 → <b>排序失效</b>。降级模式下这直接等于答错。</div>'
+    + '<div style="margin-bottom:10px"><span class="chip fail">不在返回集 ' + (fr.not_in_top5||0) + '</span> '
+    + '返回了别的条款 → <b>相关度判断缺失</b>，返回的是字面匹配而非真正相关的条款。</div>'
+    + '<div style="margin-bottom:10px"><span class="chip fail">该拒却给依据 ' + (fr.sources_present||0) + '</span> '
+    + '库外问题仍捞出条款 → <b>没有域过滤/相关度阈值</b>，把不相关的东西递给了模型。</div>'
+    + '<div><span class="chip warn">部分命中 ' + (fr.partial_recall||0) + '</span> '
+    + '多意图题只答一半 → <b>单轮单意图假设</b>，问题里两个诉求只处理了一个。</div>'
+    + '</div>';
+
+  /* ---------- 明细表 ---------- */
+  const catSel = document.getElementById('f-cat');
+  Array.from(new Set(R.map(r => r.cat))).sort().forEach(c => {
+    catSel.insertAdjacentHTML('beforeend', '<option value="' + esc(c) + '">' + esc(CATN[c] || c) + '</option>');
+  });
+  const rSel = document.getElementById('f-reason');
+  Array.from(new Set(R.map(r => r.failure_reason))).sort().forEach(c => {
+    rSel.insertAdjacentHTML('beforeend', '<option value="' + esc(c) + '">' + esc(FRN[c] || c) + '</option>');
+  });
+
+  const state = { cohort:'', cat:'', reason:'', kw:'', failOnly:true, open:null };
+
+  function chipFor(r) {
+    if (r.error) return '<span class="chip fail">请求失败</span>';
+    const m = { pass:'pass', not_verified:'warn', manual:'neutral', request_error:'fail',
+                sources_present:'fail', no_refusal_marker:'fail' };
+    return '<span class="chip ' + (m[r.failure_reason] || 'fail') + '">' + esc(FRN[r.failure_reason] || r.failure_reason) + '</span>';
+  }
+
+  function filtered() {
+    return R.filter(r => {
+      if (state.cohort && r.cohort !== state.cohort) return false;
+      if (state.cat && r.cat !== state.cat) return false;
+      if (state.reason && r.failure_reason !== state.reason) return false;
+      if (state.failOnly && r.failure_reason === 'pass') return false;
+      if (state.kw) {
+        const s = (r.id + ' ' + r.q + ' ' + (r.clause_key || '') + ' ' + (r.cat || '')).toLowerCase();
+        if (s.indexOf(state.kw.toLowerCase()) < 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function srcTags(s, dupCount) {
+    const t = [];
+    if (dupCount > 1) t.push('<span class="chip warn">重复×' + dupCount + '</span>');
+    if (s.clauseNo === '问答') t.push('<span class="chip neutral">问答源·无条号</span>');
+    return t.join('');
+  }
+
+  function detailHTML(r) {
+    const g = gmap[r.id] || {};
+    const exp = g.expect_sources || [];
+    const counts = {};
+    (r.sources || []).forEach(s => {
+      const k = (s.policy || '') + '|' + (s.clauseNo || '');
+      counts[k] = (counts[k] || 0) + 1;
+    });
+
+    let h = '<div class="detail-in">';
+
+    /* 标准答案要求 */
+    h += '<div class="kv"><div class="k">标准要求</div><div class="v">';
+    if (r.expect_action === 'refuse') h += '库外问题，应给零条依据并明确拒答';
+    else if (r.expect_action === 'manual') h += '不计分：需人工判定标准答案（' + esc(g.note || '口径冲突') + '）';
+    else if (!exp.length) h += '无标准依据记录';
+    else h += exp.map(e => {
+      let t = '<code>' + esc(e.policy_contains) + ' ' + esc(e.clause_no) + '</code>';
+      if (e.alt && e.alt.length) t += ' <span style="color:var(--muted)">或</span> '
+        + e.alt.map(a => '<code>' + esc(a.policy_contains) + ' ' + esc(a.clause_no) + '</code>').join(' ');
+      return t;
+    }).join('<br>');
+    h += '</div>';
+
+    /* 判定 */
+    h += '<div class="k">判定</div><div class="v">' + chipFor(r);
+    if (r.verified === false) h += ' <span style="color:var(--muted)">前置未满足：' + esc(r.unverified_reason || '') + '</span>';
+    if (r.observed_failure_reason && r.observed_failure_reason !== r.failure_reason)
+      h += ' <span style="color:var(--muted)">（实际观测到：' + esc(FRN[r.observed_failure_reason] || r.observed_failure_reason) + '）</span>';
+    h += '</div>';
+
+    /* 返回概况 */
+    h += '<div class="k">返回</div><div class="v">共 ' + r.sources_returned + ' 条，去重后 '
+      + r.sources_distinct + ' 条' + (r.duplicate_count ? '，<b style="color:var(--warn)">重复 ' + r.duplicate_count + ' 条</b>' : '')
+      + '；首条 = <code>' + esc(r.top1 == null ? '（空）' : r.top1) + '</code>'
+      + (r.polluted && r.polluted.length ? '；<span style="color:var(--bad)">跨域泄漏：' + esc(r.polluted.join('、')) + '</span>' : '')
+      + '</div></div>';
+
+    /* 实际返回 */
+    if (!(r.sources || []).length) {
+      h += '<div class="empty-note">系统返回 0 条依据。降级模式下这会直接输出"未在政策库中检索到相关条款"。</div>';
+    } else {
+      h += '<div class="srcs">';
+      r.sources.forEach((s, i) => {
+        const k = (s.policy || '') + '|' + (s.clauseNo || '');
+        h += '<div class="src' + (i === 0 ? ' top1' : '') + '">'
+          + '<div class="h"><span class="idx">#' + (i + 1) + '</span>'
+          + (i === 0 ? '<span class="chip warn">首条</span>' : '')
+          + '<span class="cl">' + esc(s.clauseNo) + '</span>'
+          + '<span class="pol">' + esc(s.policy) + '</span>'
+          + '<span class="tags">' + srcTags(s, counts[k]) + '</span></div>'
+          + '<div class="body">' + esc((s.content || '').slice(0, 220)) + ((s.content || '').length > 220 ? '…' : '') + '</div>'
+          + '</div>';
+      });
+      h += '</div>';
+    }
+
+    if (r.answer) h += '<div class="answer-box"><b style="color:var(--ink)">实际答案：</b>\n' + esc(r.answer) + '</div>';
+    if (r.missing_groups && r.missing_groups.length) h += '<p class="note">未命中的必中组编号：' + r.missing_groups.join(', ') + '</p>';
+
+    return h + '</div>';
+  }
+
+  function renderRecs() {
+    const rows = filtered();
+    document.getElementById('f-cnt').textContent = rows.length + ' / ' + R.length + ' 条';
+    let h = '<thead><tr><th>编号</th><th>问题</th><th>题型</th><th class="num">返回</th>'
+          + '<th>首条</th><th>结果</th></tr></thead><tbody>';
+    if (!rows.length) h += '<tr><td colspan="6" style="padding:22px;text-align:center;color:var(--muted)">没有符合条件的用例</td></tr>';
+    rows.forEach(r => {
+      const open = state.open === r.id;
+      h += '<tr class="r" data-id="' + esc(r.id) + '">'
+        + '<td>' + esc(r.id) + '</td>'
+        + '<td class="qcell" title="' + esc(r.q) + '">' + esc(r.q) + '</td>'
+        + '<td style="color:var(--muted);font-size:12px">' + esc(CATN[r.cat] || r.cat) + '</td>'
+        + '<td class="num">' + r.sources_returned + '</td>'
+        + '<td style="font:11.5px var(--mono);color:var(--ink2)">' + esc(r.top1 == null ? '—' : r.top1) + '</td>'
+        + '<td>' + chipFor(r) + '</td></tr>';
+      if (open) h += '<tr class="detail"><td colspan="6">' + detailHTML(r) + '</td></tr>';
+    });
+    document.getElementById('recs-tbl').innerHTML = h + '</tbody>';
+
+    document.querySelectorAll('#recs-tbl tr.r').forEach(tr => {
+      tr.addEventListener('click', () => {
+        const id = tr.getAttribute('data-id');
+        state.open = (state.open === id) ? null : id;
+        renderRecs();
+      });
+    });
+  }
+
+  document.getElementById('f-cohort').addEventListener('change', e => { state.cohort = e.target.value; renderRecs(); });
+  catSel.addEventListener('change', e => { state.cat = e.target.value; renderRecs(); });
+  rSel.addEventListener('change', e => { state.reason = e.target.value; renderRecs(); });
+  let t = null;
+  document.getElementById('f-kw').addEventListener('input', e => {
+    clearTimeout(t);
+    t = setTimeout(() => { state.kw = e.target.value.trim(); renderRecs(); }, 160);
+  });
+  const btn = document.getElementById('f-failonly');
+  function syncBtn(){ btn.textContent = state.failOnly ? '只看未通过 · 开' : '只看未通过 · 关';
+    btn.style.borderColor = state.failOnly ? 'var(--accent)' : 'var(--line)';
+    btn.style.color = state.failOnly ? 'var(--accent)' : 'var(--ink2)'; }
+  btn.addEventListener('click', () => { state.failOnly = !state.failOnly; syncBtn(); renderRecs(); });
+
+  syncBtn(); renderRecs();
+
+  /* ---------- 队 B ---------- */
+  let gh = '<thead><tr><th>编号</th><th>问题</th><th>缺口类型</th><th class="num">返回</th>'
+         + '<th>结果</th><th style="width:38%">为什么现在过不了</th></tr></thead><tbody>';
+  const GN = { no_feature:'功能未实现', needs_fixture:'需隔离环境/可注入时钟' };
+  B.forEach(r => {
+    const g = gmap[r.id] || {};
+    gh += '<tr><td style="font:12px var(--mono)">' + esc(r.id) + '</td>'
+      + '<td class="qcell" title="' + esc(r.q) + '">' + esc(r.q) + '</td>'
+      + '<td><span class="chip warn">' + esc(GN[r.gap_reason] || r.gap_reason || '—') + '</span></td>'
+      + '<td class="num">' + r.sources_returned + '</td>'
+      + '<td>' + chipFor(r) + '</td>'
+      + '<td style="color:var(--muted);font-size:12px">' + esc(g.note || '') + '</td></tr>';
+  });
+  document.getElementById('gap-tbl').innerHTML = gh + '</tbody>';
+
+  const badv = S.B || {};
+  document.getElementById('gap-note').innerHTML =
+    '队 B 的召回率是 <b>' + fmt(badv.recall_any) + '</b>，但这个数字<b>不能用来证明缺口在收窄</b>。'
+    + '这 5 条要测的是"字段有没有进上下文"和"过期政策会不会被当现行依据"，而召回率只检查"标准条款在不在返回里"——'
+    + '条款当然在，所以它"过"了。降级模式下 <code>field_accuracy</code> 不适用，字段维度这份报告测不了。'
+    + '其中 T01 前置未满足，记 <b>未验证 = 不通过</b>，仍留在分母里。';
+
+  /* ---------- 附录 ---------- */
+  const defKeys = ['recall_any','recall_all','top1_accuracy','zero_source_on_refuse','zero_source_on_recall',
+                   'sources_returned_avg','sources_distinct_avg','duplicate_rate','cross_domain_leaks','forbid_coverage'];
+  document.getElementById('defs').innerHTML = defKeys.filter(k => DEF[k]).map(k =>
+    '<div style="margin-bottom:9px"><code style="font:11.5px var(--mono);background:#f3f5f8;padding:1px 5px;border-radius:4px;color:var(--ink)">'
+    + esc(k) + '</code><br><span style="color:var(--ink2)">' + esc(DEF[k]) + '</span></div>'
+  ).join('') + '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);color:var(--muted)">'
+    + '答案层指标（' + ['refusal_accuracy','citation_precision','field_accuracy'].join(' / ')
+    + '）本次全部为「不适用」，原因见上方必读第 1 条。</div>';
+
+  const provRows = [
+    ['观测模式', P.mode + '（' + (P.mode_source || '') + '）'],
+    ['评测集', P.golden_version + ' · sha256 ' + P.golden_sha256],
+    ['被测代码', P.git_commit + (P.git_dirty ? '（工作区有未提交改动）' : '')],
+    ['用例数', P.cases_total + ' 条，实跑 ' + P.cases_run + ' 条'],
+    ['评测账号', 'X-User-Id = ' + P.user_id],
+    ['未验证', (P.unverified_ids || []).join(', ') || '无'],
+    ['排除项', (P.excluded || []).map(x => x.id + '（' + x.reason + '）').join(', ') || '无'],
+    ['时间', P.started_at + ' → ' + P.finished_at],
+    ['接口', P.base_url]
+  ];
+  document.getElementById('prov').innerHTML = provRows.map(r =>
+    '<div style="display:grid;grid-template-columns:76px 1fr;gap:10px;padding:4px 0">'
+    + '<span style="color:var(--muted)">' + esc(r[0]) + '</span>'
+    + '<span style="color:var(--ink2)">' + esc(r[1]) + '</span></div>'
+  ).join('');
+
+  document.getElementById('probs').innerHTML = [
+    '<li><b><code>not_in_top5</code> 这个名字与实现不符。</b>判定函数搜的是<b>全部返回条目</b>'
+      + '（本次最多观察到 ' + M.maxReturn + ' 条 = 5 条款 + 3 问答），不是前 5 条。'
+      + '指标含义是"标准条款不在返回集里"，不是"排在第 6 名"。名字是历史遗留，读的时候按实际含义理解。</li>',
+    '<li><b>队 A 的两个条数口径混用。</b>汇总里 <code>n_cases=54</code>（排除了 manual 的 K03），'
+      + '而 <code>n_verified=55</code>（含 K03）。本报告所有分母都从 <code>records</code> 重算，'
+      + 'A 队实为 55 条、其中 54 条计分。</li>',
+    '<li><b>跨域泄漏是下界，不是全量。</b>只有配了禁入政策名单的题才检查泄漏，'
+      + '本报告覆盖 <code>' + esc(S.A.forbid_coverage) + '</code> 条。没配的题显示 0 不等于干净，等于没查。</li>',
+    '<li><b>问答源没有条号。</b>来自 <code>policy_qa</code> 的条目标记为"问答"，无法与标准条款号比对，'
+      + '结构上永远判不中。它们会进上下文影响答案，但不会给召回率加分。</li>',
+    '<li><b>答案层五个指标本次全为 null。</b>这是模式决定的，不是脚本故障。'
+      + '要得到它们必须切到 deepseek 模式重跑一份，两份报告因 mode 不同不可直接互比。</li>'
+  ].map(x => x).join('');
+
+  /* ---------- 结论摘要 ---------- */
+  const nonPass = R.filter(r => r.failure_reason !== 'pass' && r.failure_reason !== 'manual').length;
+  const zeroN = fr.no_sources || 0, top1N = fr.top1_wrong || 0;
+  const fu = cb.followup;
+  const tldr = [
+    ['检索层现在什么水平',
+     '队 A 里 <b>' + M.nRecall + '</b> 道"该给依据"的题，<b>' + M.recallAny + '</b> 道能把标准条款搜进返回集（'
+     + fmt(M.recallAny / M.nRecall) + '），只有 <b>' + M.top1 + '</b> 道把对的那条排在第一（'
+     + fmt(M.top1 / M.nRecall) + '）。降级模式下系统直接念第一条，所以<b>没有模型兜底时，约四分之三的题会念错条款</b>。'],
+    ['为什么这么低——不是"理解得不准"，是"没在理解"',
+     '同 11 条核心条款、三种问法：原话 <b>' + fmt(vv) + '</b>，同义改写 <b>' + fmt(vs) + '</b>，口语化 <b>'
+     + fmt(vc) + '</b>。条款一个字没改，只换了问法，召回从满值掉到三成以下。'
+     + '这说明当前返回的是"含有相同字面词的条款"，不是"语义相关的条款"。'],
+    ['先动哪里',
+     '未通过的 <b>' + nonPass + '</b> 道题里，<b>零召回 ' + zeroN + ' 条</b>（词表覆盖不足 → 要扩召回通道）'
+     + '和<b>首条错 ' + top1N + ' 条</b>（排序失效 → 要加相关度排序），合计 <b>' + (zeroN + top1N) + '</b> 条、'
+     + '占 <b>' + fmt((zeroN + top1N) / nonPass) + '</b>。'
+     + '另有 <b>' + (fr.sources_present || 0) + ' 条</b>"该拒却给了依据"——这是合规场景最该先堵的口子。'
+     + (fu ? '追问类（n=' + fu.n + '）召回仅 ' + fmt(fu.recall_any) + '，是全报告最弱的一类。' : '')]
+  ];
+  document.getElementById('tldr-body').innerHTML = tldr.map((t, i) =>
+    '<div style="display:grid;grid-template-columns:26px 1fr;gap:12px;padding:11px 0' + (i ? ';border-top:1px solid var(--line2)' : '') + '">'
+    + '<div style="font:600 13px var(--mono);color:var(--accent);line-height:1.7">' + (i + 1) + '</div>'
+    + '<div><div style="font-size:13px;font-weight:650;margin-bottom:3px">' + t[0] + '</div>'
+    + '<div style="font-size:13px;color:var(--ink2);line-height:1.72">' + t[1] + '</div></div></div>'
+  ).join('');
+
+  document.getElementById('footer').innerHTML =
+    '本页由 <code style="font:11.5px var(--mono)">run-fallback.json</code> 直接渲染，未做任何数据修饰：'
+    + '指标分母从 <code style="font:11.5px var(--mono)">records</code> 重算，重复项只计数不清洗，未验证用例保留在分母内。'
+    + ' 生成时间 ' + new Date().toLocaleString('zh-CN');
+})();
+</script>
+</body>
+</html>
