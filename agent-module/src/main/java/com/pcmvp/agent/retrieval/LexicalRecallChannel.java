@@ -1,5 +1,6 @@
 package com.pcmvp.agent.retrieval;
 
+import com.pcmvp.policy.search.SearchParams;
 import com.pcmvp.policy.search.SearchProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,7 +36,15 @@ public class LexicalRecallChannel implements RecallChannel {
 
     @Override
     public List<Candidate> recall(SearchQuery q, int limit) {
-        if (!props.isLexicalEnabled() || q.policyIds().isEmpty() || q.terms().isEmpty()) {
+        return recall(q, limit, SearchParams.of(props));
+    }
+
+    /**
+     * 带参数版本（理由同 {@link StructuredRecallChannel#recall(SearchQuery, int, SearchParams)}）：
+     * {@code lexicalEnabled=false} 必须真的关掉词面通道，否则 E3 的"仅语义"档里词面还在投票。
+     */
+    public List<Candidate> recall(SearchQuery q, int limit, SearchParams params) {
+        if (!params.lexicalEnabled() || q.policyIds().isEmpty() || q.terms().isEmpty()) {
             return List.of();
         }
         List<String> terms = new ArrayList<>();

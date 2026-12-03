@@ -121,4 +121,30 @@ export const chat = (question, conversationId) =>
 export const getConversations = () => http.get('/agent/conversations').then(r => r.data)
 export const getMessages = (id) => http.get(`/agent/conversations/${id}/messages`).then(r => r.data)
 export const renameConversation = (id, title) => http.patch(`/agent/conversations/${id}`, { title }).then(r => r.data)
-export const deleteConversation = (id) => http.delete(`/agent/conversations/${id}`).then(r => r.data)
+export const deleteConversation = (id) => http.delete(`/agent/conversations/${id}`)
+
+// 评测工作台（/api/eval）
+// 说明：档位/实验配置是「数据」，不要在前端硬编码 E1–E6。
+// experimentCodes / llmProviderIds 传空数组 = 后端按 NULL 处理 = 全部（动态解析），
+// 所以这里不是"全选后提交"，而是明确传 [] 让后端保留动态语义。
+export const getEvalTiers = (includeDisabled) => http.get('/eval/tiers', { params: { includeDisabled } }).then(r => r.data)
+export const getEvalTier = (id) => http.get(`/eval/tiers/${id}`).then(r => r.data)
+export const createEvalTier = (body) => http.post('/eval/tiers', body).then(r => r.data)
+export const updateEvalTier = (id, body) => http.put(`/eval/tiers/${id}`, body).then(r => r.data)
+export const deleteEvalTier = (id) => http.delete(`/eval/tiers/${id}`).then(r => r.data)
+export const getEvalTierEffective = (id) => http.get(`/eval/tiers/${id}/effective`).then(r => r.data)
+
+export const getEvalExperiments = () => http.get('/eval/experiments').then(r => r.data)
+export const getEvalExperiment = (id) => http.get(`/eval/experiments/${id}`).then(r => r.data)
+export const createEvalExperiment = (body) => http.post('/eval/experiments', body).then(r => r.data)
+export const updateEvalExperiment = (id, body) => http.put(`/eval/experiments/${id}`, body).then(r => r.data)
+export const deleteEvalExperiment = (id) => http.delete(`/eval/experiments/${id}`).then(r => r.data)
+// grid 只接受已保存的实验 id（后端按 id 读配置再展开），无"按请求体预览"端点
+export const getEvalGrid = (id, strict) => http.get(`/eval/experiments/${id}/grid`, { params: { strict } }).then(r => r.data)
+
+export const getEvalRuns = () => http.get('/eval/runs').then(r => r.data)
+export const getEvalRun = (id) => http.get(`/eval/runs/${id}`).then(r => r.data)
+export const startEvalRun = (experimentId) => http.post('/eval/runs', { experimentId }).then(r => r.data)
+export const getEvalRunCases = (id) => http.get(`/eval/runs/${id}/cases`).then(r => r.data)
+export const getEvalRunReport = (id) => http.get(`/eval/runs/${id}/report`).then(r => r.data)
+export const cancelEvalRun = (id) => http.post(`/eval/runs/${id}/cancel`).then(r => r.data)

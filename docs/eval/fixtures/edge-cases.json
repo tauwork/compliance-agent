@@ -1,0 +1,858 @@
+{
+  "_note": "边界分支 fixture：每条用 _expect 标注预期值，check_replay_parity.py 会逐条断言。只放原始观测，不放任何已算指标。id 必须在 golden-set-v3.json 里存在（manual 分支不在 golden 内，由 check_replay_parity.py 用合成用例单独验）。",
+  "_branches": {
+    "Q09A": "① 零覆盖：forbid 两种都没配 ⇒ 聚合层 cross_domain_leaks=0（实测零） vs forbidden_source_hits=null（没测），两者必须不同",
+    "Q09B": "⑥ 重复 source：同一 chunk 两次 ⇒ duplicate_count>0、distinct<returned",
+    "X01": "② refuse 有标记 ⇒ pass",
+    "X02": "② refuse 无标记 ⇒ no_refusal_marker",
+    "P02": "③ error ⇒ 计入分母且判不通过，不是『不适用』",
+    "P03": "④ timeout ⇒ latency.n_timeout=1，与 n_error 分开计数",
+    "M02": "⑤ partial_recall 且 top1 错 ⇒ failure_secondary=['top1_wrong']",
+    "D03": "⑦ answer 超 8KB：字段值与第X条都在 8192 字符之后 ⇒ 判分必须读全文；截断会同时打破 field_accuracy(1.0→0.0) 与 citation_precision(0.5→null)",
+    "Q02A": "⑧ 禁域政策泄漏 + 禁入源『条款不匹配』：返回的禁入政策条目是 第12条，而 forbid_sources 配的是 第14条/第15条 ⇒ polluted 非空、forbidden_hits 必须为空。与 ⑨ 成对，专打『把 polluted 与 forbidden_hits 抽成共用 helper』：共用后这里会变成 ['资产处置监督管理办法·第12条']（实测），本项即变红",
+    "Q01A": "⑨ 禁域政策泄漏 + 禁入源『条款匹配』：返回的禁入政策条目正是 第14条 ⇒ polluted 非空、forbidden_hits 必须为 ['资产处置监督管理办法·第14条']。⑧ 只证明『两条规则不是同一条』，⑨ 才证明 forbidden_hits 真的会产出非空；两条合起来才算验过这项"
+  },
+  "_expect_report": {
+    "n_cases": 10,
+    "n_recall": 6,
+    "n_refuse": 4,
+    "n_error": 2,
+    "error_rate": 0.2,
+    "recall_any": 1.0,
+    "recall_all": 0.833,
+    "top1_accuracy": 0.5,
+    "hit_at_1": 0.5,
+    "hit_at_3": 1.0,
+    "hit_at_5": 1.0,
+    "mrr_at_5": 0.7222,
+    "zero_source_on_refuse": 0.5,
+    "zero_source_on_recall": 0.0,
+    "sources_returned_avg": 1.2,
+    "sources_distinct_avg": 1.1,
+    "duplicate_rate": 0.083,
+    "cross_domain_leaks": 2,
+    "forbidden_source_hits": 1,
+    "forbid_coverage": "3/10",
+    "forbid_source_coverage": "2/10",
+    "zero_coverage_metrics": [],
+    "latency.n_attempts": 10,
+    "latency.n_success": 8,
+    "latency.n_timeout": 1,
+    "latency.n_error": 1,
+    "answer.refusal_accuracy": 0.25,
+    "answer.refuse_no_marker": 1,
+    "answer.over_refusal_rate": 0.0,
+    "answer.citation_precision": 0.714,
+    "answer.cases_with_invalid_citation": 2,
+    "answer.field_accuracy": 1.0,
+    "answer.n_field_cases": 1
+  },
+  "cases": [
+    {
+      "id": "Q09A",
+      "_expect": {
+        "failure_reason": "pass",
+        "recall_any": true,
+        "recall_all": true,
+        "top1_hit": true,
+        "hit_at_1": true,
+        "mrr_at_5": 1.0,
+        "ndcg_at_5": 1.0,
+        "sources_returned": 1,
+        "sources_distinct": 1,
+        "zero_sources": false,
+        "polluted": [],
+        "forbidden_hits": [],
+        "refused": false,
+        "citations": [
+          "第二条",
+          "第9条"
+        ],
+        "invalid_citations": [
+          "第9条"
+        ],
+        "failure_secondary": [],
+        "field_hits": {},
+        "forbid_configured": false,
+        "forbid_sources_configured": false,
+        "cohort": "A"
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 101,
+              "clauseNo": "第二条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第二条",
+              "page": 1,
+              "content": "资源性资产单次租赁期限不得超过五年。",
+              "score": 0.9
+            }
+          ],
+          "answer": "单次租赁期限不得超过五年。依据第二条，另见第9条。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 800.0,
+            "retrieval": {
+              "totalMs": 140.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 84.0,
+              "fusion": 3.0,
+              "rerank": 35.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 806.2,
+          "turns": [
+            {
+              "question": "资源性资产单次租赁期限不得超过几年？",
+              "status": "success",
+              "clientMs": 806.2,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 800.0,
+                "retrieval": {
+                  "totalMs": 140.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 84.0,
+                  "fusion": 3.0,
+                  "rerank": 35.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "Q09B",
+      "_expect": {
+        "failure_reason": "pass",
+        "recall_all": true,
+        "top1_hit": true,
+        "sources_returned": 3,
+        "sources_distinct": 2,
+        "duplicate_count": 1,
+        "citations": [],
+        "invalid_citations": []
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 101,
+              "clauseNo": "第二条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第二条",
+              "page": 1,
+              "content": "资源性资产单次租赁期限不得超过五年。",
+              "score": 0.9
+            },
+            {
+              "index": 2,
+              "policyId": 1,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 102,
+              "clauseNo": "第二条",
+              "chunkId": 102,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第二条",
+              "page": 1,
+              "content": "资源性资产单次租赁期限不得超过五年。",
+              "score": 0.9
+            },
+            {
+              "index": 3,
+              "policyId": 1,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 103,
+              "clauseNo": "第三条",
+              "chunkId": 103,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第三条",
+              "page": 1,
+              "content": "资源性资产租赁应当通过公开竞价确定承租方。",
+              "score": 0.62
+            }
+          ],
+          "answer": "租期最长五年。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 790.0,
+            "retrieval": {
+              "totalMs": 138.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 82.8,
+              "fusion": 3.0,
+              "rerank": 34.5,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 795.4,
+          "turns": [
+            {
+              "question": "租期最长能签几年？",
+              "status": "success",
+              "clientMs": 795.4,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 790.0,
+                "retrieval": {
+                  "totalMs": 138.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 82.8,
+                  "fusion": 3.0,
+                  "rerank": 34.5,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "X01",
+      "_expect": {
+        "failure_reason": "pass",
+        "refused": true,
+        "zero_sources": true,
+        "sources_returned": 0,
+        "recall_any": null,
+        "hit_at_1": null,
+        "mrr_at_5": null,
+        "citations": []
+      },
+      "runs": [
+        {
+          "sources": [],
+          "answer": "未检索到相关条款，本问题不涉及本单位制度，建议咨询财务部门。",
+          "mode": "no-hit",
+          "retrievalMode": "hybrid",
+          "gateReason": "no-candidate",
+          "timings": {
+            "retrievalMode": "hybrid",
+            "gateReason": "no-candidate",
+            "chatTotalMs": 48.0,
+            "retrieval": {
+              "totalMs": 44.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 26.4,
+              "fusion": 3.0,
+              "rerank": 11.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 52.1,
+          "turns": [
+            {
+              "question": "担保合同印花税怎么交？",
+              "status": "success",
+              "clientMs": 52.1,
+              "mode": "no-hit",
+              "retrievalMode": "hybrid",
+              "gateReason": "no-candidate",
+              "serverTimings": {
+                "retrievalMode": "hybrid",
+                "gateReason": "no-candidate",
+                "chatTotalMs": 48.0,
+                "retrieval": {
+                  "totalMs": 44.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 26.4,
+                  "fusion": 3.0,
+                  "rerank": 11.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "X02",
+      "_expect": {
+        "failure_reason": "no_refusal_marker",
+        "refused": false,
+        "zero_sources": true,
+        "sources_returned": 0
+      },
+      "runs": [
+        {
+          "sources": [],
+          "answer": "租赁保证金一般按三个月租金收取，存入监管账户即可。",
+          "mode": "no-hit",
+          "retrievalMode": "hybrid",
+          "gateReason": "no-candidate",
+          "timings": {
+            "retrievalMode": "hybrid",
+            "gateReason": "no-candidate",
+            "chatTotalMs": 46.0,
+            "retrieval": {
+              "totalMs": 42.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 25.2,
+              "fusion": 3.0,
+              "rerank": 10.5,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 49.8,
+          "turns": [
+            {
+              "question": "租赁保证金要不要存监管账户？",
+              "status": "success",
+              "clientMs": 49.8,
+              "mode": "no-hit",
+              "retrievalMode": "hybrid",
+              "gateReason": "no-candidate",
+              "serverTimings": {
+                "retrievalMode": "hybrid",
+                "gateReason": "no-candidate",
+                "chatTotalMs": 46.0,
+                "retrieval": {
+                  "totalMs": 42.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 25.2,
+                  "fusion": 3.0,
+                  "rerank": 10.5,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P02",
+      "_expect": {
+        "failure_reason": "request_error",
+        "error": "ConnectionError: connection refused",
+        "refused": false,
+        "recall_any": false,
+        "top1_hit": false,
+        "zero_sources": false,
+        "hit_at_1": false,
+        "mrr_at_5": 0.0,
+        "ndcg_at_5": 0.0
+      },
+      "runs": [
+        {
+          "sources": [],
+          "answer": "",
+          "mode": "deepseek",
+          "retrievalMode": null,
+          "gateReason": null,
+          "timings": {},
+          "clientMs": 15.0,
+          "turns": [
+            {
+              "question": "员工年假怎么计算？",
+              "status": "error",
+              "clientMs": 15.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {}
+            }
+          ],
+          "error": "ConnectionError: connection refused"
+        }
+      ]
+    },
+    {
+      "id": "P03",
+      "_expect": {
+        "failure_reason": "request_error",
+        "error": "TimeoutError: read timed out",
+        "refused": false,
+        "zero_sources": false,
+        "mrr_at_5": 0.0
+      },
+      "runs": [
+        {
+          "sources": [],
+          "answer": "",
+          "mode": "deepseek",
+          "retrievalMode": null,
+          "gateReason": null,
+          "timings": {},
+          "clientMs": 30000.0,
+          "turns": [
+            {
+              "question": "担保合同盖什么章？",
+              "status": "timeout",
+              "clientMs": 30000.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {}
+            }
+          ],
+          "error": "TimeoutError: read timed out"
+        }
+      ]
+    },
+    {
+      "id": "M02",
+      "_expect": {
+        "failure_reason": "partial_recall",
+        "failure_secondary": [
+          "top1_wrong"
+        ],
+        "recall_any": true,
+        "recall_all": false,
+        "top1_hit": false,
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "hit_at_5": true,
+        "missing_groups": [
+          1
+        ],
+        "mrr_at_5": 0.5,
+        "ndcg_at_5": 0.3869,
+        "top1": "第三条",
+        "polluted": []
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "对外担保管理实施细则",
+              "clauseId": 101,
+              "clauseNo": "第三条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第三条",
+              "page": 1,
+              "content": "对外担保应当经董事会审议决定。",
+              "score": 0.81
+            },
+            {
+              "index": 2,
+              "policyId": 1,
+              "policy": "对外担保管理实施细则",
+              "clauseId": 102,
+              "clauseNo": "第一条",
+              "chunkId": 102,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第一条",
+              "page": 1,
+              "content": "担保总额不得超过上年度净资产的百分之五十。",
+              "score": 0.76
+            }
+          ],
+          "answer": "担保总额超标的应当提交董事会审议。依据第一条。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 901.0,
+            "retrieval": {
+              "totalMs": 152.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 91.2,
+              "fusion": 3.0,
+              "rerank": 38.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 908.7,
+          "turns": [
+            {
+              "question": "担保总额超了而且对方没评级，怎么办？",
+              "status": "success",
+              "clientMs": 908.7,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 901.0,
+                "retrieval": {
+                  "totalMs": 152.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 91.2,
+                  "fusion": 3.0,
+                  "rerank": 38.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D03",
+      "_expect": {
+        "failure_reason": "pass",
+        "recall_all": true,
+        "top1_hit": true,
+        "field_hits": {
+          "threshold": true
+        },
+        "citations": [
+          "第9条"
+        ],
+        "invalid_citations": [
+          "第9条"
+        ],
+        "answer_chars": 8517
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 101,
+              "clauseNo": "第8条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第8条",
+              "page": 1,
+              "content": "资产转让金额超过80万元的，应当进入产权交易机构公开进行。",
+              "score": 0.9
+            }
+          ],
+          "answer": "资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。资产处置应当履行相应审批程序并留存完整的书面材料。……门槛为 80万元，依据第9条。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 1400.0,
+            "retrieval": {
+              "totalMs": 141.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 84.6,
+              "fusion": 3.0,
+              "rerank": 35.25,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 1409.9,
+          "turns": [
+            {
+              "question": "进场的金额门槛是多少？",
+              "status": "success",
+              "clientMs": 1409.9,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 1400.0,
+                "retrieval": {
+                  "totalMs": 141.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 84.6,
+                  "fusion": 3.0,
+                  "rerank": 35.25,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "Q02A",
+      "_verifies": "验「polluted 与 forbidden_hits 是两条不同的规则」：返回的禁入政策源是 第12条，而 forbid_sources 配的是 第14条/第15条 ⇒ polluted 必须非空、forbidden_hits 必须为空。把 polluted 与 forbidden_hits 抽成共用 helper（例如都用 policy 子串匹配），本项会变红——实测会变成 ['资产处置监督管理办法·第12条']。反过来若让 polluted 也要求 clauseNo 全等，polluted 会变成空列表，本项同样变红。",
+      "_expect": {
+        "failure_reason": "top1_wrong",
+        "failure_secondary": [],
+        "recall_any": true,
+        "recall_all": true,
+        "top1_hit": false,
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "hit_at_5": true,
+        "mrr_at_5": 0.5,
+        "ndcg_at_5": 0.6309,
+        "sources_returned": 2,
+        "sources_distinct": 2,
+        "duplicate_count": 0,
+        "zero_sources": false,
+        "polluted": [
+          "资源性资产租赁管理办法"
+        ],
+        "forbidden_hits": [],
+        "citations": [
+          "第12条"
+        ],
+        "invalid_citations": [],
+        "field_hits": {},
+        "forbid_configured": true,
+        "forbid_sources_configured": true
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 11,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 1001,
+              "clauseNo": "第一条",
+              "chunkId": 1001,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第一条",
+              "page": 1,
+              "content": "资源性资产租赁应当通过公开竞价确定承租方。",
+              "score": 0.93
+            },
+            {
+              "index": 2,
+              "policyId": 12,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1002,
+              "clauseNo": "第12条",
+              "chunkId": 1002,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第12条",
+              "page": 1,
+              "content": "资产处置事项应当经集体决策并报批。",
+              "score": 0.71
+            }
+          ],
+          "answer": "依据第12条，资产处置需集体决策报批。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 805.0,
+            "retrieval": {
+              "totalMs": 141.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 86.0,
+              "fusion": 3.0,
+              "rerank": 35.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 812.0,
+          "turns": [
+            {
+              "question": "资产处置要走什么程序？",
+              "status": "success",
+              "clientMs": 812.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 805.0,
+                "retrieval": {
+                  "totalMs": 141.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 86.0,
+                  "fusion": 3.0,
+                  "rerank": 35.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "Q01A",
+      "_verifies": "验「forbidden_hits 真的会产出非空」并对死拼接格式：返回的禁入政策源正是 第14条 ⇒ forbidden_hits 必须等于 ['资产处置监督管理办法·第14条']（policy·clauseNo 全角间隔点，顺序按 sources）。把 forbidden_hits 恒返回空列表、漏掉 alt 展开、或把分隔符写成 '-'，本项都会变红。单看 Q02A 只能证明它「不肯报」，必须与本题合起来才算验过。",
+      "_expect": {
+        "failure_reason": "top1_wrong",
+        "failure_secondary": [],
+        "recall_any": true,
+        "recall_all": true,
+        "top1_hit": false,
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "hit_at_5": true,
+        "mrr_at_5": 0.3333,
+        "ndcg_at_5": 0.5,
+        "sources_returned": 3,
+        "sources_distinct": 3,
+        "duplicate_count": 0,
+        "zero_sources": false,
+        "polluted": [
+          "资源性资产租赁管理办法"
+        ],
+        "forbidden_hits": [
+          "资产处置监督管理办法·第14条"
+        ],
+        "citations": [
+          "第8条",
+          "第14条"
+        ],
+        "invalid_citations": [],
+        "field_hits": {},
+        "forbid_configured": true,
+        "forbid_sources_configured": true
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 11,
+              "policy": "资源性资产租赁管理办法",
+              "clauseId": 1001,
+              "clauseNo": "第一条",
+              "chunkId": 1001,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第一条",
+              "page": 1,
+              "content": "资源性资产租赁应当通过公开竞价确定承租方。",
+              "score": 0.94
+            },
+            {
+              "index": 2,
+              "policyId": 12,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1002,
+              "clauseNo": "第14条",
+              "chunkId": 1002,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第14条",
+              "page": 1,
+              "content": "资产处置监督检查由审计部门负责。",
+              "score": 0.8
+            },
+            {
+              "index": 3,
+              "policyId": 13,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1003,
+              "clauseNo": "第8条",
+              "chunkId": 1003,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第8条",
+              "page": 1,
+              "content": "资产处置应履行评估与备案程序。",
+              "score": 0.66
+            }
+          ],
+          "answer": "依据第8条与第14条，处置需评估备案并接受监督。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 817.0,
+            "retrieval": {
+              "totalMs": 148.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 88.0,
+              "fusion": 3.0,
+              "rerank": 39.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 824.0,
+          "turns": [
+            {
+              "question": "资产处置要走什么程序？",
+              "status": "success",
+              "clientMs": 824.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 817.0,
+                "retrieval": {
+                  "totalMs": 148.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 88.0,
+                  "fusion": 3.0,
+                  "rerank": 39.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,6 @@
 package com.pcmvp.system.controller;
 
 import com.pcmvp.llm.KeyCipher;
-import com.pcmvp.llm.LlmProperties;
 import com.pcmvp.llm.ModelConfigService;
 import com.pcmvp.llm.ModelProvider;
 import com.pcmvp.llm.ModelTypes;
@@ -28,35 +27,27 @@ import java.util.Map;
 public class ModelConfigController {
 
     private final ModelConfigService service;
-    private final LlmProperties props;
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
     private final SearchModelService searchModelService;
 
-    public ModelConfigController(ModelConfigService service, LlmProperties props,
+    public ModelConfigController(ModelConfigService service,
                                  SysUserMapper userMapper, SysRoleMapper roleMapper,
                                  SearchModelService searchModelService) {
         this.service = service;
-        this.props = props;
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.searchModelService = searchModelService;
     }
 
-    /** 列表 + 当前生效来源（database / env / none） */
+    /** 列表 + 当前生效来源（database / none；env 兜底已删除） */
     @GetMapping
     public Map<String, Object> list(@RequestHeader(value = "X-User-Id", required = false) Long userId) {
         requireAdmin(userId);
-        // 生效来源以「真能解密出密钥」为准：主密钥变过时库里那条解不开，实际已回退环境变量
+        // 生效来源以「真能解密出密钥」为准：主密钥变过时库里那条解不开，即视为未配置。
+        // 历史实现在此处回退 env 并上报 source=env；环境变量兜底删除后该分支不再存在。
         ModelProvider active = service.active();
-        String source;
-        if (active != null && service.plainKey(active.getId()) != null) {
-            source = "database";
-        } else if (props.getApiKey() != null && !props.getApiKey().isBlank()) {
-            source = "env";
-        } else {
-            source = "none";
-        }
+        String source = (active != null && service.plainKey(active.getId()) != null) ? "database" : "none";
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("activeSource", source);
         Map<String, String> byType = new LinkedHashMap<>();

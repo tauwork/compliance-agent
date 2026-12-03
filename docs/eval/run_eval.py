@@ -26,6 +26,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -66,8 +67,15 @@ DEFINITIONS = {
     "duplicate_rate": "重复项占全部返回项的加权比例，只记录不修正",
     "cross_domain_leaks": "出现禁入政策的题数。只在配了 forbid_policy_contains 的题上统计",
     "forbid_coverage": "配了禁入政策的题数 / 参与统计题数。分母不透明时 leaks 没有意义",
-    "forbidden_source_hits": "出现精确禁入条款（policy_contains + clause_no）的题数；只在配了 forbid_sources 的题上统计",
+    "forbidden_source_hits": "出现精确禁入条款（policy_contains + clause_no）的题数；只在配了 forbid_sources 的题上统计。一题命中多条也只算 1 题；未配 forbid_sources 时为 null（不是 0）",
     "forbid_source_coverage": "配了精确禁入条款的题数 / 参与统计题数",
+    "hit_at_1": "该答的题里，任一必中组落在第 1 位的比例。只看位次，不看组数",
+    "hit_at_3": "该答的题里，任一必中组落在前 3 位的比例",
+    "hit_at_5": "该答的题里，任一必中组落在前 5 位的比例。当前 maxSources=5，这个值恒等于「有没有召回到」",
+    "mrr_at_5": "该答的题里，第一个命中的必中组位次的倒数（第 1 位=1、第 3 位=0.333）的均值；前 5 位都没命中记 0",
+    "ndcg_at_5": "该答的题里，按『每个必中组最多算 1 条相关』的二值 nDCG@5：DCG=Σ 1/log2(位次+1)，IDCG 按组数截到 5。注意 49/52 道 dev recall 题只有一个必中组，此时 nDCG@5 与 recall_any 高度同向，不能当成独立证据或额外涨幅来报",
+    "_error_口径": "请求失败（error）的题不从任何分母里剔除：recall_any/recall_all/top1_hit/hit_at_k 记 false，mrr/ndcg 记 0，zero_sources 记 false。测不了不等于通过。代价要说清：error 题在 zero_source_on_recall / cross_domain_leaks / forbidden_source_hits 上也表现为『未观测到该缺陷』，这三项会低估。所以报告必须同时看 n_error 与 error_rate——error_rate 高于 5% 时这三个缺陷类指标不构成证据",
+    "_null_口径": "null 与 0 是两件事：0 = 测了、没命中；null = 没有题可以测（分母为 0）。所有因分母为 0 而给 null 的指标会集中列在 summary.zero_coverage_metrics 里，不允许被读成 0",
     "split": "dev=历史调参题；heldout=v3 新增阶段验收题。默认全跑，可用 --split 过滤",
     "refusal_accuracy": "该拒的题里，零依据且答案明确说不知道的比例",
     "refuse_no_marker": "该拒的题里，零依据但答案没明说不知道的题数（= 硬编）",
@@ -75,6 +83,9 @@ DEFINITIONS = {
     "citation_precision": "答案里引用的「第X条」中，真实出现在 sources 里的比例",
     "field_accuracy": "带 expect_fields 的题里，期望字段值出现在答案中的比例。值为字符串时为字面包含，为列表时为任一命中（表达『两个取值都合法』）",
     "failure_reason": "no_sources=零召回；not_in_top5=有依据但 golden 不在其中；partial_recall=多组只中一部分；top1_wrong=召回了但第一条不对；sources_present=该拒却给了依据；no_refusal_marker=零依据但没明说；not_verified=前置条件未满足，测不了故记不通过；pass=通过；manual=不计分；request_error=请求失败",
+    "failure_secondary": "failure_reason 是互斥链、一题只落一个标签，会把『召回到了但第一条不对』压成 partial_recall 里的一个数字。这里补一个可叠加的次要标签，主标签取值集合不变。规则只有一条：主标签为 partial_recall 且 top1_hit 为 false 时附 top1_wrong，其余一律空。它回答的是『已经召回不全的题里，有多少连第一名也错了』。not_in_top5 不挂副标签——它按定义蕴含 top1_hit=false，挂了是结构冗余；『命中在 5 名外』这种位次信息由 hit_at_3/hit_at_5 表达，不另设标签",
+    "n_error": "参与统计的题里请求失败（error）的题数",
+    "error_rate": "n_error / n_cases。这个数字高于 5% 时，同一份报告里的比率指标都要打折看；超过 20% 基本只能当连通性结论",
     "_未验证": "precondition.satisfied=false 的用例：观测到的输出不能作为该断言的证据，一律记 not_verified（= 不通过），且不从任何分母里剔除。测不了不等于通过，也不等于中性态",
     "client_ms": "从发出 HTTP 请求到收到完整响应的客户端耗时，使用 perf_counter 单调时钟；包含网络与服务端处理，是用户视角的主指标",
     "attempted_latency": "所有尝试（含 error/timeout）的耗时统计；超时请求按实际等待时间计入，避免只统计成功请求造成偏乐观",
@@ -194,6 +205,52 @@ def group_satisfied(sources, item):
     return any(source_matches(s, c) for s in sources for c in candidates(item))
 
 
+K_RANK = 5
+
+
+def _rank_metrics(sources, groups):
+    """hit@k / MRR@5 / nDCG@5：只按 golden 必中组算，相关度取二值。
+
+    口径要点（写进 definitions，别只留在这里）：
+      - 每个必中组在一条 sources 上最多贡献一次，避免同一组被两条重复源重复计分；
+      - nDCG 的 IDCG 按『组数截到 5』，所以多意图题的理想排序是各组各占一位；
+      - 49/52 道 dev recall 题只有一个必中组，此时 nDCG@5 与 recall_any 高度同向，
+        不是独立证据，不能拿来当"额外涨幅"汇报。
+    """
+    if not groups:
+        return {"hit_at_1": None, "hit_at_3": None, "hit_at_5": None,
+                "mrr_at_5": None, "ndcg_at_5": None}
+    first_ranks = []
+    for g in groups:
+        first = None
+        for idx, s in enumerate(sources, 1):
+            if any(source_matches(s, c) for c in candidates(g)):
+                first = idx
+                break
+        first_ranks.append(first)
+
+    def hit(k):
+        return any(r is not None and r <= k for r in first_ranks)
+
+    in_topk = [r for r in first_ranks if r is not None and r <= K_RANK]
+    mrr = round(1.0 / min(in_topk), 4) if in_topk else 0.0
+
+    dcg = 0.0
+    pending = list(range(len(groups)))
+    for idx, s in enumerate(sources[:K_RANK], 1):
+        for gi in pending:
+            if any(source_matches(s, c) for c in candidates(groups[gi])):
+                dcg += 1.0 / math.log2(idx + 1)
+                pending.remove(gi)
+                break
+    idcg = sum(1.0 / math.log2(i + 1) for i in range(1, min(len(groups), K_RANK) + 1))
+    return {
+        "hit_at_1": hit(1), "hit_at_3": hit(3), "hit_at_5": hit(5),
+        "mrr_at_5": mrr,
+        "ndcg_at_5": round(dcg / idcg, 4) if idcg else None,
+    }
+
+
 def source_key(source):
     return (source.get("policy") or "", source.get("clauseNo") or "", source.get("content") or "")
 
@@ -250,10 +307,20 @@ def _attempt(base, turns, user_id):
 
 
 def eval_case(base, case, user_id, repeat=1):
+    """采集 + 判分。发请求只在这里，判分全在 judge_case——两者必须能分开走。"""
     runs = [_attempt(base, split_followup(case["q"]), user_id) for _ in range(max(1, repeat))]
     ok = [r for r in runs if not r["error"]]
     primary = ok[-1] if ok else runs[-1]
+    return judge_case(case, primary, runs)
 
+
+def judge_case(case, primary, runs):
+    """纯判分：输入 golden 用例 + 原始观测（不含任何已算好的指标），输出该题的完整记录。
+
+    live 模式与 --from-cases 走的是这同一个函数，这是两份报告能同构的唯一保证。
+    本函数不读网络、不读时钟、不写盘。
+    """
+    ok = [r for r in runs if not r["error"]]
     sources = primary["sources"]
     answer = primary["answer"]
     distinct = {source_key(s) for s in sources}
@@ -293,12 +360,22 @@ def eval_case(base, case, user_id, repeat=1):
         ],
         "verified": True, "unverified_reason": None, "observed_failure_reason": None,
         "refused": None, "recall_any": None, "recall_all": None, "top1_hit": None,
-        "missing_groups": [], "polluted": [], "forbidden_hits": [], "failure_reason": None,
+        "hit_at_1": None, "hit_at_3": None, "hit_at_5": None,
+        "mrr_at_5": None, "ndcg_at_5": None,
+        "missing_groups": [], "polluted": [], "forbidden_hits": [],
+        "failure_reason": None, "failure_secondary": [],
         "citations": [], "invalid_citations": [], "field_hits": {},
     }
 
     if primary["error"]:
         rec["failure_reason"] = "request_error"
+        # 测不了不等于通过：请求失败的题留在分母里，且所有"通过即得分"的字段显式记 False。
+        # zero_sources 也记 False——error 题实测 sources 确实为空，但那是没测到，不是"零召回"。
+        for k in ("refused", "recall_any", "recall_all", "top1_hit",
+                  "hit_at_1", "hit_at_3", "hit_at_5", "zero_sources"):
+            rec[k] = False
+        for k in ("mrr_at_5", "ndcg_at_5"):
+            rec[k] = 0.0
     elif case["expect_action"] == "manual":
         rec["failure_reason"] = "manual"
     else:
@@ -322,9 +399,7 @@ def eval_case(base, case, user_id, repeat=1):
         rec["recall_any"] = any(hits) if hits else None
         rec["top1_hit"] = bool(sources and groups and any(
             source_matches(sources[0], c) for g in groups for c in candidates(g)))
-        rec["polluted"] = [s.get("policy", "")[:30] for s in sources
-                           if any(p in (s.get("policy") or "")
-                                  for p in case.get("forbid_policy_contains") or [])]
+        rec.update(_rank_metrics(sources, groups))
         if not sources:
             rec["failure_reason"] = "no_sources"
         elif not rec["recall_any"]:
@@ -344,8 +419,25 @@ def eval_case(base, case, user_id, repeat=1):
         rec["unverified_reason"] = pre.get("desc") or "前置条件未满足"
         rec["observed_failure_reason"] = rec["failure_reason"]  # 降级下的观测值，仅供排查
         rec["failure_reason"] = "not_verified"
-        for k in ("recall_any", "recall_all", "top1_hit", "refused"):
+        for k in ("recall_any", "recall_all", "top1_hit", "refused", "zero_sources",
+                  "hit_at_1", "hit_at_3", "hit_at_5"):
             rec[k] = False
+        for k in ("mrr_at_5", "ndcg_at_5"):
+            rec[k] = 0.0
+
+    # 跨域泄漏对所有题都算：只在 recall 分支算会让 14 道 refuse 题完全不可见——
+    # refuse 题恰恰最可能召回别域政策，那是"该拒却给了别域依据"，比 recall 题泄漏更严重。
+    rec["polluted"] = [s.get("policy", "")[:30] for s in sources
+                       if any(p in (s.get("policy") or "")
+                              for p in case.get("forbid_policy_contains") or [])]
+
+    # 主标签是互斥链，一次只能落一个。这里补一个可叠加的次要标签，主标签取值集合不变。
+    # 只挂 partial_recall：not_in_top5 按定义就是 recall_any=False，必然蕴含 top1_hit=False，
+    # 给它挂 top1_wrong 是结构冗余、零信息量，只会把 failure_secondary_top 灌水。
+    # 也不引入 hit_beyond_5 之类的新标签——hit_at_3/hit_at_5 已经表达了"命中在 5 名外"。
+    if rec["failure_reason"] == "partial_recall" and rec["top1_hit"] is False:
+        rec["failure_secondary"] = ["top1_wrong"]
+    # recall_all 为真但 top1_hit 为假时，互斥链已把主标签落成 top1_wrong，无需再叠。
 
     forbids = []
     for item in case.get("forbid_sources") or []:
@@ -385,11 +477,25 @@ def eval_case(base, case, user_id, repeat=1):
 # ---------------------------------------------------------------- 聚合
 
 def _rate(rows, key):
-    return round(sum(bool(r.get(key)) for r in rows) / len(rows), 3) if rows else None
+    """分母只计『该字段有值』的行：None 表示这题不适用该口径（如 refuse 题没有 recall_any），
+    把它算进分母会让不适用题伪装成不通过。分母为 0 时返回 None（不是 0）。"""
+    vals = [bool(r.get(key)) for r in rows if r.get(key) is not None]
+    return round(sum(vals) / len(vals), 3) if vals else None
+
+
+def _mean(rows, key):
+    """连续值（mrr / ndcg）的均值口径，同样只对『有值』的行取平均。"""
+    vals = [r.get(key) for r in rows if isinstance(r.get(key), (int, float))]
+    return round(sum(vals) / len(vals), 4) if vals else None
 
 
 def _scored(records):
-    return [r for r in records if not r["error"] and r["expect_action"] != "manual"]
+    """只排除 manual（人工确认 golden 的题）。
+
+    error 不排除：剔除失败请求会让"超时越多、分数越好看"，直接违背"测不了≠通过"。
+    error 题的判定字段在 eval_case 里已经显式写成 False/0，故它们以"不通过"进入分母。
+    """
+    return [r for r in records if r["expect_action"] != "manual"]
 
 
 def retrieval_metrics(records):
@@ -401,21 +507,33 @@ def retrieval_metrics(records):
 
     returned = sum(r["sources_returned"] for r in rows)
     distinct = sum(r["sources_distinct"] for r in rows)
+    n_error = sum(1 for r in rows if r["error"])
     return {
         "n_cases": len(rows),
         "n_recall": len(rec_rows),
         "n_refuse": len(ref_rows),
+        "n_error": n_error,
+        "error_rate": round(n_error / len(rows), 3) if rows else None,
         "recall_any": _rate(rec_rows, "recall_any"),
         "recall_all": _rate(rec_rows, "recall_all"),
         "top1_accuracy": _rate(rec_rows, "top1_hit"),
         "zero_source_on_refuse": _rate(ref_rows, "zero_sources"),
         "zero_source_on_recall": _rate(rec_rows, "zero_sources"),
+        "hit_at_1": _rate(rec_rows, "hit_at_1"),
+        "hit_at_3": _rate(rec_rows, "hit_at_3"),
+        "hit_at_5": _rate(rec_rows, "hit_at_5"),
+        "mrr_at_5": _mean(rec_rows, "mrr_at_5"),
+        "ndcg_at_5": _mean(rec_rows, "ndcg_at_5"),
         "sources_returned_avg": round(returned / len(rows), 2) if rows else None,
         "sources_distinct_avg": round(distinct / len(rows), 2) if rows else None,
         "duplicate_rate": round((returned - distinct) / returned, 3) if returned else None,
-        "cross_domain_leaks": sum(1 for r in rows if r["polluted"]),
+        # 两项禁止统计都是"只在配了的题上算"。一题都没配时给 null 而不是 0：
+        # 0 会被读成"零泄漏/零命中"，实际是"没测"。
+        "cross_domain_leaks": (sum(1 for r in forbid_rows if r["polluted"])
+                               if forbid_rows else None),
         "forbid_coverage": f"{len(forbid_rows)}/{len(rows)}",
-        "forbidden_source_hits": sum(1 for r in rows if r["forbidden_hits"]),
+        "forbidden_source_hits": (sum(1 for r in forbid_source_rows if r["forbidden_hits"])
+                                  if forbid_source_rows else None),
         "forbid_source_coverage": f"{len(forbid_source_rows)}/{len(rows)}",
     }
 
@@ -532,12 +650,14 @@ def _group(rows, key):
             buckets[r[key]].append(r)
     for k, bucket in sorted(buckets.items()):
         rec_rows = [r for r in bucket if r["expect_action"] == "recall"]
+        forbid_bucket = [r for r in bucket if r["forbid_configured"]]
         out[k] = {
             "n": len(bucket),
             "recall_any": _rate(rec_rows, "recall_any"),
             "recall_all": _rate(rec_rows, "recall_all"),
             "top1_accuracy": _rate(rec_rows, "top1_hit"),
-            "leaks": sum(1 for r in bucket if r["polluted"]),
+            "leaks": (sum(1 for r in forbid_bucket if r["polluted"])
+                      if forbid_bucket else None),
         }
     return out
 
@@ -550,13 +670,17 @@ def _group_tags(rows):
     out = {}
     for k, bucket in sorted(buckets.items()):
         rec_rows = [r for r in bucket if r["expect_action"] == "recall"]
+        forbid_bucket = [r for r in bucket if r["forbid_configured"]]
+        forbid_src_bucket = [r for r in bucket if r["forbid_sources_configured"]]
         out[k] = {
             "n": len(bucket),
             "recall_any": _rate(rec_rows, "recall_any"),
             "recall_all": _rate(rec_rows, "recall_all"),
             "top1_accuracy": _rate(rec_rows, "top1_hit"),
-            "leaks": sum(1 for r in bucket if r["polluted"]),
-            "forbidden_source_hits": sum(1 for r in bucket if r["forbidden_hits"]),
+            "leaks": (sum(1 for r in forbid_bucket if r["polluted"])
+                      if forbid_bucket else None),
+            "forbidden_source_hits": (sum(1 for r in forbid_src_bucket if r["forbidden_hits"])
+                                      if forbid_src_bucket else None),
         }
     return out
 
@@ -593,7 +717,41 @@ def aggregate(records, mode):
         "by_tag": _group_tags(rows),
         "by_clause": _group([r for r in rows if r["cat"] == "matrix"], "clause_key"),
         "failure_reasons": dict(Counter(r["failure_reason"] for r in records)),
+        # 主标签互斥链落一个，次要标签可叠加；这里只报 top5，避免长尾淹没主因。
+        "failure_secondary_top": dict(Counter(
+            s for r in records for s in (r.get("failure_secondary") or [])
+        ).most_common(5)),
     }
+
+
+_COVERAGE_NONE_KEYS = (
+    "recall_any", "recall_all", "top1_accuracy", "zero_source_on_refuse",
+    "zero_source_on_recall", "hit_at_1", "hit_at_3", "hit_at_5", "mrr_at_5", "ndcg_at_5",
+    "sources_returned_avg", "sources_distinct_avg", "duplicate_rate",
+    "cross_domain_leaks", "forbidden_source_hits", "error_rate",
+)
+
+
+def zero_coverage_metrics(block):
+    """把"分母为 0 所以给 null"和"覆盖率 0/N"的指标集中点名。
+
+    null 与 0 必须能区分：0 = 测了没命中；null = 没有题可以测。
+    不点名的 null 在报表里会被读成 0（"零泄漏"），那是最危险的一种假绿。
+    """
+    out = [k for k in _COVERAGE_NONE_KEYS if block.get(k) is None]
+    for k in ("forbid_coverage", "forbid_source_coverage"):
+        v = block.get(k)
+        if isinstance(v, str):
+            num, _, den = v.partition("/")
+            if den in ("", "0") or num == "0":
+                out.append(f"{k}={v}")
+    ans = block.get("answer") or {}
+    if ans.get("applicable"):
+        for k in ("refusal_accuracy", "over_refusal_rate", "citation_precision",
+                  "field_accuracy", "refuse_no_marker"):
+            if ans.get(k) is None:
+                out.append(f"answer.{k}")
+    return out
 
 
 # ---------------------------------------------------------------- 校验
@@ -704,9 +862,15 @@ def compare(path_a, path_b):
 
     print(f"对比 {path_a}  →  {path_b}")
     print(f"模式 {pa.get('mode')} ｜ 评测集 {pa.get('golden_sha256')} ｜ 题数 {pa.get('cases_run')}")
+    # 回放报告与实跑报告可以比（数字本来就该相等），但读报告的人不该以为
+    # 两边都是重测出来的耗时——耗时字段在回放模式里是原样搬过来的记录值。
+    replay_side = [p for p in (pa, pb) if p.get("source") == "from-cases"]
+    if replay_side:
+        print("注：其中一份来自回放判分（source=from-cases），耗时字段原样来自记录，非本次重测。")
     print(f"\n{'指标':<26}{'A':>10}{'B':>10}{'变化':>10}")
     sa, sb = a["summary"]["A"], b["summary"]["A"]
-    for k in ("recall_any", "recall_all", "top1_accuracy", "zero_source_on_recall",
+    for k in ("recall_any", "recall_all", "top1_accuracy", "hit_at_1", "hit_at_3", "hit_at_5",
+              "mrr_at_5", "ndcg_at_5", "zero_source_on_recall",
               "duplicate_rate", "cross_domain_leaks"):
         va, vb = sa.get(k), sb.get(k)
         delta = round(vb - va, 3) if isinstance(va, (int, float)) and isinstance(vb, (int, float)) else None
@@ -738,6 +902,234 @@ def compare(path_a, path_b):
     return 0
 
 
+# ---------------------------------------------------------------- 报告装配 / 只判分回放
+
+def finalize_summary(records):
+    """summary 的唯一装配点。live 与 --from-cases 共用，避免两套口径慢慢漂开。"""
+    modes = sorted({r["mode"] for r in records if r.get("mode")})
+    mode = modes[0] if len(modes) == 1 else ("mixed" if modes else None)
+    summary = aggregate(records, mode)
+    # 分母为 0 的指标集中点名（null ≠ 0）。顶层给 all 口径，A/B 各自也留一份。
+    summary["A"]["zero_coverage_metrics"] = zero_coverage_metrics(summary["A"])
+    summary["B"]["zero_coverage_metrics"] = zero_coverage_metrics(summary["B"])
+    summary["all"]["zero_coverage_metrics"] = zero_coverage_metrics(summary["all"])
+    summary["zero_coverage_metrics"] = summary["all"]["zero_coverage_metrics"]
+    return summary, modes, mode
+
+
+def answer_detail(records):
+    """答案层明细行的唯一装配点（报告 payload 与终端打印共用同一份数据）。"""
+    mode_dist = dict(Counter((r.get("mode") or "unknown") for r in records))
+    llm_used = any(m == "deepseek" for m in mode_dist)
+    rows = [{
+        "id": r["id"],
+        "q": r["q"],
+        "cat": r.get("cat"),
+        "split": r.get("split"),
+        "mode": r.get("mode"),
+        "answer_chars": len(r.get("answer") or ""),
+        "answer_preview": (r.get("answer") or "")[:300],
+        "sources_count": r["sources_returned"],
+        "expect_fields_hit": r.get("field_hits") or {},
+        "invalid_citations": r.get("invalid_citations") or [],
+        "error": r.get("error"),
+    } for r in records]
+    return mode_dist, llm_used, rows
+
+
+def build_payload(records, summary, modes, mode, answer_block, provenance):
+    """报告外层结构的唯一装配点。
+
+    live 与 --from-cases 都从这里出 payload，所以两份报告天然同构——
+    这是"只判分模式"能被 --compare 接受、并可与历史基线逐字段对照的前提。
+    """
+    mode_dist, llm_used, answer_rows = answer_block
+    return {
+        "provenance": provenance,
+        "definitions": DEFINITIONS,
+        "answer_mode_distribution": mode_dist,
+        "answers": {
+            "llm_used": llm_used,
+            "mode_distribution": mode_dist,
+            "note": ("llm_used=false：本次未调用 LLM，answer_chars / expect_fields_hit 只反映"
+                     "条款原文拼接结果，不反映生成能力，不得作为答案层结论")
+                    if not llm_used else "llm_used=true：answer 由 deepseek 生成",
+            "questions": answer_rows,
+        },
+        "summary": summary,
+        "records": records,
+    }
+
+
+def _norm_attempt(a, where):
+    """把一条原始观测规整成 _attempt() 的输出形状。
+
+    error 题必须与 live 一致地清空 sources/answer：_attempt 的 error 分支就是这么做的
+    （L297-298）。否则回放时 error 题会带着"半截响应"进判分，
+    zero_sources / polluted / forbidden_hits 会被这些残值污染。
+    """
+    if not isinstance(a, dict):
+        raise ValueError(f"{where}: 观测必须是对象")
+    err = a.get("error")
+    return {
+        "sources": [] if err else (a.get("sources") or []),
+        "answer": "" if err else (a.get("answer") or ""),
+        "mode": a.get("mode"),
+        "retrievalMode": a.get("retrievalMode"),
+        "gateReason": a.get("gateReason"),
+        "timings": a.get("timings") if isinstance(a.get("timings"), dict) else {},
+        "clientMs": a.get("clientMs"),
+        "turns": a.get("turns") if isinstance(a.get("turns"), list) else [],
+        "error": err,
+    }
+
+
+def run_from_cases(args):
+    """只判分不发请求。
+
+    入参：一份 case 记录数组，每条 = 一道题在一轮里的原始观测（不给任何已算好的指标）。
+    行为：配上 golden 的期望值，走 judge_case（与 live 同一个函数），输出同构报告。
+    """
+    golden_path = Path(args.golden)
+    data = load_json(golden_path)
+    errs = validate_cases(data)
+    if errs:
+        print(f"golden 静态校验失败（{len(errs)} 处）：")
+        for e in errs:
+            print("  -", e)
+        return 1
+    by_id = {c["id"]: c for c in data["cases"]}
+
+    recs_path = Path(args.from_cases)
+    raw = load_json(recs_path)
+    items = raw.get("cases") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        print('case 记录必须是数组，或形如 {"cases": [...]} 的对象')
+        return 1
+
+    pending, problems = [], []
+    # 重复 id 先查：重复会让 n_cases 变大，而其它比率仍然"看起来正常"，
+    # 不盯着分母根本发现不了。case 记录来自 DB，本应 (trial_id, case_id) 唯一。
+    id_counts = Counter(item.get("id") for item in items if isinstance(item, dict))
+    dups = sorted(cid for cid, n in id_counts.items() if n > 1)
+    if dups:
+        print("case 记录存在重复 id（(trial_id, case_id) 本应唯一，重复说明导出有 bug）：")
+        for cid in dups:                       # 全部列出，不只报第一个
+            print(f"  - {cid}：出现 {id_counts[cid]} 次")
+        return 1
+
+    for n, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            problems.append(f"#{n}: 必须是对象")
+            continue
+        cid = item.get("id")
+        case = by_id.get(cid)
+        if case is None:
+            problems.append(f"#{n} id={cid}: golden 里没有这道题"
+                            f"（判分需要 golden 的 expect_action/expect_sources，不能凭空判）")
+            continue
+        runs_raw = item.get("runs")
+        if runs_raw is None:
+            runs_raw = [item]      # 单轮简写：整条记录本身就是一次观测
+        if not isinstance(runs_raw, list) or not runs_raw:
+            problems.append(f"#{n} id={cid}: runs 必须是非空数组")
+            continue
+        try:
+            runs = [_norm_attempt(r, f"#{n} id={cid} run[{i}]") for i, r in enumerate(runs_raw)]
+        except ValueError as e:
+            problems.append(str(e))
+            continue
+        pending.append((case, runs))
+
+    # 不静默跳过：漏一条 case 就是漏一题分数，而报告里看不出来。
+    if problems:
+        print(f"case 记录校验失败（{len(problems)} 处）：")
+        for p in problems:
+            print("  -", p)
+        return 1
+
+    if args.dry_run:
+        print(f"case 记录 {len(pending)} 条，golden {len(data['cases'])} 条，全部对得上。")
+        print("dry-run：未判分、未落盘。")
+        return 0
+
+    records = []
+    for case, runs in pending:
+        ok = [r for r in runs if not r["error"]]
+        primary = ok[-1] if ok else runs[-1]
+        records.append(judge_case(case, primary, runs))
+
+    if args.skip_gaps:
+        records = [r for r in records if r["cohort"] != "B"]
+    if args.split:
+        records = [r for r in records if r["split"] == args.split]
+
+    summary, modes, mode = finalize_summary(records)
+    commit, dirty = git_state()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    provenance = {
+        "source": "from-cases",
+        "mode": mode, "modes_seen": modes,
+        "mode_source": "从 case 记录的 mode 字段观测，非请求参数；本次未发任何请求",
+        "base_url": None,
+        "cases_file": str(recs_path),
+        "cases_sha256": sha256_of(recs_path),
+        "golden_version": data["meta"]["version"],
+        "golden_path": str(golden_path),
+        "golden_sha256": sha256_of(golden_path),
+        "experiment": args.experiment,
+        "split_filter": args.split,
+        "warmup": 0,
+        "timing_schema": 1,
+        "git_commit": commit, "git_dirty": dirty,
+        "cases_total": len(data["cases"]), "cases_run": len(records),
+        "skipped_gaps": args.skip_gaps,
+        "user_id": args.user_id,
+        "user_id_note": "评测写入的会话与消息只属于该账号；换账号跑前后两份报告仍可比"
+                        "（该字段不参与 --compare 守卫）",
+        "unverified_ids": [r["id"] for r in records if r.get("verified") is False],
+        "unverified_note": "前置未满足的用例按『未通过』计入分母，不做排除",
+        "excluded": [{"id": c["id"], "reason": "manual 不计分"}
+                     for c in data["cases"] if c.get("expect_action") == "manual"],
+        "repeat": max((r["repeat"]["runs"] for r in records), default=1) or 1,
+        "has_errors": any(r["error"] for r in records),
+        "n_error": sum(1 for r in records if r["error"]),
+        "has_errors_note": "请求失败的题不从任何分母里剔除，判定字段显式记 False/0；"
+                           "has_errors=true 时同一份报告内的比率指标需按 error_rate 判断误差上界",
+        "started_at": now,
+        "finished_at": now,
+        "replayed_at": now,
+        "replay_note": "本报告由 case 记录回放判分产出：耗时字段(clientMs/timings)原样来自记录，"
+                       "不是本次重测；base_url 为空正因未发请求",
+    }
+    payload = build_payload(records, summary, modes, mode, answer_detail(records), provenance)
+
+    print(f"case 记录 {recs_path}  sha256={provenance['cases_sha256']}")
+    print(f"评测集 {data['meta']['name']} {data['meta']['version']}  "
+          f"sha256={provenance['golden_sha256']}")
+    print(f"判分 {len(records)} 条 ｜ 观测模式 {mode} ｜ 本次未发任何请求")
+    print("\n=== 队A（计分） ===")
+    for k, v in summary["A"].items():
+        if k not in ("answer", "latency"):
+            print(f"  {k:<26} {v}")
+    print(f"  answer.applicable        {summary['A']['answer']['applicable']}"
+          f"  {summary['A']['answer']['reason'] or ''}")
+    for k, v in summary["A"]["answer"].items():
+        if k not in ("applicable", "reason"):
+            print(f"  {k:<26} {v}")
+    if summary["zero_coverage_metrics"]:
+        print("\n=== 分母为 0 / 覆盖率 0 的指标（null 不等于 0，不要读成零缺陷） ===")
+        for k in summary["zero_coverage_metrics"]:
+            print(f"  {k}")
+
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n报告已写入 {out}（{len(records)} 条全量落盘）")
+    return 0
+
+
 # ---------------------------------------------------------------- 主流程
 
 def main():
@@ -755,10 +1147,16 @@ def main():
     ap.add_argument("--user-id", type=int, default=EVAL_USER_ID,
                     help=f"X-User-Id，默认 {EVAL_USER_ID}（专用评测账号，避免污染真实用户会话）")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="对比两份报告，口径不一致则拒比")
+    ap.add_argument("--from-cases", metavar="CASES_JSON",
+                    help="只判分不发请求：读一份 case 记录（每题的原始观测，不含已算指标），"
+                         "走与实跑完全相同的判分函数，输出同构报告。需配合 --golden（默认 v3）")
     args = ap.parse_args()
 
     if args.compare:
         return compare(*args.compare)
+
+    if args.from_cases:
+        return run_from_cases(args)
 
     golden_path = Path(args.golden)
     data = load_json(golden_path)
@@ -784,6 +1182,9 @@ def main():
           f"tags {dict(Counter(t for c in active for t in (c.get('tags') or [])))}")
     print(f"禁入覆盖 {sum(1 for c in active if c.get('forbid_policy_contains'))}/{len(active)} 条"
           f"（未配置的题不参与跨域统计）")
+    print(f"精确禁入覆盖 {sum(1 for c in active if c.get('forbid_sources'))}/{len(active)} 条"
+          f"（共 {sum(len(c.get('forbid_sources') or []) for c in active)} 条禁入条款；"
+          f"未配置的题上 forbidden_source_hits 给 null，不是 0）")
     un_cases = [c for c in active if (c.get("precondition") or {}).get("satisfied") is not True
                 and c.get("precondition")]
     print(f"未验证 {len(un_cases)} 条"
@@ -840,9 +1241,7 @@ def main():
         if rec["error"]:
             print(f"        {rec['error']}")
 
-    modes = sorted({r["mode"] for r in records if r.get("mode")})
-    mode = modes[0] if len(modes) == 1 else ("mixed" if modes else None)
-    summary = aggregate(records, mode)
+    summary, modes, mode = finalize_summary(records)
 
     print("\n=== 队A 现有能力（计分，基线看这里） ===")
     for k, v in summary["A"].items():
@@ -904,37 +1303,67 @@ def main():
     print("=== 失败原因分布 ===")
     for k, v in sorted(summary["failure_reasons"].items(), key=lambda x: -x[1]):
         print(f"  {k:<20} {v}")
+    if summary["failure_secondary_top"]:
+        print("=== 失败次要标签（可叠加，只报 top5） ===")
+        for k, v in summary["failure_secondary_top"].items():
+            print(f"  {k:<20} {v}")
+    if summary["zero_coverage_metrics"]:
+        print("=== 分母为 0 / 覆盖率 0 的指标（null 不等于 0，不要读成零缺陷） ===")
+        for k in summary["zero_coverage_metrics"]:
+            print(f"  {k}")
 
-    payload = {
-        "provenance": {
-            "mode": mode, "modes_seen": modes,
-            "mode_source": "从响应体的 mode 字段观测，非请求参数",
-            "base_url": args.base,
-            "golden_version": data["meta"]["version"],
-            "golden_path": str(golden_path),
-            "golden_sha256": sha256_of(golden_path),
-            "experiment": args.experiment,
-            "split_filter": args.split,
-            "warmup": max(0, args.warmup),
-            "timing_schema": 1,
-            "git_commit": commit, "git_dirty": dirty,
-            "cases_total": len(cases), "cases_run": len(records),
-            "skipped_gaps": args.skip_gaps,
-            "user_id": args.user_id,
-            "user_id_note": "评测写入的会话与消息只属于该账号；换账号跑前后两份报告仍可比"
-                            "（该字段不参与 --compare 守卫）",
-            "unverified_ids": [r["id"] for r in records if r.get("verified") is False],
-            "unverified_note": "前置未满足的用例按『未通过』计入分母，不做排除",
-            "excluded": [{"id": c["id"], "reason": "manual 不计分"}
-                         for c in cases if c.get("expect_action") == "manual"],
-            "repeat": max(1, args.repeat),
-            "started_at": started,
-            "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        },
-        "definitions": DEFINITIONS,
-        "summary": summary,
-        "records": records,
+    # ---- 答案层明细 ----
+    # records[].answer 一直有值，但报告层从不打印，导致"答了什么"在评审时完全不可见。
+    mode_dist, llm_used, answer_rows = answer_detail(records)
+
+    print("=== 答案模式分布（mode 来自响应体，deepseek/demo-fallback/no-hit 必须可分辨） ===")
+    for k, v in sorted(mode_dist.items(), key=lambda x: -x[1]):
+        print(f"  {k:<16} {v}")
+    print("  llm_used =", str(llm_used).lower()
+          + ("" if llm_used else "  ← 未调用 LLM：answer_chars / expect_fields_hit 只反映条款原文拼接，不反映生成能力"))
+    print("=== 逐题答案明细（payload 存前 300 字，此处截 40 字） ===")
+    for a in answer_rows:
+        if a["error"]:
+            tag = "ERR"
+        elif a["mode"] == "deepseek":
+            tag = "deepseek"
+        else:
+            tag = a["mode"] or "-"
+        preview = a["answer_preview"][:40].replace("\r", " ").replace("\n", " ")
+        print(f"  {a['id']:<5} {tag:<14} chars={a['answer_chars']:<5} "
+              f"src={a['sources_count']:<2} {preview}")
+
+    provenance = {
+        "mode": mode, "modes_seen": modes,
+        "mode_source": "从响应体的 mode 字段观测，非请求参数",
+        "base_url": args.base,
+        "golden_version": data["meta"]["version"],
+        "golden_path": str(golden_path),
+        "golden_sha256": sha256_of(golden_path),
+        "experiment": args.experiment,
+        "split_filter": args.split,
+        "warmup": max(0, args.warmup),
+        "timing_schema": 1,
+        "git_commit": commit, "git_dirty": dirty,
+        "cases_total": len(cases), "cases_run": len(records),
+        "skipped_gaps": args.skip_gaps,
+        "user_id": args.user_id,
+        "user_id_note": "评测写入的会话与消息只属于该账号；换账号跑前后两份报告仍可比"
+                        "（该字段不参与 --compare 守卫）",
+        "unverified_ids": [r["id"] for r in records if r.get("verified") is False],
+        "unverified_note": "前置未满足的用例按『未通过』计入分母，不做排除",
+        "excluded": [{"id": c["id"], "reason": "manual 不计分"}
+                     for c in cases if c.get("expect_action") == "manual"],
+        "repeat": max(1, args.repeat),
+        "has_errors": any(r["error"] for r in records),
+        "n_error": sum(1 for r in records if r["error"]),
+        "has_errors_note": "请求失败的题不从任何分母里剔除，判定字段显式记 False/0；"
+                           "has_errors=true 时同一份报告内的比率指标需按 error_rate 判断误差上界",
+        "started_at": started,
+        "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    payload = build_payload(records, summary, modes, mode,
+                            (mode_dist, llm_used, answer_rows), provenance)
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)

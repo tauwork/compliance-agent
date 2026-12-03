@@ -84,6 +84,8 @@ services:
       - ./logs:/app/logs
       # 政策原文件与解析草稿：删容器不丢，原页预览仍可用
       - ./policy-files:/app/policy-files
+      # 评测题库：执行器在容器内读 golden 算题数与 sha256，只读挂载
+      - ./docs/eval:/app/docs/eval:ro
 
   # 语义检索 serving：两个 TEI 容器（embed + rerank）。
   # 默认不启动（profile=search）：必须先下载模型并确认 ghcr.io 可达，否则 compose up 会卡在拉镜像。

@@ -32,10 +32,10 @@ $common = @(
   "-e", "CHAT_MAX_SOURCES=5", "-e", "CHAT_MAX_CONTEXT_CHARS=12000",
   "-e", "CHAT_QA_RECALL_ENABLED=false",
   "-e", "CHAT_LLM_ENABLED=$(if ($WithLlm) { 'true' } else { 'false' })",
-  "-e", "DEEPSEEK_API_KEY=$env:DEEPSEEK_API_KEY",
   "-e", "EMBEDDING_BASE_URL=http://embed:80", "-e", "RERANK_BASE_URL=http://rerank:80",
   "-e", "TZ=Asia/Shanghai",
-  "-v", "$root\logs\p0:/app/logs"
+  "-v", "$root\logs\p0:/app/logs",
+  "-v", "$root\docs\eval:/app/docs/eval:ro"
 )
 
 $experiments = @(

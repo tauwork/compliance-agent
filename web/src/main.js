@@ -19,6 +19,7 @@ import Users from './views/Users.vue'
 import Roles from './views/Roles.vue'
 import ModelConfig from './views/ModelConfig.vue'
 import AuditLogs from './views/AuditLogs.vue'
+import EvalConsole from './views/EvalConsole.vue'
 import { loadSession } from './session'
 
 const router = createRouter({
@@ -38,7 +39,10 @@ const router = createRouter({
     { path: '/system/users', component: Users },
     { path: '/system/roles', component: Roles },
     { path: '/system/models', component: ModelConfig },
-    { path: '/system/audit', component: AuditLogs }
+    { path: '/system/audit', component: AuditLogs },
+    // 评测工作台是「配置/执行/报告」一体的工作区，reader/admin 都用，
+    // 不是系统管理页，故用顶层 /eval 而不是 /system/eval。
+    { path: '/eval', component: EvalConsole }
   ]
 })
 

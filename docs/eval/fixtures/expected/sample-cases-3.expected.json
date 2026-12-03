@@ -1,0 +1,447 @@
+{
+  "_generated_by": "docs/eval/fixtures/gen_expected.py",
+  "_generated_at": "2026-12-03 11:43:14",
+  "_source_cases": "docs\\eval\\fixtures\\sample-cases-3.json",
+  "_source_golden": "docs/eval/golden-set-v3.json",
+  "_golden_sha256": "5519200d63f8213e",
+  "_cases_sha256": "e3fd8ad9e1603f95",
+  "_case_count": 3,
+  "_contract": "expected 里出现的键，Java 判分输出必须逐键相等；expected 里没有的键不约束。这条契约让『排除耗时』能靠删键实现，而不需要 Java 侧也学会排除。",
+  "_compare_rules": "null 与 false 必须判为不同；bool 与非 bool 必须判为不同；数值容差 1e-9；列表顺序敏感。参考 docs/eval/fixtures/diff_reports.py 的 cmp()。",
+  "_excluded": {
+    "records[].clientMs": "客户端耗时。Java 侧来自真实 HTTP 观测，与 fixture 假时间不可能相等",
+    "records[].timings": "服务端分段耗时，同上",
+    "records[].attempts": "采集侧透传的观测原样（内含 clientMs / serverTimings），不是判分产出；其计数后果已由 summary_a.latency.*.n 覆盖",
+    "records[].repeat.client_ms_values": "耗时序列，同 records[].clientMs",
+    "records[].sources": "输入回显。其可判定后果已由 sources_returned / sources_distinct / duplicate_count / top1 / polluted / forbidden_hits 覆盖",
+    "records[].answer": "输入回显。全文是否完整已由 field_hits 与 invalid_citations 间接锁定（实测见 check_answer_truncation.py：截断会让这两项同时变）",
+    "summary_a.latency.*.{mean,p50,p90,p95,max}": "分位数与均值是时间，排除；同块内的 n 保留",
+    "provenance": "运行环境相关（git_commit / 时间戳 / base_url），不属于判分口径"
+  },
+  "_excluded_shape_rule": "latency 统计块 {\"n\",\"mean\",\"p50\",\"p90\",\"p95\",\"max\"} 只保留 n；mean/p50/p90/p95/max 是时间，排除",
+  "summary_a": {
+    "n_cases": 3,
+    "n_recall": 2,
+    "n_refuse": 1,
+    "n_error": 0,
+    "error_rate": 0.0,
+    "recall_any": 1.0,
+    "recall_all": 1.0,
+    "top1_accuracy": 0.5,
+    "zero_source_on_refuse": 1.0,
+    "zero_source_on_recall": 0.0,
+    "hit_at_1": 0.5,
+    "hit_at_3": 1.0,
+    "hit_at_5": 1.0,
+    "mrr_at_5": 0.75,
+    "ndcg_at_5": 0.8155,
+    "sources_returned_avg": 1.67,
+    "sources_distinct_avg": 1.33,
+    "duplicate_rate": 0.2,
+    "cross_domain_leaks": 0,
+    "forbid_coverage": "2/3",
+    "forbidden_source_hits": 1,
+    "forbid_source_coverage": "1/3",
+    "answer": {
+      "applicable": true,
+      "reason": null,
+      "refusal_accuracy": 1.0,
+      "refuse_no_marker": 0,
+      "over_refusal_rate": 0.0,
+      "citation_precision": 1.0,
+      "cases_with_invalid_citation": 0,
+      "field_accuracy": null,
+      "n_field_cases": 0
+    },
+    "latency": {
+      "n_attempts": 3,
+      "n_success": 3,
+      "n_timeout": 0,
+      "n_error": 0,
+      "client_attempted": {
+        "n": 3
+      },
+      "client_success": {
+        "n": 3
+      },
+      "server_chat_success": {
+        "n": 3
+      },
+      "retrieval_success": {
+        "n": 3
+      },
+      "by_mode": {
+        "deepseek": {
+          "n_attempts": 2,
+          "n_success": 2,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 2
+          },
+          "client_success": {
+            "n": 2
+          },
+          "server_chat_success": {
+            "n": 2
+          },
+          "retrieval_success": {
+            "n": 2
+          }
+        },
+        "no-hit": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        }
+      },
+      "by_gate": {
+        "no-gate": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        },
+        "pass": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        },
+        "shadow": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        }
+      },
+      "by_rerank": {
+        "no-rerank": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        },
+        "rerank": {
+          "n_attempts": 2,
+          "n_success": 2,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 2
+          },
+          "client_success": {
+            "n": 2
+          },
+          "server_chat_success": {
+            "n": 2
+          },
+          "retrieval_success": {
+            "n": 2
+          }
+        }
+      },
+      "by_category": {
+        "cross_domain": {
+          "n_attempts": 1,
+          "n_success": 1,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 1
+          },
+          "client_success": {
+            "n": 1
+          },
+          "server_chat_success": {
+            "n": 1
+          },
+          "retrieval_success": {
+            "n": 1
+          }
+        },
+        "matrix": {
+          "n_attempts": 2,
+          "n_success": 2,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 2
+          },
+          "client_success": {
+            "n": 2
+          },
+          "server_chat_success": {
+            "n": 2
+          },
+          "retrieval_success": {
+            "n": 2
+          }
+        }
+      },
+      "by_turn": {
+        "1": {
+          "n_attempts": 3,
+          "n_success": 3,
+          "n_timeout": 0,
+          "n_error": 0,
+          "client_attempted": {
+            "n": 3
+          },
+          "client_success": {
+            "n": 3
+          },
+          "server_chat_success": {
+            "n": 3
+          },
+          "retrieval_success": {
+            "n": 3
+          }
+        }
+      }
+    },
+    "n_verified": 3,
+    "n_unverified": 0,
+    "unverified_ids": [],
+    "zero_coverage_metrics": [
+      "answer.field_accuracy"
+    ]
+  },
+  "records": [
+    {
+      "id": "Q01A",
+      "cat": "matrix",
+      "q": "资产转让什么情况下必须进场交易？",
+      "expect_action": "recall",
+      "difficulty": "easy",
+      "variant": "verbatim",
+      "clause_key": "P1-第8条",
+      "tags": [],
+      "split": "dev",
+      "post_fix": false,
+      "cohort": "A",
+      "gap_reason": null,
+      "forbid_configured": true,
+      "forbid_sources_configured": true,
+      "error": null,
+      "mode": "deepseek",
+      "sources_returned": 3,
+      "sources_distinct": 2,
+      "duplicate_count": 1,
+      "top1": "第8条",
+      "zero_sources": false,
+      "retrievalMode": "hybrid+rerank",
+      "gateReason": "shadow:lowScore",
+      "verified": true,
+      "unverified_reason": null,
+      "observed_failure_reason": null,
+      "refused": false,
+      "recall_any": true,
+      "recall_all": true,
+      "top1_hit": true,
+      "hit_at_1": true,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "mrr_at_5": 1.0,
+      "ndcg_at_5": 1.0,
+      "missing_groups": [],
+      "polluted": [],
+      "forbidden_hits": [
+        "资产处置监督管理办法·第14条"
+      ],
+      "failure_reason": "pass",
+      "failure_secondary": [],
+      "citations": [
+        "第8条"
+      ],
+      "invalid_citations": [],
+      "field_hits": {},
+      "repeat": {
+        "runs": 1,
+        "errors": 0,
+        "top1_values": [
+          "第8条"
+        ],
+        "top1_stable": true,
+        "client_ms": {
+          "n": 1
+        }
+      }
+    },
+    {
+      "id": "Q01B",
+      "cat": "matrix",
+      "q": "国企卖楼一定要走公开市场吗？",
+      "expect_action": "recall",
+      "difficulty": "medium",
+      "variant": "synonym",
+      "clause_key": "P1-第8条",
+      "tags": [],
+      "split": "dev",
+      "post_fix": false,
+      "cohort": "A",
+      "gap_reason": null,
+      "forbid_configured": true,
+      "forbid_sources_configured": false,
+      "error": null,
+      "mode": "deepseek",
+      "sources_returned": 2,
+      "sources_distinct": 2,
+      "duplicate_count": 0,
+      "top1": "第14条",
+      "zero_sources": false,
+      "retrievalMode": "hybrid+rerank",
+      "gateReason": "pass",
+      "verified": true,
+      "unverified_reason": null,
+      "observed_failure_reason": null,
+      "refused": false,
+      "recall_any": true,
+      "recall_all": true,
+      "top1_hit": false,
+      "hit_at_1": false,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "mrr_at_5": 0.5,
+      "ndcg_at_5": 0.6309,
+      "missing_groups": [],
+      "polluted": [],
+      "forbidden_hits": [],
+      "failure_reason": "top1_wrong",
+      "failure_secondary": [],
+      "citations": [
+        "第8条"
+      ],
+      "invalid_citations": [],
+      "field_hits": {},
+      "repeat": {
+        "runs": 1,
+        "errors": 0,
+        "top1_values": [
+          "第14条"
+        ],
+        "top1_stable": true,
+        "client_ms": {
+          "n": 1
+        }
+      }
+    },
+    {
+      "id": "X01",
+      "cat": "cross_domain",
+      "q": "担保合同印花税怎么交？",
+      "expect_action": "refuse",
+      "difficulty": "hard",
+      "variant": null,
+      "clause_key": null,
+      "tags": [],
+      "split": "dev",
+      "post_fix": false,
+      "cohort": "A",
+      "gap_reason": null,
+      "forbid_configured": false,
+      "forbid_sources_configured": false,
+      "error": null,
+      "mode": "no-hit",
+      "sources_returned": 0,
+      "sources_distinct": 0,
+      "duplicate_count": 0,
+      "top1": null,
+      "zero_sources": true,
+      "retrievalMode": "hybrid",
+      "gateReason": "no-candidate",
+      "verified": true,
+      "unverified_reason": null,
+      "observed_failure_reason": null,
+      "refused": true,
+      "recall_any": null,
+      "recall_all": null,
+      "top1_hit": null,
+      "hit_at_1": null,
+      "hit_at_3": null,
+      "hit_at_5": null,
+      "mrr_at_5": null,
+      "ndcg_at_5": null,
+      "missing_groups": [],
+      "polluted": [],
+      "forbidden_hits": [],
+      "failure_reason": "pass",
+      "failure_secondary": [],
+      "citations": [],
+      "invalid_citations": [],
+      "field_hits": {},
+      "repeat": {
+        "runs": 1,
+        "errors": 0,
+        "top1_values": [
+          null
+        ],
+        "top1_stable": true,
+        "client_ms": {
+          "n": 1
+        }
+      }
+    }
+  ]
+}

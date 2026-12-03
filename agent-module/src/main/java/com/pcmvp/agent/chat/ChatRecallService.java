@@ -12,6 +12,8 @@ import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import com.pcmvp.policy.search.SearchParams;
+import com.pcmvp.policy.search.SearchProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -62,6 +64,8 @@ public class ChatRecallService {
     private final PolicyQaMapper qaMapper;
     private final ChatProperties props;
     private final ObjectProvider<ChatAccessProvider> accessProvider;
+    /** 检索形状参数（18 键）的来源。评测档位要能覆盖它，所以必须持有，不能再让 hybrid 内部自己去 of()。 */
+    private final SearchProperties searchProps;
 
     /** B 阶段混合召回；单测手工构造时为 null，自动走 legacy。 */
     @Autowired(required = false)
@@ -69,29 +73,50 @@ public class ChatRecallService {
 
     private final AtomicBoolean accessWarned = new AtomicBoolean(false);
 
+    /**
+     * 唯一的构造器。<b>不存在"少传一个 SearchProperties"的便利构造器</b>，故意的：
+     * 那种构造器内部只能 {@code new SearchProperties()}，而它的 {@code mode} 是
+     * {@code legacy} —— 用它装配出来的服务会把 E2–E6 全部静默退化成 E1，
+     * 没有报错、没有日志、没有告警。这类"默认值恰好指向最坏分支"的便利构造器，
+     * 省下的是一行参数，赔上的是整批实验数据。
+     */
+    @Autowired
     public ChatRecallService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                              PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
-                             ChatProperties props, ObjectProvider<ChatAccessProvider> accessProvider) {
+                             ChatProperties props, ObjectProvider<ChatAccessProvider> accessProvider,
+                             SearchProperties searchProps) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
         this.props = props;
         this.accessProvider = accessProvider;
+        this.searchProps = searchProps;
     }
 
     public RecallResult recall(Long userId, String question) {
+        return recall(userId, question, SearchParams.of(searchProps));
+    }
+
+    /**
+     * 带检索参数的入口（评测执行器用）。
+     * <p>默认入口保留不加参数，是为了让"没配覆盖"的路径<b>零漂移</b>：
+     * 它的行为和改造前逐位相同（读全局单例）。评测路径才传 {@code params}。
+     */
+    public RecallResult recall(Long userId, String question, SearchParams params) {
         long started = System.nanoTime();
-        RecallResult result = recallInternal(userId, question);
+        RecallResult result = recallInternal(userId, question, params);
         double totalMs = (System.nanoTime() - started) / 1_000_000.0;
         return result.withTimings(result.timings().withTotalMs(totalMs));
     }
 
-    private RecallResult recallInternal(Long userId, String question) {
+    private RecallResult recallInternal(Long userId, String question, SearchParams params) {
         // B 阶段开关：hybrid 走通道 + RRF + rerank + gate；legacy 保留 A 阶段行为
-        if (hybridRecall != null && hybridRecall.enabled()) {
+        // ⚠ 这里的 enabled() 必须带 params：不带的话它内部 of(props) 一次，
+        //   E1（mode=legacy）也会被判成 hybrid，选 E1 实际跑别人的档位。
+        if (hybridRecall != null && hybridRecall.enabled(params)) {
             try {
-                HybridRecallService.HybridResult r = hybridRecall.recall(userId, question);
+                HybridRecallService.HybridResult r = hybridRecall.recall(userId, question, params);
                 return new RecallResult(r.hits(), r.libraryCount(), r.policyCount(),
                         r.candidateCount(), r.retrievalMode(), r.topScore(), r.gateReason(), r.timings());
             } catch (RuntimeException e) {
@@ -99,6 +124,10 @@ public class ChatRecallService {
                 log.warn("hybrid recall failed, fallback to legacy: {}", e.getMessage());
             }
         }
+        // legacy 分支刻意不读 params：E1 要验证的就是「A 阶段老链路」，
+        // 它的输入是 ChatProperties（会话级）+ 条款/分片 LIKE 召回，18 个检索形状参数
+        // 在这条链上没有对应物。让 legacy 也"尊重"这些参数，等于把 legacy 重写成 hybrid，
+        // E1 也就不再是对照组了。
         List<Long> libs = resolveLibraries(userId);
         int libraryCount = libs == null ? -1 : libs.size();
         if (libs != null && libs.isEmpty()) {

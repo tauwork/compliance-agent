@@ -1,0 +1,252 @@
+{
+  "_note": "零覆盖 fixture：整份文件里没有任何一题配 forbid_policy_contains / forbid_sources / expect_fields，也没有任何一题答出条号。它的唯一用途是让『没得测』的那批键真的取 null，从而验住 null 与 0 的区分。不要往这里加配了禁源的题——一加，forbidden_source_hits 与 cross_domain_leaks 就不再是 null，这个 fixture 的全部意义随即消失。id 必须在 golden-set-v3.json 里存在。",
+  "_branches": {
+    "Q04A": "⑩ 零覆盖 · 命中首条：无禁源配置、无 expect_fields、答案不含条号 ⇒ pass，且 forbid/answer 两族的『没得测』键全取 null",
+    "Q03A": "⑪ 零覆盖 · 命中第 2 位：同上配置，top1_wrong ⇒ 顺带验 mrr/ndcg 在零覆盖环境下的正常取值"
+  },
+  "_expect_report": {
+    "n_cases": 2,
+    "n_recall": 2,
+    "n_refuse": 0,
+    "n_error": 0,
+    "error_rate": 0.0,
+    "recall_any": 1.0,
+    "recall_all": 1.0,
+    "top1_accuracy": 0.5,
+    "hit_at_1": 0.5,
+    "hit_at_3": 1.0,
+    "hit_at_5": 1.0,
+    "mrr_at_5": 0.75,
+    "ndcg_at_5": 0.8155,
+    "zero_source_on_refuse": null,
+    "zero_source_on_recall": 0.0,
+    "sources_returned_avg": 1.5,
+    "sources_distinct_avg": 1.5,
+    "duplicate_rate": 0.0,
+    "cross_domain_leaks": null,
+    "forbidden_source_hits": null,
+    "forbid_coverage": "0/2",
+    "forbid_source_coverage": "0/2",
+    "zero_coverage_metrics": [
+      "zero_source_on_refuse",
+      "cross_domain_leaks",
+      "forbidden_source_hits",
+      "forbid_coverage=0/2",
+      "forbid_source_coverage=0/2",
+      "answer.refusal_accuracy",
+      "answer.citation_precision",
+      "answer.field_accuracy"
+    ],
+    "latency.n_attempts": 2,
+    "latency.n_success": 2,
+    "latency.n_timeout": 0,
+    "latency.n_error": 0,
+    "answer.applicable": true,
+    "answer.reason": null,
+    "answer.refusal_accuracy": null,
+    "answer.refuse_no_marker": 0,
+    "answer.over_refusal_rate": 0.0,
+    "answer.citation_precision": null,
+    "answer.cases_with_invalid_citation": 0,
+    "answer.field_accuracy": null,
+    "answer.n_field_cases": 0
+  },
+  "cases": [
+    {
+      "id": "Q04A",
+      "_expect": {
+        "failure_reason": "pass",
+        "failure_secondary": [],
+        "verified": true,
+        "recall_any": true,
+        "recall_all": true,
+        "top1_hit": true,
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "hit_at_5": true,
+        "mrr_at_5": 1.0,
+        "ndcg_at_5": 1.0,
+        "sources_returned": 1,
+        "sources_distinct": 1,
+        "duplicate_count": 0,
+        "zero_sources": false,
+        "polluted": [],
+        "forbidden_hits": [],
+        "forbid_configured": false,
+        "forbid_sources_configured": false,
+        "citations": [],
+        "invalid_citations": [],
+        "field_hits": {}
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 11,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1001,
+              "clauseNo": "第14条",
+              "chunkId": 1001,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第14条",
+              "page": 1,
+              "content": "资产处置事项应当报批并备案。",
+              "score": 0.91
+            }
+          ],
+          "answer": "资产处置应当履行报批与备案手续。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 798.0,
+            "retrieval": {
+              "totalMs": 136.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 81.0,
+              "fusion": 3.0,
+              "rerank": 33.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 805.0,
+          "turns": [
+            {
+              "question": "资产处置需要哪些手续？",
+              "status": "success",
+              "clientMs": 805.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 798.0,
+                "retrieval": {
+                  "totalMs": 136.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 81.0,
+                  "fusion": 3.0,
+                  "rerank": 33.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "Q03A",
+      "_expect": {
+        "failure_reason": "top1_wrong",
+        "failure_secondary": [],
+        "verified": true,
+        "recall_any": true,
+        "recall_all": true,
+        "top1_hit": false,
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "hit_at_5": true,
+        "mrr_at_5": 0.5,
+        "ndcg_at_5": 0.6309,
+        "sources_returned": 2,
+        "sources_distinct": 2,
+        "duplicate_count": 0,
+        "zero_sources": false,
+        "polluted": [],
+        "forbidden_hits": [],
+        "forbid_configured": false,
+        "forbid_sources_configured": false,
+        "citations": [],
+        "invalid_citations": [],
+        "field_hits": {}
+      },
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 11,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1001,
+              "clauseNo": "第9条",
+              "chunkId": 1001,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第9条",
+              "page": 1,
+              "content": "资产处置应当先行评估。",
+              "score": 0.88
+            },
+            {
+              "index": 2,
+              "policyId": 12,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 1002,
+              "clauseNo": "第6条",
+              "chunkId": 1002,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第6条",
+              "page": 1,
+              "content": "资产处置须经集体决策。",
+              "score": 0.74
+            }
+          ],
+          "answer": "处置前需评估并集体决策。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 821.0,
+            "retrieval": {
+              "totalMs": 145.0,
+              "policy": 2.0,
+              "tokenize": 1.0,
+              "channel": 87.0,
+              "fusion": 3.0,
+              "rerank": 37.0,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 828.0,
+          "turns": [
+            {
+              "question": "资产处置要走什么程序？",
+              "status": "success",
+              "clientMs": 828.0,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 821.0,
+                "retrieval": {
+                  "totalMs": 145.0,
+                  "policy": 2.0,
+                  "tokenize": 1.0,
+                  "channel": 87.0,
+                  "fusion": 3.0,
+                  "rerank": 37.0,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    }
+  ]
+}

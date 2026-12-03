@@ -7,6 +7,12 @@ import org.springframework.stereotype.Component;
  * 检索层开关矩阵（§6）。
  * <p>环境变量：SEARCH_MODE / SEARCH_LEXICAL_ENABLED / SEARCH_SEMANTIC_ENABLED /
  * SEARCH_STRUCTURED_ENABLED / FUSION_MODE / RERANK_ENABLED / GATE_MODE。
+ *
+ * <p><b>本类只持有 env 原始值，不做任何语义判断</b>：是否 hybrid、是否做融合、
+ * 归一化后的门禁模式是什么，一律去 {@link SearchParams}（写 {@code SearchParams.of(this).xxx()}）。
+ * <b>不要在这里加回派生方法</b>——在这里加一份，就与 {@code SearchParams} 形成两份实现
+ * （校验侧放行、运行侧不认的那类静默失效）；而让它反向委托 {@code SearchParams} 会成环，
+ * 因为 {@code SearchParams.of()} 已经依赖本类。详见 getter 前那段说明。
  */
 @Component
 @ConfigurationProperties(prefix = "app.search")
@@ -69,19 +75,22 @@ public class SearchProperties {
     private String embeddingBaseUrl = "";
     private String rerankBaseUrl = "";
 
-    public boolean hybrid() {
-        return "hybrid".equalsIgnoreCase(mode == null ? "" : mode.trim());
-    }
-
-    public boolean fusionRrf() {
-        return "rrf".equalsIgnoreCase(fusionMode == null ? "" : fusionMode.trim());
-    }
-
-    public String normalizedGateMode() {
-        String g = gateMode == null ? "off" : gateMode.trim().toLowerCase();
-        return "on".equals(g) || "shadow".equals(g) ? g : "off";
-    }
-
+    /**
+     * {@code hybrid()} / {@code fusionRrf()} / {@code normalizedGateMode()} 已删除，<b>不要加回来</b>。
+     *
+     * <p>本类只持有<b>环境配置的原始字符串</b>，不持有语义。三个语义判断都在
+     * {@link SearchParams}（{@code hybrid()} / {@code fusionRrf()} / {@code normalizedGateMode()}），
+     * 需要判断时写 {@code SearchParams.of(props).xxx()}。
+     *
+     * <p>为什么删而不是"让它委托 {@code SearchParams}"——那会成环：
+     * {@code SearchParams.of(SearchProperties)} 已经让 {@code SearchParams → SearchProperties} 成立，
+     * 反向再依赖一次，为了消除一份重复造出一个环，代价比重复本身大。
+     * 而且 {@code SearchParams} 是"语义"的定义方，{@code SearchProperties} 是被依赖方，
+     * 让被依赖方去调依赖方，读代码的人会立刻怀疑生命周期。
+     *
+     * <p>这三个方法当年各只有一到零个调用点（{@code SearchModelService} 一处），
+     * 留着不会有人用，只会成为下一次"这份实现看起来在用"的误判素材。
+     */
     public String getMode() {
         return mode;
     }

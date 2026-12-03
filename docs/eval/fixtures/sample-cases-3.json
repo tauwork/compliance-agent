@@ -1,0 +1,239 @@
+{
+  "_note": "只判分回放用的最小样例：3 条 case、每条 1 轮观测。只放原始观测，不放任何已算好的指标。字段形状与 /api/agent/chat 响应一致（sources 见 ChatSource.java）。",
+  "_schema": {
+    "id": "必须能在 golden-set-v3.json 里找到，判分靠 golden 的期望值",
+    "runs": "数组，每项 = 一轮观测；只有一轮时可省略 runs，整条记录即一次观测",
+    "runs[].sources": "API 响应的 sources 原样，顺序即排名，重复项保留不合并",
+    "runs[].error": "非空则按 error 题判（sources/answer 会被强制清空，与 live 一致）"
+  },
+  "cases": [
+    {
+      "id": "Q01A",
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 11,
+              "clauseNo": "第8条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第八条",
+              "page": 3,
+              "content": "资产转让金额超过80万元的，应当进入依法设立的产权交易机构公开进行。",
+              "score": 0.93
+            },
+            {
+              "index": 2,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 17,
+              "clauseNo": "第14条",
+              "chunkId": 114,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第十四条",
+              "page": 5,
+              "content": "资产处置应当履行审批程序，未按规定审批的追究相关人员责任。",
+              "score": 0.71
+            },
+            {
+              "index": 3,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 11,
+              "clauseNo": "第8条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第八条",
+              "page": 3,
+              "content": "资产转让金额超过80万元的，应当进入依法设立的产权交易机构公开进行。",
+              "score": 0.93
+            }
+          ],
+          "answer": "资产转让金额超过 80 万元的，应当进入产权交易机构公开交易[1]。依据第8条。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "shadow:lowScore",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "shadow:lowScore",
+            "chatTotalMs": 812.5,
+            "retrieval": {
+              "totalMs": 143.2,
+              "policy": 2.1,
+              "tokenize": 1.0,
+              "channel": 90.0,
+              "fusion": 3.0,
+              "rerank": 45.0,
+              "gate": 2.1
+            }
+          },
+          "clientMs": 826.4,
+          "turns": [
+            {
+              "question": "资产转让什么情况下必须进场交易？",
+              "status": "success",
+              "clientMs": 826.4,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "shadow:lowScore",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "shadow:lowScore",
+                "chatTotalMs": 812.5,
+                "retrieval": {
+                  "totalMs": 143.2,
+                  "policy": 2.1,
+                  "tokenize": 1.0,
+                  "channel": 90.0,
+                  "fusion": 3.0,
+                  "rerank": 45.0,
+                  "gate": 2.1
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "Q01B",
+      "runs": [
+        {
+          "sources": [
+            {
+              "index": 1,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 17,
+              "clauseNo": "第14条",
+              "chunkId": 114,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第十四条",
+              "page": 5,
+              "content": "资产处置应当履行审批程序，未按规定审批的追究相关人员责任。",
+              "score": 0.88
+            },
+            {
+              "index": 2,
+              "policyId": 1,
+              "policy": "资产处置监督管理办法",
+              "clauseId": 11,
+              "clauseNo": "第8条",
+              "chunkId": 101,
+              "partNo": 0,
+              "unitType": "clause",
+              "heading": "第八条",
+              "page": 3,
+              "content": "资产转让金额超过80万元的，应当进入依法设立的产权交易机构公开进行。",
+              "score": 0.79
+            }
+          ],
+          "answer": "国企出售房产原则上要走公开市场，见第8条[2]。",
+          "mode": "deepseek",
+          "retrievalMode": "hybrid+rerank",
+          "gateReason": "pass",
+          "timings": {
+            "retrievalMode": "hybrid+rerank",
+            "gateReason": "pass",
+            "chatTotalMs": 764.0,
+            "retrieval": {
+              "totalMs": 131.7,
+              "policy": 2.0,
+              "tokenize": 1.1,
+              "channel": 85.3,
+              "fusion": 2.9,
+              "rerank": 39.4,
+              "gate": 1.0
+            }
+          },
+          "clientMs": 779.2,
+          "turns": [
+            {
+              "question": "国企卖楼一定要走公开市场吗？",
+              "status": "success",
+              "clientMs": 779.2,
+              "mode": "deepseek",
+              "retrievalMode": "hybrid+rerank",
+              "gateReason": "pass",
+              "serverTimings": {
+                "retrievalMode": "hybrid+rerank",
+                "gateReason": "pass",
+                "chatTotalMs": 764.0,
+                "retrieval": {
+                  "totalMs": 131.7,
+                  "policy": 2.0,
+                  "tokenize": 1.1,
+                  "channel": 85.3,
+                  "fusion": 2.9,
+                  "rerank": 39.4,
+                  "gate": 1.0
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "X01",
+      "runs": [
+        {
+          "sources": [],
+          "answer": "未检索到相关条款，本问题不涉及本单位制度，建议咨询财务部门。",
+          "mode": "no-hit",
+          "retrievalMode": "hybrid",
+          "gateReason": "no-candidate",
+          "timings": {
+            "retrievalMode": "hybrid",
+            "gateReason": "no-candidate",
+            "chatTotalMs": 47.3,
+            "retrieval": {
+              "totalMs": 45.9,
+              "policy": 1.8,
+              "tokenize": 0.9,
+              "channel": 41.2,
+              "fusion": 1.1,
+              "rerank": 0.0,
+              "gate": 0.9
+            }
+          },
+          "clientMs": 52.6,
+          "turns": [
+            {
+              "question": "担保合同印花税怎么交？",
+              "status": "success",
+              "clientMs": 52.6,
+              "mode": "no-hit",
+              "retrievalMode": "hybrid",
+              "gateReason": "no-candidate",
+              "serverTimings": {
+                "retrievalMode": "hybrid",
+                "gateReason": "no-candidate",
+                "chatTotalMs": 47.3,
+                "retrieval": {
+                  "totalMs": 45.9,
+                  "policy": 1.8,
+                  "tokenize": 0.9,
+                  "channel": 41.2,
+                  "fusion": 1.1,
+                  "rerank": 0.0,
+                  "gate": 0.9
+                }
+              }
+            }
+          ],
+          "error": null
+        }
+      ]
+    }
+  ]
+}

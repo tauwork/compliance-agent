@@ -8,6 +8,7 @@ import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.mapper.PolicyQaMapper;
+import com.pcmvp.policy.search.SearchProperties;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -67,7 +68,14 @@ class ChatRecallServiceTest {
         props.setMaxSources(5);
         props.setMaxContextChars(12000);
         service = new ChatRecallService(policyMapper, clauseMapper, chunkMapper, qaMapper,
-                props, provider);
+                props, provider,
+                // 显式传裸默认 SearchProperties（mode=legacy）。三个作用：
+                //   1) 让"这个测试用的是环境默认值"写在调用点上，不藏在被调方；
+                //   2) HybridRecallService 是本类的 @Autowired(required=false) 字段、这里未注入 = null，
+                //      所以 hybrid 分支根本进不去，9 个用例全走 legacy 路径；
+                //   3) 逼掉"少传参数也能编译"的便利构造器——它的默认值恰好指向 legacy，
+                //      曾能把 E2–E6 静默退化成 E1。
+                new SearchProperties());
     }
 
     @Test

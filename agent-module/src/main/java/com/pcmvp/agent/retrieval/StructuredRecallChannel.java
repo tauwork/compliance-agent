@@ -1,5 +1,6 @@
 package com.pcmvp.agent.retrieval;
 
+import com.pcmvp.policy.search.SearchParams;
 import com.pcmvp.policy.search.SearchProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -35,7 +36,19 @@ public class StructuredRecallChannel implements RecallChannel {
 
     @Override
     public List<Candidate> recall(SearchQuery q, int limit) {
-        if (!props.isStructuredEnabled() || q.policyIds().isEmpty()) {
+        return recall(q, limit, SearchParams.of(props));
+    }
+
+    /**
+     * 带参数版本：开关必须跟着档位走，否则 E2/E3 的 {@code structuredEnabled=false}
+     * 到这里被单例读回来，三个档位跑的是同一套通道。
+     *
+     * <p>{@link RecallChannel} 接口没有 {@code SearchParams} 形参，也<b>不要</b>为它加：
+     * 接口一加，所有通道（含未来第三方通道）都被迫接一个它们可能用不到的参数类型。
+     * 这里用重载即可 —— {@code HybridRecallService} 持有的是具体类型，重载能被直接调到。
+     */
+    public List<Candidate> recall(SearchQuery q, int limit, SearchParams params) {
+        if (!params.structuredEnabled() || q.policyIds().isEmpty()) {
             return List.of();
         }
         String clauseNo = extract(CLAUSE_NO, q.question());

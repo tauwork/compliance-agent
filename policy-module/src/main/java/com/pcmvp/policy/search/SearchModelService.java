@@ -98,7 +98,9 @@ public class SearchModelService {
                 "structured", props.isStructuredEnabled(),
                 "fusion", props.getFusionMode(),
                 "rerank", props.isRerankEnabled(),
-                "gate", props.normalizedGateMode()));
+                // 归一化只有一份实现（SearchParams）：这里多构造一个 18 字段的不可变 record
+                // 换掉一份会漂移的副本。本方法是配置页请求，不在热路径上。
+                "gate", SearchParams.of(props).normalizedGateMode()));
         return out;
     }
 }

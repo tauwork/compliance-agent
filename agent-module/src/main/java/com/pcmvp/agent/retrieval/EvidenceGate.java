@@ -1,5 +1,6 @@
 package com.pcmvp.agent.retrieval;
 
+import com.pcmvp.policy.search.SearchParams;
 import com.pcmvp.policy.search.SearchProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,15 +30,27 @@ public class EvidenceGate {
     }
 
     public Decision decide(SearchFeatures f, Double rerankScore) {
-        String mode = props.normalizedGateMode();
+        return decide(f, rerankScore, SearchParams.of(props));
+    }
+
+    /**
+     * 带参数版本：E5（gate=shadow）/ E6（gate=on）的差别只在这三个值上，
+     * 若这里仍读单例，两档的 gateReason 与 reject 结果会完全一致 —— 看起来跑了两遍，实际一遍。
+     *
+     * <p>{@code coverageThreshold = 0.67} <b>不是配置项</b>（{@code SearchProperties} 里没有这个字段，
+     * {@code EvalTierService.ALLOWED_ORDER} 里也没有），保持字面量。要做覆盖度消融，
+     * 得先把它提升成 {@code SearchProperties} 的字段并进白名单，那是另一批改动。
+     */
+    public Decision decide(SearchFeatures f, Double rerankScore, SearchParams params) {
+        String mode = params.normalizedGateMode();
         if ("off".equals(mode)) {
             return new Decision(false, "off", mode);
         }
         double coverageThreshold = 0.67;
         boolean lowCoverage = f.coverage() < coverageThreshold;
         boolean noPhrase = !f.phraseHit();
-        boolean intentUnmatchable = !props.isGateRequireIntentUnmatchable() || f.intentUnmatchable();
-        boolean lowRerank = rerankScore != null && rerankScore < props.getGateThreshold();
+        boolean intentUnmatchable = !params.gateRequireIntentUnmatchable() || f.intentUnmatchable();
+        boolean lowRerank = rerankScore != null && rerankScore < params.gateThreshold();
         boolean trigger = lowCoverage && noPhrase && intentUnmatchable && lowRerank;
         String reason = "coverage=" + fmt(f.coverage())
                 + ",phrase=" + f.phraseHit()

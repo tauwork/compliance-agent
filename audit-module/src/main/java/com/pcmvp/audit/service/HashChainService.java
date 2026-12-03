@@ -6,6 +6,7 @@ import com.pcmvp.audit.domain.AuditLog;
 import com.pcmvp.audit.mapper.AuditLogMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,10 +32,22 @@ public class HashChainService {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AuditLogMapper mapper;
+    private final JdbcTemplate jdbc;
     private final ObjectMapper om = new ObjectMapper();
 
-    public HashChainService(AuditLogMapper mapper) {
+    public HashChainService(AuditLogMapper mapper, JdbcTemplate jdbc) {
         this.mapper = mapper;
+        this.jdbc = jdbc;
+    }
+
+    /**
+     * 串行化链尾读取。lastHash() 是 ORDER BY id DESC LIMIT 1，无锁；
+     * 并发 append 会取到同一个 prev_hash，从而分叉成两条链（两条都"校验通过"，
+     * 但链不再是单一序列，篡改检测失效）。
+     * <p>事务级咨询锁：与 append 的 @Transactional 同生命周期，事务结束自动释放。
+     */
+    private void lockChainTail() {
+        jdbc.execute("SELECT pg_advisory_xact_lock(hashtext('audit_chain'))");
     }
 
     public String lastHash() {
@@ -60,6 +73,8 @@ public class HashChainService {
             log.warn("serialize audit payload failed eventId={} bizType={} action={}", eventId, bizType, action, e);
             row.setPayload("{}");
         }
+        // 先拿链尾锁再读 prev_hash，否则并发 append 会分叉
+        lockChainTail();
         String prev = lastHash();
         row.setPrevHash(prev);
         row.setHash(computeHash(row));

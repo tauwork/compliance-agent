@@ -22,6 +22,7 @@ public final class SystemCatalog {
             new Group("智能助手", List.of(
                     new Item("/assistant", "对话助手"),
                     new Item("/usage", "用量看板"))),
+            new Group("评测中心", List.of(new Item("/eval", "评测工作台"))),
             new Group("系统管理", List.of(
                     new Item("/system/users", "用户管理"),
                     new Item("/system/roles", "角色权限"),

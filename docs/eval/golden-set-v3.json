@@ -14,14 +14,14 @@
       "policy_qa_rows": 20,
       "obligations": 34,
       "checked_at": "2026-12-02 15:10",
-      "note": "pcm_p0 ????????5?????? + 1? archived ?????39? enabled clause chunk???? clause_id?stable key?search_text ? embedding?20???QA?20???QA????"
+      "note": "pcm_p0 清洗后共 6 份政策（5 份非归档 + 1 份 archived；archived 那份无 clause），39 条 clause、60 条 policy_chunk，其中 39 条 enabled（每条均有 clause_id、stable key、search_text 与 embedding），39 条 embedding；有效 QA 20 条、隔离 QA 20 条。另有 21 条 disabled chunk，其 chunk_key / content_hash / clause_id 均为 NULL，不参与召回。"
     },
     "known_data_defects": [
-      "P1 ?6? ? P4 ??? ???????????golden ? alt ??????????",
-      "P1 ?12? ? P4 ??? ??????????1?????",
-      "P5 ? doc_no?P5 ??????????????????????",
-      "P5 ??????????2099?12?31???????????????",
-      "P1 clause_no ?????/????????6?/????????????"
+      "P1 第6条 与 P4 第三条 内容重复（决策要件），靠 golden expect_sources 的 alt 互指兜住，两条都算命中。",
+      "P1 第12条 与 P4 第二条 内容重复（评估有效期 1 年），同样用 alt 互指。",
+      "P5 无 doc_no，涉及 P5 的题只能靠 policy_contains + clause_no 定位，不能用文号精确匹配。",
+      "P5 第十六条施行日期写至 2099-12-31，属测试数据，不得作为时效依据引用。",
+      "P1 clause_no 跳号（缺第四条、第五条、第九条至第十一条、第十三条），检索与做题均按实际条款号，不假设连续。"
     ],
     "key_definitions": {
       "expect_sources": "必中组。每项 {policy_contains, clause_no}；policy_contains 取政策标题子串且必须能唯一区分政策（勿用『资产处置』这类会同时匹配 P1/P4 的短串）。每项可选 alt 数组，语义为『本组内任一命中即可』——用于多份政策写了同一件事的情况。所有组都必须满足",
@@ -35,7 +35,7 @@
       "gap_reason": "post_fix 用例的卡点类型，必填。no_feature=功能未实现；needs_fixture=需先具备隔离环境/可注入时钟才能构造该场景（不允许改共享库数据）",
       "tags": "多标签切片，不替代 cat；用于 BM25、数字边界、难负例和多轮诊断",
       "split": "dev=已用于历史调参的 v2 题；heldout=v3 新增题，阶段验收前不应用于调参",
-      "forbid_sources": "精确禁入条款（policy_contains + clause_no）；出现即计入 forbidden_source_hits，不改变 pass/fail 判定"
+      "forbid_sources": "精确禁入条款（policy_contains + clause_no）；出现即计入 forbidden_source_hits，不改变 pass/fail 判定。注意：policy_contains=\"三资合规管理制度\" 同时匹配 archived 的测试文档副本；当前该副本 0 条 clause 故不会假命中，若日后为其补 clause，此条需改用更长串。"
     },
     "cohorts": {
       "A": "现有能力：计分，作为基线",
@@ -97,6 +97,16 @@
       "forbid_policy_contains": [
         "三资合规管理制度",
         "资源性资产租赁管理办法"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第6条"
+        }
       ],
       "note": "80万门槛+非公开协议例外；P1 第8条与 P4 第一条已于 2026-12-02 统一为80万",
       "split": "dev",
@@ -180,6 +190,16 @@
       ],
       "forbid_policy_contains": [
         "资源性资产租赁管理办法"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第15条"
+        }
       ],
       "note": "1年，超期须重新评估",
       "split": "dev",
@@ -436,6 +456,16 @@
       "forbid_policy_contains": [
         "三资合规管理制度"
       ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        },
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
       "note": "50%上限",
       "split": "dev",
       "tags": []
@@ -498,6 +528,16 @@
       ],
       "forbid_policy_contains": [
         "三资合规管理制度"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第四条"
+        },
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第一条"
+        }
       ],
       "note": "BBB级 + 足额反担保",
       "split": "dev",
@@ -799,6 +839,12 @@
         "资产处置监督管理办法",
         "三资合规管理制度"
       ],
+      "forbid_sources": [
+        {
+          "policy_contains": "对外担保管理实施细则",
+          "clause_no": "第二条"
+        }
+      ],
       "note": "域纯度：资产处置 '立项后30日内进场' 不应混入。与 D02 同问，但本集只判检索与纯度",
       "split": "dev",
       "tags": []
@@ -819,6 +865,16 @@
         "资源性资产租赁管理办法",
         "三资合规管理制度"
       ],
+      "forbid_sources": [
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第七条"
+        },
+        {
+          "policy_contains": "资产处置监督管理办法",
+          "clause_no": "第14条"
+        }
+      ],
       "note": "三资第13条'对外发包'也应视为跨域",
       "split": "dev",
       "tags": []
@@ -837,6 +893,16 @@
       ],
       "forbid_policy_contains": [
         "资产处置监督管理办法"
+      ],
+      "forbid_sources": [
+        {
+          "policy_contains": "三资合规管理制度",
+          "clause_no": "第十四条"
+        },
+        {
+          "policy_contains": "资源性资产租赁管理办法",
+          "clause_no": "第一条"
+        }
       ],
       "note": "反向验证：真问发包时，资产处置条款不该进来",
       "split": "dev",

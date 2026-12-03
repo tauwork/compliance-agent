@@ -82,16 +82,22 @@ app:
       max-pages: ${OCR_MAX_PAGES:200}
       min-confidence: ${OCR_MIN_CONFIDENCE:0.75}
   llm:
-    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
-    api-key: ${DEEPSEEK_API_KEY:}
-    model: ${DEEPSEEK_MODEL:deepseek-chat}
-    reasoner-model: deepseek-reasoner
-    timeout-seconds: 60
+    # 连接参数不在这里配置：baseUrl/apiKey/model/reasonerModel/timeoutSeconds 只认
+    # 系统管理→模型配置（sys_model_provider）。删掉 env 兜底后，界面关 = LLM 关。
     demo-fallback: true
     # 成本单价（CNY / 百万 token）：留空 = 未配置，看板成本显示 —。
     # 价格会变且需以官网定价页为准，故不写死具体数字，按环境变量注入。
     prompt-price-per-million: ${LLM_PRICE_PROMPT_PER_MILLION:}
     completion-price-per-million: ${LLM_PRICE_COMPLETION_PER_MILLION:}
+  eval:
+    # 评测控制台网格预览（GET /api/eval/experiments/{id}/grid）用：golden 集路径。
+    # 注意：运行时镜像只 COPY 了 jar（WORKDIR=/app），docs/ 不在镜像内；
+    # 容器里要么挂载 docs/eval 到 /app/docs/eval，要么用 EVAL_GOLDEN_PATH 指到实际路径。
+    # 读不到时不报错：caseCount/plannedRequests 返回 null 并在 warnings 里说明。
+    golden-path: ${EVAL_GOLDEN_PATH:docs/eval/golden-set-v3.json}
+    # 耗时估算系数（毫秒/请求）：经验值，本项目未实测，只用于页面显示 min-max 区间。
+    no-llm-ms-per-request: ${EVAL_NO_LLM_MS_PER_REQUEST:300}
+    llm-ms-per-request: ${EVAL_LLM_MS_PER_REQUEST:1800}
 
 logging:
   level:

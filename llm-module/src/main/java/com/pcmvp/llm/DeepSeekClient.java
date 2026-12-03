@@ -18,8 +18,11 @@ import java.util.regex.Pattern;
 /**
  * DeepSeek统一客户端（OpenAI兼容 /chat/completions）：
  * 密钥集中持有、手机号/身份证脱敏前置、超时控制、调用全留痕。
- * 配置来源：界面配置（sys_model_provider 生效项）优先，其次环境变量 app.llm.*。
- * 演示降级：API不可用且demoFallback开启时返回提示（核心判定链路不依赖LLM，不受影响）。
+ * 配置来源：<b>仅</b>界面配置（sys_model_provider 生效项）。没有 active provider、
+ * 或密钥解不开、或解开的密钥为空，一律视为未配置（fail-closed），不再回退环境变量——
+ * 这样"界面关掉 LLM"才真的等于"LLM 关闭"。
+ * 演示降级：仅用于 API 调用失败时返回提示；未配置时直接返回降级提示或抛错，不产生任何外部请求。
+ * 核心判定链路不依赖 LLM，不受影响。
  */
 @Service
 @EnableConfigurationProperties(LlmProperties.class)
@@ -29,7 +32,10 @@ public class DeepSeekClient {
     private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
     private static final Pattern IDCARD = Pattern.compile("(?<!\\d)\\d{17}[0-9Xx](?!\\d)");
 
-    /** 生效配置快照：DB 优先，没有则取环境变量 */
+    /** DB 配置没填超时时的兜底秒数；与 ModelConfigService.save() 的默认值一致。 */
+    private static final int DEFAULT_TIMEOUT_SECONDS = 60;
+
+    /** 生效配置快照：只由 DB 构造，null 表示未配置（不回退环境变量） */
     private record Effective(String baseUrl, String apiKey, String model, String reasonerModel, int timeoutSeconds) {}
 
     private final LlmProperties props;
@@ -43,10 +49,10 @@ public class DeepSeekClient {
         this.modelConfigService = modelConfigService;
     }
 
-    /** 是否可用（当前生效配置有密钥；未配置时各调用方走确定性降级路径） */
+    /** 是否可用（仅当 DB 里能取到可解密的密钥；未配置时各调用方走确定性降级路径） */
     public boolean isConfigured() {
-        String key = effective().apiKey();
-        return key != null && !key.isBlank();
+        Effective eff = effective();
+        return eff != null && eff.apiKey() != null && !eff.apiKey().isBlank();
     }
 
     /** 单轮对话（system+user），返回assistant文本 */
@@ -57,6 +63,15 @@ public class DeepSeekClient {
     /** useReasoner=true 时优先切推理模型 */
     public String chat(String purpose, String system, String user, boolean useReasoner) {
         Effective eff = effective();
+        if (eff == null) {
+            // 未配置 = 不发任何外部请求。调用方通常已用 isConfigured() 挡过，这里是兜底防线。
+            log.warn("llm call skipped purpose={} reason=not configured (env fallback removed)", purpose);
+            if (props.isDemoFallback()) {
+                return "[LLM_UNAVAILABLE] DeepSeek未配置（环境变量兜底已移除）。请在系统管理→模型配置中启用 LLM。"
+                        + "核心合规判定链路不依赖LLM，不受影响。";
+            }
+            throw new IllegalStateException("DeepSeek未配置：请在系统管理→模型配置中启用 LLM（不再支持环境变量兜底）");
+        }
         String model = useReasoner && eff.reasonerModel() != null && !eff.reasonerModel().isBlank()
                 ? eff.reasonerModel() : eff.model();
         String maskedUser = mask(user == null ? "" : user);
@@ -140,24 +155,31 @@ public class DeepSeekClient {
         return RestClient.builder().requestFactory(factory).build();
     }
 
+    /**
+     * 每次调用按当前 DB 配置构建快照（换配置不用重启）。
+     *
+     * <p><b>只认界面配置，不读环境变量</b>：没有 active provider、密钥解密失败、或解开后为空，
+     * 统一返回 {@code null}（fail-closed）。历史实现在这里回退 {@code app.llm.*}，导致界面关掉
+     * LLM 后只要环境里有 {@code DEEPSEEK_API_KEY} 就会被"复活"，与"界面关=LLM关"的裁定冲突。
+     */
     private Effective effective() {
         ModelProvider p = modelConfigService.active();
-        if (p != null) {
-            String key;
-            try {
-                key = KeyCipher.decrypt(p.getApiKey());
-            } catch (Exception e) {
-                key = null; // 主密钥变更导致解不开 → 视为未配置，回退环境变量
-                log.warn("decrypt active model key failed id={} fallback=env", p.getId(), e);
-            }
-            if (key != null && !key.isBlank()) {
-                int timeout = p.getTimeoutSeconds() == null ? props.getTimeoutSeconds() : p.getTimeoutSeconds();
-                return new Effective(trimUrl(p.getBaseUrl()), key, p.getChatModel(),
-                        p.getReasonerModel(), timeout);
-            }
+        if (p == null) {
+            return null;
         }
-        return new Effective(trimUrl(props.getBaseUrl()), props.getApiKey(),
-                props.getModel(), props.getReasonerModel(), props.getTimeoutSeconds());
+        String key;
+        try {
+            key = KeyCipher.decrypt(p.getApiKey());
+        } catch (Exception e) {
+            // 主密钥变更导致解不开 → 视为未配置。绝不回退 env。
+            log.warn("decrypt active model key failed id={} — LLM treated as unconfigured (fail-closed)", p.getId(), e);
+            return null;
+        }
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        int timeout = p.getTimeoutSeconds() == null ? DEFAULT_TIMEOUT_SECONDS : p.getTimeoutSeconds();
+        return new Effective(trimUrl(p.getBaseUrl()), key, p.getChatModel(), p.getReasonerModel(), timeout);
     }
 
     private String trimUrl(String url) {
