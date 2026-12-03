@@ -1,0 +1,102 @@
+{
+  "models": {
+    "bge-large-zh-v1.5": {
+      "repo": "BAAI/bge-large-zh-v1.5",
+      "revision": "79e7739b6ab944e86d6171e44d24c997fc1e0116",
+      "dest": "bge-large-zh-v1.5",
+      "files": {
+        "config.json": {
+          "size": 1000,
+          "sha256": "2d4f53504b43a856f982dad647835c0ae98f91a73c8ff0db95ab89e3e4806fa9",
+          "binary": false
+        },
+        "1_Pooling/config.json": {
+          "size": 191,
+          "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352",
+          "binary": false
+        },
+        "config_sentence_transformers.json": {
+          "size": 124,
+          "sha256": "940d5f50db195fa6e5e6a4f122c095f77880de259d74b14a65779ed48bdd7c56",
+          "binary": false
+        },
+        "modules.json": {
+          "size": 349,
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf",
+          "binary": false
+        },
+        "sentence_bert_config.json": {
+          "size": 52,
+          "sha256": "84e39fda68ccbff05bfa723ae9c0e70e23e2ec373b76e0f8c6e71af72a693cbf",
+          "binary": false
+        },
+        "special_tokens_map.json": {
+          "size": 125,
+          "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+          "binary": false
+        },
+        "tokenizer.json": {
+          "size": 439124,
+          "sha256": "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839",
+          "binary": false
+        },
+        "tokenizer_config.json": {
+          "size": 394,
+          "sha256": "e1790949631401af1bfb6c9c7aeec7fcf612e274d73579d99f704faea40c8ba7",
+          "binary": false
+        },
+        "vocab.txt": {
+          "size": 109540,
+          "sha256": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c",
+          "binary": false
+        },
+        "pytorch_model.bin": {
+          "size": 1302220525,
+          "sha256": "bf84a56fb045c24e090495195584a3922c3e4204107f0bba8b79c11f67a207f2",
+          "binary": true
+        }
+      },
+      "convert": {
+        "from": "pytorch_model.bin",
+        "to": "model.safetensors"
+      }
+    },
+    "bge-reranker-v2-m3": {
+      "repo": "BAAI/bge-reranker-v2-m3",
+      "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+      "dest": "bge-reranker-v2-m3",
+      "files": {
+        "config.json": {
+          "size": 795,
+          "sha256": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a",
+          "binary": false
+        },
+        "model.safetensors": {
+          "size": 2271071852,
+          "sha256": "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286",
+          "binary": true
+        },
+        "sentencepiece.bpe.model": {
+          "size": 5069051,
+          "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+          "binary": true
+        },
+        "special_tokens_map.json": {
+          "size": 964,
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+          "binary": false
+        },
+        "tokenizer.json": {
+          "size": 17098273,
+          "sha256": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+          "binary": false
+        },
+        "tokenizer_config.json": {
+          "size": 1173,
+          "sha256": "7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4",
+          "binary": false
+        }
+      }
+    }
+  }
+}

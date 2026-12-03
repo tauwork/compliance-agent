@@ -1,0 +1,16 @@
+# Apple Silicon（M1/M2/M3/M4）覆盖配置。
+#
+# 基础 compose 的 TEI 镜像是 cpu-1.8（仅 amd64）。Apple Silicon 直接跑会走
+# Rosetta，容易 Illegal instruction；这里换成官方 arm64 镜像。
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.macos.yml \
+#     --profile search up -d embed rerank
+#
+# 注意：TEI 1.10 与 1.8 的重跑结果不保证逐位一致；要复现历史 run 3，
+# 看数据库里的既有结果，不要用新跑的分数去横比。
+services:
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10
+  rerank:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10

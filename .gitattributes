@@ -1,0 +1,8 @@
+# 跨平台脚本必须保持 LF，避免 macOS 上出现 bash\r / python\r 解析错误。
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.sha256 text eol=lf
+
+# 数据库快照是二进制，不做文本 diff/换行转换。
+*.dump binary

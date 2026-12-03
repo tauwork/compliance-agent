@@ -2,6 +2,11 @@
 
 本目录只保留**当前可复现的评测资产**：golden、跑分器、统一 E1–E6 入口和耗时对比工具。历史实验、旧跑分结果、旧 HTML 报告和迁移期脚本已移出或删除。
 
+> **评测主入口已迁到 Java 后端**：前端“评测工作台” → `/api/eval` →
+> `EvalExecutionService` → `ChatService`。本目录的 `run_eval.py` /
+> `run_e1_e6.ps1` 保留为历史 oracle / 对账工具，不是同事 onboarding 入口。
+> 新环境请按 `docs/current/评测环境复现手册.md` 用标准 `pcm` 库启动。
+
 ## 文件
 
 | 文件 | 作用 |
@@ -20,7 +25,7 @@
 
 ## 固定口径
 
-- 数据库：`pcm_p0`，清洗后快照；
+- 数据库：干净评测库（本机历史名 `pcm_p0`；新环境恢复为标准 `pcm`）；
 - `CHAT_QA_RECALL_ENABLED=false`；
 - `CHAT_LLM_ENABLED=false`（检索评测）；
 - `dev` 用于调参，`heldout` 只做阶段验收；
@@ -67,6 +72,10 @@ retrieval:
 多轮按 turn 记录；E6 的 `gate_pass` 和 `gate_reject` 必须分开看。
 
 ## 执行
+
+> **当前主入口**：启动标准 app 后，在 5173 的“评测工作台”直接启动 run；
+> Java 后端执行并落库。下面的 PowerShell 命令仅用于历史 Python oracle 对账，
+> 不是同事 onboarding 流程。
 
 ### 数据前置审计
 
