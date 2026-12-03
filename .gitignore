@@ -3,6 +3,9 @@ web/node_modules/
 web/dist/
 logs/
 policy-files/
+# 评测种子自带的原文文件需要入库（只允许 db/seed/policy-files 下的文件）
+!db/seed/policy-files/
+!db/seed/policy-files/**
 # TEI 模型权重（从 ModelScope 下载，体积大，不入库）
 models/
 policy-files-check/
