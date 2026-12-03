@@ -1,7 +1,10 @@
 # 政策合规智能体 MVP · 部署编排（单体：app + postgres 两容器）
 # 启动：docker compose up -d --build
 # 访问：http://localhost:8080 （API）；前端开发模式见 web/README
-# 回滚到 MySQL：docker compose --profile mysql up -d
+#
+# 当前只维护 PostgreSQL。历史 MySQL 迁移脚本在 db/archive/mysql/，仅作追溯，
+# 不再提供可启动的 MySQL 服务。
+name: ${COMPOSE_PROJECT_NAME:-complicance-agent}
 services:
   postgres:
     # B 阶段：基于官方 postgres:16，仅多 pgvector 扩展；同主版本，pcm-pg-data 可直接复用。
@@ -21,28 +24,6 @@ services:
       - pcm-pg-data:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U pcm -d pcm" ]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  # A 阶段保留 MySQL 容器与卷，默认不启动；切回时加 --profile mysql
-  mysql:
-    profiles: ["mysql"]
-    image: mysql:8.4
-    container_name: pcm-mysql
-    environment:
-      MYSQL_ROOT_PASSWORD: root123456
-      MYSQL_DATABASE: pcm
-      MYSQL_USER: pcm
-      MYSQL_PASSWORD: pcm123456
-      TZ: Asia/Shanghai
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
-    ports:
-      - "3306:3306"
-    volumes:
-      - pcm-mysql-data:/var/lib/mysql
-    healthcheck:
-      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123456" ]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -139,4 +120,3 @@ services:
 
 volumes:
   pcm-pg-data:
-  pcm-mysql-data:

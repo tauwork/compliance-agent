@@ -6,7 +6,8 @@
 
 ## 1. 当前冻结事实
 
-- 数据库：`pcm_p0`，清洗后快照；
+- 数据库：标准 `pcm`；快照来自本机历史评测库 `pcm_p0`，通过
+  `db/seed/clean-eval.dump` + `scripts/db_restore.py` 恢复；
 - 政策：6（5 个非归档 + 1 个 archived）；
 - clause：39；chunk：60，其中 enabled 39；
 - 有效 QA：20；隔离 QA：20；embedding：39；

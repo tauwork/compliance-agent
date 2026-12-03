@@ -24,15 +24,29 @@
 ## 快速开始
 
 ```bash
-# Docker（推荐）
+# 1. PostgreSQL + 干净评测数据（新环境 / 同事复现）
+docker compose up -d postgres
+python3 scripts/db_restore.py --yes
 docker compose up -d --build
-sh scripts/demo-seed.sh
 
-# 需要语义/精排时再启动 TEI
+# 2. 前端
+cd web && npm install && npm run dev
+# http://localhost:5173
+
+# 3. 需要语义/精排时再下载模型并启动 TEI
+python3 scripts/download_models.py
 docker compose --profile search up -d embed rerank
+# Apple Silicon 改用：
+# docker compose -f docker-compose.yml -f docker-compose.macos.yml \
+#   --profile search up -d embed rerank
 ```
 
+> 只保留 PostgreSQL；历史 MySQL 迁移在 `db/archive/mysql/`，不参与运行。
+> 干净数据快照是 `db/seed/clean-eval.dump`，只用于开发/演示，不导入生产。
+> `scripts/demo-seed.sh` 是额外的演示剧本数据，不是评测库初始化的必需步骤。
+
 前端 http://localhost:5173 ｜ API http://localhost:8080/api/stats/overview
+评测入口：前端“评测中心 → 评测工作台”，由 Java 后端执行。
 
 ## 七屏功能（与界面原型一致）
 
