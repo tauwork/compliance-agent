@@ -16,6 +16,11 @@ import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyCategoryMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.domain.RuleCategory;
+import com.pcmvp.rule.domain.RuleSet;
+import com.pcmvp.rule.mapper.RuleCategoryMapper;
+import com.pcmvp.rule.mapper.RuleSetMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -30,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 政策管理（M1：上传/列表/详情+条款浏览）。
@@ -44,6 +50,8 @@ public class PolicyService {
     private final ClauseMapper clauseMapper;
     private final ObligationMapper obligationMapper;
     private final com.pcmvp.rule.mapper.RuleMapper ruleMapper;
+    private final RuleSetMapper ruleSetMapper;
+    private final RuleCategoryMapper ruleCategoryMapper;
     private final PolicyCategoryMapper categoryMapper;
     private final PolicyLibraryMapper libraryMapper;
     private final PolicyDocService docService;
@@ -52,6 +60,7 @@ public class PolicyService {
 
     public PolicyService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                          ObligationMapper obligationMapper, com.pcmvp.rule.mapper.RuleMapper ruleMapper,
+                         RuleSetMapper ruleSetMapper, RuleCategoryMapper ruleCategoryMapper,
                          PolicyCategoryMapper categoryMapper, PolicyLibraryMapper libraryMapper,
                          PolicyDocService docService, PolicyDedupService dedupService,
                          ObjectProvider<PolicyAudit> auditProvider) {
@@ -59,6 +68,8 @@ public class PolicyService {
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
         this.ruleMapper = ruleMapper;
+        this.ruleSetMapper = ruleSetMapper;
+        this.ruleCategoryMapper = ruleCategoryMapper;
         this.categoryMapper = categoryMapper;
         this.libraryMapper = libraryMapper;
         this.docService = docService;
@@ -198,12 +209,174 @@ public class PolicyService {
 
     @Transactional
     public Policy update(Long id, Policy in) {
-        get(id);
+        Policy existing = get(id);
+        boolean libraryChanged = in.getLibraryId() != null
+                && !Objects.equals(in.getLibraryId(), existing.getLibraryId());
+        RuleSet targetSet = null;
+        String scenario = null;
+        if (libraryChanged) {
+            PolicyLibrary target = requireLibrary(in.getLibraryId());
+            targetSet = resolveRuleSet(target);
+            scenario = scenarioOf(target, targetSet);
+        }
         policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
                 .eq(Policy::getId, id)
                 .set(Policy::getExpireDate, in.getExpireDate())
                 .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId()));
+        if (libraryChanged) {
+            syncRelatedRules(id, targetSet, scenario);
+        }
         return get(id);
+    }
+
+    /**
+     * 切换政策类别（所属子库），并把由该政策拆解出的规则同步到目标类别对应的规则集。
+     * <p>原文、条款、分片和问答不重建：它们只依赖政策本体，不依赖类别。
+     * 规则按「同分类名 + 同子库名 → 同子库名 → 场景 → 未归集」顺序寻找目标规则集，
+     * 找不到时回落到「未归集」，避免规则继续留在原类别的规则集里。
+     */
+    @Transactional
+    public Map<String, Object> changeLibrary(Long id, Long libraryId) {
+        if (libraryId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目标类别必填");
+        }
+        Policy p = get(id);
+        if (Objects.equals(libraryId, p.getLibraryId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "政策已经在目标类别中");
+        }
+        PolicyLibrary target = requireLibrary(libraryId);
+        PolicyCategory targetCategory = categoryMapper.selectById(target.getCategoryId());
+        RuleSet targetSet = resolveRuleSet(target);
+        String scenario = scenarioOf(target, targetSet);
+        Long fromLibraryId = p.getLibraryId();
+
+        policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
+                .eq(Policy::getId, id)
+                .set(Policy::getLibraryId, libraryId)
+                .set(Policy::getUpdatedAt, LocalDateTime.now()));
+        int movedRules = syncRelatedRules(id, targetSet, scenario);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fromLibraryId", fromLibraryId);
+        payload.put("toLibraryId", libraryId);
+        payload.put("toLibraryName", target.getName());
+        payload.put("toRuleSetId", targetSet == null ? null : targetSet.getId());
+        payload.put("toRuleSetName", targetSet == null ? null : targetSet.getName());
+        payload.put("movedRules", movedRules);
+        audit("POLICY_LIBRARY_CHANGE", id, payload);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("policy", get(id));
+        out.put("fromLibraryId", fromLibraryId);
+        out.put("libraryId", libraryId);
+        out.put("libraryName", target.getName());
+        out.put("categoryId", target.getCategoryId());
+        out.put("categoryName", targetCategory == null ? null : targetCategory.getName());
+        out.put("ruleSetId", targetSet == null ? null : targetSet.getId());
+        out.put("ruleSetName", targetSet == null ? null : targetSet.getName());
+        out.put("scenario", scenario);
+        out.put("movedRules", movedRules);
+        return out;
+    }
+
+    private PolicyLibrary requireLibrary(Long libraryId) {
+        PolicyLibrary target = libraryMapper.selectById(libraryId);
+        if (target == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "目标类别不存在");
+        }
+        return target;
+    }
+
+    /** 解析目标子库对应的规则集，优先按分类名/规则集名对应，最后回落到「未归集」。 */
+    private RuleSet resolveRuleSet(PolicyLibrary library) {
+        PolicyCategory policyCategory = categoryMapper.selectById(library.getCategoryId());
+        if (policyCategory != null && policyCategory.getName() != null) {
+            RuleCategory ruleCategory = ruleCategoryMapper.selectOne(new LambdaQueryWrapper<RuleCategory>()
+                    .eq(RuleCategory::getName, policyCategory.getName())
+                    .orderByAsc(RuleCategory::getId)
+                    .last("LIMIT 1"));
+            if (ruleCategory != null) {
+                RuleSet byName = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                        .eq(RuleSet::getCategoryId, ruleCategory.getId())
+                        .eq(RuleSet::getName, library.getName())
+                        .orderByAsc(RuleSet::getId)
+                        .last("LIMIT 1"));
+                if (byName != null) {
+                    return byName;
+                }
+            }
+        }
+        RuleSet byName = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                .eq(RuleSet::getName, library.getName())
+                .orderByAsc(RuleSet::getId)
+                .last("LIMIT 1"));
+        if (byName != null) {
+            return byName;
+        }
+        String scenario = scenarioOfLibraryName(library.getName());
+        if (scenario != null) {
+            RuleSet byScenario = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getScenario, scenario)
+                    .orderByAsc(RuleSet::getId)
+                    .last("LIMIT 1"));
+            if (byScenario != null) {
+                return byScenario;
+            }
+        }
+        return ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                .eq(RuleSet::getName, "未归集")
+                .orderByAsc(RuleSet::getId)
+                .last("LIMIT 1"));
+    }
+
+    private static String scenarioOf(PolicyLibrary library, RuleSet set) {
+        if (set != null && set.getScenario() != null && !set.getScenario().isBlank()) {
+            return set.getScenario();
+        }
+        return scenarioOfLibraryName(library.getName());
+    }
+
+    /** 标准三资子库名称 → 审核场景；自定义子库没有预设场景时返回 null。 */
+    static String scenarioOfLibraryName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String normalized = name.replaceAll("\\s+", "");
+        if (normalized.contains("担保")) {
+            return "guarantee";
+        }
+        if (normalized.contains("租赁")) {
+            return "lease";
+        }
+        if (normalized.contains("处置")) {
+            return "asset";
+        }
+        return null;
+    }
+
+    /**
+     * 把政策拆解出的规则迁到目标规则集，并同步规则场景。
+     * <p>判定归属用条款关联和 D-{policyId}- 编号，与详情页「规则」Tab 的口径一致。
+     */
+    private int syncRelatedRules(Long policyId, RuleSet targetSet, String scenario) {
+        List<Long> clauseIds = clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
+                        .eq(Clause::getPolicyId, policyId))
+                .stream().map(Clause::getId).toList();
+        List<Rule> related = ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
+                .and(w -> {
+                    w.likeRight(Rule::getCode, "D-" + policyId + "-");
+                    if (!clauseIds.isEmpty()) {
+                        w.or().in(Rule::getClauseId, clauseIds);
+                    }
+                }));
+        Long setId = targetSet == null ? null : targetSet.getId();
+        for (Rule rule : related) {
+            rule.setSetId(setId);
+            rule.setScenario(scenario);
+            rule.touch();
+            ruleMapper.updateById(rule);
+        }
+        return related.size();
     }
 
     /** 本政策拆出的规则，加上种子政策对应的已发布规则。 */

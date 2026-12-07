@@ -180,6 +180,7 @@ public class SystemService {
         row.put("username", user.getUsername());
         row.put("displayName", user.getDisplayName());
         row.put("roleId", user.getRoleId());
+        row.put("roleCode", role == null ? "" : role.getCode());
         row.put("roleName", role == null ? "" : role.getName());
         row.put("enabled", Boolean.TRUE.equals(user.getEnabled()));
         return row;
@@ -199,6 +200,15 @@ public class SystemService {
         SysRole role = roleMapper.selectById(id);
         if (role == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "角色不存在");
         return role;
+    }
+
+    /** 当前用户是否启用中的管理员；删除政策等破坏性操作按这个口径校验。 */
+    public boolean isAdminUser(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        SysUser user = userMapper.selectById(userId);
+        return user != null && Boolean.TRUE.equals(user.getEnabled()) && isAdmin(user.getRoleId());
     }
 
     private boolean isAdmin(Long roleId) {

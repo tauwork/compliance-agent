@@ -52,6 +52,8 @@ export const getPolicy = (id) => http.get(`/policies/${id}`).then(r => r.data)
 export const getPolicySource = (id) => http.get(`/policies/${id}/source`).then(r => r.data)
 export const downloadPolicySource = (id) => http.get(`/policies/${id}/source/file`, { responseType: 'blob' }).then(r => r.data)
 export const createPolicy = (p) => http.post('/policies', p).then(r => r.data)
+export const changePolicyLibrary = (id, libraryId) => http.put(`/policies/${id}/library`, { libraryId }).then(r => r.data)
+export const deletePolicy = (id) => http.delete(`/policies/${id}`)
 // 政策条款视图（只读）：条款 + 义务，用于详情页“条款”Tab
 export const getPolicyClauseView = (id) => http.get(`/policies/${id}/decompose`).then(r => r.data)
 // 粘贴全文的结构预览：不落库，仅返回条款/分片统计与预览列表

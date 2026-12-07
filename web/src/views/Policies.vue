@@ -37,7 +37,9 @@
           </div>
           <el-tag :type="p.validity === 'expired' ? 'info' : 'success'" size="small">{{ p.validity === 'expired' ? '过期' : '有效' }}</el-tag>
           <el-tag :type="statusType(p.status)" size="small">{{ statusText(p.status) }}</el-tag>
+          <el-button v-if="canMove" size="small" @click.stop="openMove(p)">切换类别</el-button>
           <el-button size="small" @click.stop="openChunks(p.id)">管理分片</el-button>
+          <el-button v-if="isAdmin" size="small" type="danger" plain @click.stop="removePolicy(p)">删除</el-button>
         </div>
       </el-card>
     </div>
@@ -267,6 +269,22 @@
         <el-button type="primary" @click="addLibrary">创建</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="moveDlg" title="切换政策类别" width="520px">
+      <p class="dup-lead">将《{{ moveRow?.title }}》切换到：</p>
+      <el-select v-model="moveTarget" style="width: 100%" placeholder="选择目标类别（子库）">
+        <el-option-group v-for="c in visibleTree" :key="c.id" :label="c.name">
+          <el-option v-for="lib in c.libraries" :key="lib.id" :label="lib.name" :value="lib.id"
+                     :disabled="lib.id === moveRow?.libraryId" />
+        </el-option-group>
+      </el-select>
+      <el-alert type="info" :closable="false" show-icon style="margin-top: 12px"
+                title="原文、条款、分片和问答保持不变；由该政策拆解出的规则会同步迁移到目标类别对应的规则集。" />
+      <template #footer>
+        <el-button @click="moveDlg = false">取消</el-button>
+        <el-button type="primary" :loading="moveBusy" :disabled="!moveTarget" @click="doMove">确认切换</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="dupDlg" title="文件已入库" width="520px" @closed="duplicate = null">
       <div class="dup-body">
         <p class="dup-lead">
@@ -338,8 +356,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { createCategory, createLibrary, createPolicy, getPolicies, getPolicyTree,
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createCategory, createLibrary, createPolicy, changePolicyLibrary, deletePolicy, getPolicies, getPolicyTree,
          ingestPolicy, getIngest, saveIngestText, confirmIngest, abandonIngest, getPendingIngests,
          reparseIngest, startIngestOcr, previewPolicyStructure } from '../api'
 import { session } from '../session'
@@ -357,6 +375,11 @@ const libDlg = ref(false)
 const catName = ref('')
 const libForm = ref({ categoryId: null, name: '', description: '' })
 const form = ref({ title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' })
+// 切换类别：只改 library_id，并同步迁移该政策拆解出的规则
+const moveDlg = ref(false)
+const moveRow = ref(null)
+const moveTarget = ref(null)
+const moveBusy = ref(false)
 
 // 文件摄取：step 1 选文件/粘贴，step 2 预览校对。fileId 是草稿，确认后才生成 policy
 const mode = ref('file')
@@ -428,10 +451,13 @@ let pollTimer = null
 const parseTagText = (s) => ({ ready: '可直接确认', needs_review: '需校对', failed: '解析失败', unsupported: '暂不支持', parsing: '解析中', confirmed: '已入库' }[s] || s || '')
 const parseTagType = (s) => s === 'ready' ? 'success' : s === 'failed' ? 'danger' : (s === 'needs_review' || s === 'unsupported') ? 'warning' : 'info'
 
+const isAdmin = computed(() => session.user?.roleCode === 'admin')
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '子库'}`)
 const visibleTree = computed(() => tree.value
   .map(c => ({ ...c, libraries: (c.libraries || []).filter(lib => session.libraryIds.includes(lib.id)) }))
   .filter(c => c.libraries.length))
+// 只有一个子库时没有可切换目标，入口不展示
+const canMove = computed(() => visibleTree.value.reduce((n, c) => n + c.libraries.length, 0) > 1)
 
 onMounted(loadTree)
 // 路由离开时组件卸载，OCR 轮询必须停：否则定时器继续每 2s 打接口，用户看到"页面已走、请求还在"
@@ -467,6 +493,59 @@ function openDoc(id) {
 }
 function openChunks(id) {
   router.push({ path: `/policies/${id}`, query: { tab: 'chunks' } })
+}
+function openMove(p) {
+  moveRow.value = p
+  moveTarget.value = null
+  moveDlg.value = true
+}
+async function doMove() {
+  if (!moveRow.value || !moveTarget.value) return
+  const target = visibleTree.value
+    .flatMap(c => c.libraries.map(lib => ({ ...lib, categoryName: c.name })))
+    .find(lib => lib.id === moveTarget.value)
+  moveBusy.value = true
+  try {
+    const r = await changePolicyLibrary(moveRow.value.id, moveTarget.value)
+    moveDlg.value = false
+    await loadTree()
+    await loadPolicies()
+    const where = [target?.categoryName, r.libraryName || target?.name].filter(Boolean).join(' / ')
+    const ruleHint = r.ruleSetName
+      ? `，规则已同步到「${r.ruleSetName}」规则集（${r.movedRules || 0} 条）`
+      : ''
+    ElMessage.success(`已切换到${where || '目标类别'}${ruleHint}`)
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '切换类别失败')
+  } finally {
+    moveBusy.value = false
+  }
+}
+async function removePolicy(p) {
+  const expected = (p.title || '').trim()
+  try {
+    await ElMessageBox.prompt(
+      `删除后原文、条款、分片、问答、向量和原文件都会永久删除，且无法恢复。请输入政策标题「${p.title}」确认。`,
+      '删除政策',
+      {
+        confirmButtonText: '永久删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        inputPlaceholder: p.title,
+        inputValidator: v => (v || '').trim() === expected || '标题不匹配，未执行删除'
+      }
+    )
+  } catch {
+    return
+  }
+  try {
+    await deletePolicy(p.id)
+    await loadTree()
+    await loadPolicies()
+    ElMessage.success(`已删除《${p.title}》`)
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.message || '删除失败')
+  }
 }
 async function upload() {
   if (!form.value.title || !form.value.sourceText) {

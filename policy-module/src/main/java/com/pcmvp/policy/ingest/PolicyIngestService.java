@@ -534,7 +534,7 @@ public class PolicyIngestService {
     public void abandon(Long fileId) {
         PolicySourceFile row = require(fileId);
         if (row.getPolicyId() != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "已入库的文件不能放弃，请到政策详情页处理");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已入库的文件不能放弃，请联系管理员在政策详情页删除");
         }
         fileMapper.deleteById(fileId);
         storage.deleteQuietly(row.getStoragePath());

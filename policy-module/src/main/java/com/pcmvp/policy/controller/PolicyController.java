@@ -5,10 +5,13 @@ import com.pcmvp.policy.domain.PolicySourceFile;
 import com.pcmvp.policy.dedup.PolicyDedupService;
 import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.ingest.PolicyIngestService;
+import com.pcmvp.policy.security.PolicyAdminGuard;
+import com.pcmvp.policy.service.PolicyDeletionService;
 import com.pcmvp.policy.service.PolicyService;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.PersistResult;
 import com.pcmvp.policy.structure.model.StructuredDocument;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.PathResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -34,15 +37,20 @@ public class PolicyController {
     private final PolicyStructureService structureService;
     private final PolicyIngestService ingestService;
     private final PolicyDedupService dedupService;
+    private final PolicyDeletionService deletionService;
+    private final ObjectProvider<PolicyAdminGuard> adminGuard;
 
     public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs,
                             PolicyStructureService structureService, PolicyIngestService ingestService,
-                            PolicyDedupService dedupService) {
+                            PolicyDedupService dedupService, PolicyDeletionService deletionService,
+                            ObjectProvider<PolicyAdminGuard> adminGuard) {
         this.service = service;
         this.docs = docs;
         this.structureService = structureService;
         this.ingestService = ingestService;
         this.dedupService = dedupService;
+        this.deletionService = deletionService;
+        this.adminGuard = adminGuard;
     }
 
     @GetMapping("/tree")
@@ -119,6 +127,24 @@ public class PolicyController {
     @PutMapping("/{id}")
     public Policy update(@PathVariable Long id, @RequestBody Policy p) {
         return service.update(id, p);
+    }
+
+    /** 切换政策类别：同步迁移该政策拆解出的规则到目标类别的规则集。 */
+    @PutMapping("/{id}/library")
+    public Map<String, Object> changeLibrary(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        return service.changeLibrary(id, longValue(body.get("libraryId")));
+    }
+
+    /** 物理删除政策及其派生数据。破坏性操作，只允许管理员。 */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable Long id,
+                                       @RequestHeader(value = "X-User-Id", required = false) Long userId) {
+        PolicyAdminGuard guard = adminGuard.getIfAvailable();
+        if (guard == null || userId == null || !guard.isAdmin(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可以删除知识库文档");
+        }
+        deletionService.delete(id, userId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}/chunks")
