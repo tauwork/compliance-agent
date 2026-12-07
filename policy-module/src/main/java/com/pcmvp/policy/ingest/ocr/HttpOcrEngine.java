@@ -40,6 +40,9 @@ public class HttpOcrEngine implements OcrEngine {
     public HttpOcrEngine(OcrProperties props) {
         this.props = props;
         this.client = HttpClient.newBuilder()
+                // 必须钉死 HTTP/1.1：JDK 客户端默认会尝试 h2c 升级（Connection: Upgrade），
+                // uvicorn/h11 会回 "Unsupported upgrade request" 并导致 multipart 体解析失败（422）。
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(Math.min(10, props.getTimeoutSeconds())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();

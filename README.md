@@ -14,6 +14,7 @@
 | remediation-module | 整改工单状态机（复核通过联动风险事件闭环） | ✅ |
 | agent-module | 政策拆解流水线（五步+人工门禁）/ AI归因 / 对话助手 | ✅ |
 | llm-module | DeepSeek客户端（OpenAI兼容，脱敏/限流/留痕/降级） | ✅ |
+| deploy/ocr | 内网 OCR 服务（RapidOCR / PP-OCR，扫描件异步识别） | ✅ |
 
 技术栈：Java 21 · Spring Boot 3.3 · MyBatis-Plus · Flyway · PostgreSQL 16 + pgvector · Vue 3 · Vite · Element Plus · Pinia · Vue Router
 
@@ -40,6 +41,10 @@ docker compose --profile search up -d embed rerank
 # docker compose -f docker-compose.yml -f docker-compose.macos.yml \
 #   --profile search up -d embed rerank
 ```
+
+> OCR 服务（`ocr`）随 `docker compose up -d --build` 一起构建启动，首次构建会把
+> PP-OCR 模型打进镜像（约数分钟、镜像约 1GB）。本地验证：`curl http://127.0.0.1:8091/health`。
+> 详见 `deploy/ocr/README.md`；不需要扫描件识别时设 `OCR_ENABLED=false`。
 
 > 只保留 PostgreSQL；历史 MySQL 迁移在 `db/archive/mysql/`，不参与运行。
 > 干净数据快照是 `db/seed/clean-eval.dump`，只用于开发/演示，不导入生产。
@@ -90,9 +95,10 @@ powershell -ExecutionPolicy Bypass -File docs\eval\run_e1_e6.ps1 -Split dev -Rep
 
 ```
 policy-compliance-mvp/
-├── docker-compose.yml / Dockerfile   # app + postgres 两容器
+├── docker-compose.yml / Dockerfile   # app + postgres + ocr 容器
 ├── app/                # 启动模块（Flyway V1/V2迁移）
 ├── rule-module/ ... llm-module/      # 六业务模块
+├── deploy/ocr/         # 内网 OCR 服务（RapidOCR + FastAPI）
 ├── web/                # Vue3 + Element Plus 七屏
 ├── scripts/            # demo-seed / acceptance / p0 数据质量工具
 └── docs/

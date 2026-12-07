@@ -28,6 +28,31 @@ services:
       timeout: 3s
       retries: 20
 
+  # 内网 OCR 服务（RapidOCR / PP-OCR，ONNXRuntime CPU 推理）。
+  # 主应用通过服务名访问；宿主端口只绑 127.0.0.1，便于本机调试，不暴露局域网。
+  # 单独重建：docker compose build ocr && docker compose up -d ocr
+  ocr:
+    build: ./deploy/ocr
+    image: pcm-ocr:local
+    container_name: pcm-ocr
+    restart: unless-stopped
+    expose:
+      - "8000"
+    ports:
+      # 仅绑本机回环，便于本地 curl 验证；生产部署可删掉这一段
+      - "127.0.0.1:${OCR_PORT:-8091}:8000"
+    environment:
+      OMP_NUM_THREADS: ${OCR_OMP_THREADS:-4}
+      TZ: Asia/Shanghai
+    cpus: 4.0
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   app:
     build: .
     container_name: pcm-app
@@ -58,6 +83,15 @@ services:
       GATE_MODE: ${GATE_MODE:-shadow}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://embed:80}
       RERANK_BASE_URL: ${RERANK_BASE_URL:-http://rerank:80}
+      # 扫描件 OCR：默认连内网 ocr 容器（见下方 ocr 服务）。
+      # 不启用 OCR 时设为 false，扫描件会按设计返回「暂不支持扫描件与图片」。
+      OCR_ENABLED: ${OCR_ENABLED:-true}
+      OCR_ENDPOINT: ${OCR_ENDPOINT:-http://ocr:8000/ocr}
+      OCR_ENGINE: ${OCR_ENGINE:-rapidocr}
+      OCR_DPI: ${OCR_DPI:-200}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-60}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-200}
+      OCR_MIN_CONFIDENCE: ${OCR_MIN_CONFIDENCE:-0.75}
     ports:
       - "8080:8080"
     volumes:
