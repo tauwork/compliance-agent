@@ -1,7 +1,12 @@
 <template>
   <div class="assist">
-    <h2 class="pt">对话式合规助手</h2>
-    <p class="pdesc">政策条款级问答，答案可溯源到原文条号；不替代合规定性，复杂问题转合规部门人工确认</p>
+    <div class="ai-head">
+      <div>
+        <h2 class="pt">AI工作台</h2>
+        <p class="pdesc">政策条款级问答，答案可溯源到知识库原文；不替代合规定性，复杂问题转合规部门人工确认。</p>
+      </div>
+      <el-button @click="router.push('/eval')">评测工作台</el-button>
+    </div>
 
     <el-card shadow="never" :body-style="{ padding: '0' }" class="panel">
       <div class="layout">
@@ -102,10 +107,12 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chat, getConversations, getMessages, deleteConversation } from '../api'
 import { session } from '../session'
 
+const router = useRouter()
 const conversations = ref([])
 const messages = ref([])
 const activeId = ref(null)
@@ -311,6 +318,7 @@ watch(() => session.user?.id, () => {
 <style scoped>
 /* 高度接管视口：标题区之下整块铺满，输入框不再被挤到屏幕外 */
 .assist { max-width: 1100px; height: calc(100vh - 96px); display: flex; flex-direction: column; }
+.ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .assist .pt { margin: 0 0 4px; }
 .assist .pdesc { margin: 0 0 14px; }
 .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

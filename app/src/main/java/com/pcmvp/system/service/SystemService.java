@@ -61,7 +61,44 @@ public class SystemService {
     }
 
     public List<SysRole> roles() {
-        return roleMapper.selectList(new LambdaQueryWrapper<SysRole>().orderByAsc(SysRole::getId));
+        List<SysRole> roles = roleMapper.selectList(new LambdaQueryWrapper<SysRole>().orderByAsc(SysRole::getId));
+        for (SysRole role : roles) {
+            Long count = userMapper.selectCount(new LambdaQueryWrapper<SysUser>().eq(SysUser::getRoleId, role.getId()));
+            role.setUserCount(count == null ? 0 : count);
+        }
+        return roles;
+    }
+
+    @Transactional
+    public SysRole createRole(String code, String name, String remark) {
+        String normalized = code == null ? "" : code.trim().toLowerCase();
+        if (!normalized.matches("[a-z][a-z0-9_]{1,31}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "角色编码用小写字母开头，可含数字和下划线");
+        }
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写角色名称");
+        }
+        Long exists = roleMapper.selectCount(new LambdaQueryWrapper<SysRole>().eq(SysRole::getCode, normalized));
+        if (exists > 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "角色编码已存在");
+        SysRole role = new SysRole();
+        role.setCode(normalized);
+        role.setName(name.trim());
+        role.setRemark(remark == null ? "" : remark.trim());
+        roleMapper.insert(role);
+        role.setUserCount(0L);
+        return role;
+    }
+
+    @Transactional
+    public SysRole updateRole(Long id, String name, String remark) {
+        SysRole role = requireRole(id);
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写角色名称");
+        }
+        role.setName(name.trim());
+        role.setRemark(remark == null ? "" : remark.trim());
+        roleMapper.updateById(role);
+        return role;
     }
 
     public Map<String, Object> roleGrants(Long roleId) {
@@ -115,6 +152,7 @@ public class SystemService {
         if ("admin".equals(role.getCode())) {
             if (!keys.contains("/system/users")) keys = append(keys, "/system/users");
             if (!keys.contains("/system/roles")) keys = append(keys, "/system/roles");
+            if (!keys.contains("/system/permissions")) keys = append(keys, "/system/permissions");
         }
         menuMapper.delete(new LambdaQueryWrapper<SysRoleMenu>().eq(SysRoleMenu::getRoleId, roleId));
         for (String key : keys) {

@@ -20,6 +20,12 @@ import Roles from './views/Roles.vue'
 import ModelConfig from './views/ModelConfig.vue'
 import AuditLogs from './views/AuditLogs.vue'
 import EvalConsole from './views/EvalConsole.vue'
+import ReviewDocuments from './views/ReviewDocuments.vue'
+import ReviewRecords from './views/ReviewRecords.vue'
+import ReviewScenarios from './views/ReviewScenarios.vue'
+import Ontology from './views/Ontology.vue'
+import Permissions from './views/Permissions.vue'
+import OpenApi from './views/OpenApi.vue'
 import { loadSession } from './session'
 
 const router = createRouter({
@@ -29,15 +35,24 @@ const router = createRouter({
     { path: '/policies', component: Policies },
     { path: '/policies/:id', component: PolicyDoc },
     { path: '/rules', component: Rules },
+    { path: '/ontology', component: Ontology },
     { path: '/decompose', redirect: '/rules' },
     { path: '/precheck', component: Precheck },
     { path: '/inspection', component: Inspection },
+    { path: '/documents/formal', component: ReviewDocuments, props: { stage: 'formal' } },
+    { path: '/documents/process', component: ReviewDocuments, props: { stage: 'process' } },
+    { path: '/reviews/documents', redirect: '/documents/process' },
+    { path: '/reviews/scenarios', component: ReviewScenarios },
+    { path: '/reviews/rules', redirect: '/reviews/scenarios' },
+    { path: '/reviews/records', component: ReviewRecords },
     { path: '/risks', component: Risks },
     { path: '/tickets', component: Tickets },
     { path: '/assistant', component: Assistant },
     { path: '/usage', component: Usage },
     { path: '/system/users', component: Users },
     { path: '/system/roles', component: Roles },
+    { path: '/system/permissions', component: Permissions },
+    { path: '/system/openapi', component: OpenApi },
     { path: '/system/models', component: ModelConfig },
     { path: '/system/audit', component: AuditLogs },
     // 评测工作台是「配置/执行/报告」一体的工作区，reader/admin 都用，

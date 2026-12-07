@@ -1,5 +1,6 @@
 package com.pcmvp.system.controller;
 
+import com.pcmvp.system.OpenApiCatalog;
 import com.pcmvp.system.domain.SysRole;
 import com.pcmvp.system.domain.SysUser;
 import com.pcmvp.system.service.SystemService;
@@ -43,6 +44,21 @@ public class SystemController {
     @GetMapping("/roles")
     public List<SysRole> roles() {
         return service.roles();
+    }
+
+    @PostMapping("/roles")
+    public SysRole createRole(@RequestBody Map<String, Object> body) {
+        return service.createRole(str(body.get("code")), str(body.get("name")), str(body.get("remark")));
+    }
+
+    @PutMapping("/roles/{id}")
+    public SysRole updateRole(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        return service.updateRole(id, str(body.get("name")), str(body.get("remark")));
+    }
+
+    @GetMapping("/openapi")
+    public Object openapi() {
+        return OpenApiCatalog.ENDPOINTS;
     }
 
     @GetMapping("/roles/{id}")

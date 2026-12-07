@@ -64,30 +64,34 @@ import { session, setCurrentUser } from './session'
 
 const groups = [
   { key: 'cockpit', label: '工作台', items: [
-    { path: '/', name: '合规驾驶舱', icon: 'M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z' }
+    { path: '/', name: '合规驾驶舱', icon: 'M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z' },
+    { path: '/assistant', name: 'AI工作台', icon: 'M5 6h14v9H8l-3 3z' }
   ]},
-  { key: 'policy', label: '政策管理', items: [
-    { path: '/policies', name: '政策法规库', icon: 'M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm8 0v4h4M8 12h8M8 16h6' },
-    { path: '/rules', name: 'AI规则库', icon: 'M5 7h14M5 12h14M5 17h9' }
+  { key: 'policy', label: '政策法规', items: [
+    { path: '/policies', name: '知识库', icon: 'M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm8 0v4h4M8 12h8M8 16h6' },
+    { path: '/rules', name: '规则库', icon: 'M5 7h14M5 12h14M5 17h9' },
+    { path: '/ontology', name: '本体库', icon: 'M12 4a2 2 0 1 0 .01 0zM5 16a2 2 0 1 0 .01 0zM19 16a2 2 0 1 0 .01 0zM12 6v5M12 11 6.5 15M12 11l5.5 4' }
   ]},
-  { key: 'ops', label: '合规运行', items: [
-    { path: '/precheck', name: '前置预审', icon: 'M8 4h8v4a4 4 0 0 1-8 0zM6 20h12l-1-6H7z' },
-    { path: '/inspection', name: '全量巡检', icon: 'M12 4v2M12 18v2M4 12H6M18 12h2M6.5 6.5l1.4 1.4M16.1 16.1l1.4 1.4M17.5 6.5l-1.4 1.4M7.9 16.1l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z' },
+  { key: 'docs', label: '业务单据', items: [
+    { path: '/documents/formal', name: '正式单据', icon: 'M6 3h9l3 3v15H6zM9 11h6M9 15h6' },
+    { path: '/documents/process', name: '过程单据', icon: 'M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h3' }
+  ]},
+  { key: 'review', label: '合规审核', items: [
+    { path: '/reviews/scenarios', name: '审核场景', icon: 'M12 3 5 6v6c0 4 3 6.5 7 8 4-1.5 7-4 7-8V6z' },
+    { path: '/reviews/records', name: '审核记录', icon: 'M5 5h14v14H5zM8 9h8M8 13h5' }
+  ]},
+  { key: 'risk', label: '风险预警', items: [
     { path: '/risks', name: '风险预警', icon: 'M12 4 3 19h18zM12 10v4M12 16.5v.5' },
     { path: '/tickets', name: '整改闭环', icon: 'M8 7h11M8 12h11M8 17h11M5 7h.01M5 12h.01M5 17h.01' }
   ]},
-  { key: 'ai', label: '智能助手', items: [
-    { path: '/assistant', name: '对话助手', icon: 'M5 6h14v9H8l-3 3z' },
-    { path: '/usage', name: '用量看板', icon: 'M4 19V9M10 19V5M16 19v-6M3 20h18' }
-  ]},
-  { key: 'eval', label: '评测中心', items: [
-    { path: '/eval', name: '评测工作台', icon: 'M4 20V10M10 20V4M16 20v-7M3 21h18' }
-  ]},
   { key: 'system', label: '系统管理', items: [
     { path: '/system/users', name: '用户管理', icon: 'M8 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 20c0-3 2.7-5 6-5s6 2 6 5M16 11a3 3 0 1 0 0-6M16 13c2.8 0 5 1.6 5 4' },
-    { path: '/system/roles', name: '角色权限', icon: 'M12 3 5 6v6c0 4 3 6.5 7 8 4-1.5 7-4 7-8V6z' },
+    { path: '/system/roles', name: '角色管理', icon: 'M8 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-2.5 2.2-4 5-4s5 1.5 5 4M16 8h5M16 12h5' },
+    { path: '/system/permissions', name: '权限管理', icon: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z' },
     { path: '/system/models', name: '模型配置', icon: 'M4 7h16M4 12h16M4 17h10M17 15l3 3-3 3' },
-    { path: '/system/audit', name: '审计日志', icon: 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4' }
+    { path: '/usage', name: '词元用量', icon: 'M4 19V9M10 19V5M16 19v-6M3 20h18' },
+    { path: '/system/audit', name: '系统日志', icon: 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4' },
+    { path: '/system/openapi', name: '对外接口', icon: 'M8 8h4v4H8zM14 12h6M4 12h2M12 4v2M12 16v4' }
   ]}
 ]
 
@@ -99,7 +103,7 @@ const opened = ref(groups.map(g => g.key))
 const menuKey = ref(0)
 let openedBeforeSearch = null
 
-const active = computed(() => route.path.startsWith('/policies') ? '/policies' : route.path)
+const active = computed(() => menuOf(route.path))
 const activeName = computed(() => names[active.value] || '')
 const switchable = computed(() => session.users.filter(u => u.enabled))
 const initial = computed(() => (session.user?.displayName || '用').slice(0, 1))
@@ -116,7 +120,11 @@ const visible = computed(() => {
 })
 
 function menuOf(path) {
-  return path.startsWith('/policies') ? '/policies' : path
+  if (path.startsWith('/policies')) return '/policies'
+  if (path === '/precheck') return '/documents/process'
+  if (path === '/inspection') return '/reviews/scenarios'
+  if (path === '/eval') return '/assistant'
+  return path
 }
 function ensureMenu() {
   if (!session.ready || !session.menus.length) return

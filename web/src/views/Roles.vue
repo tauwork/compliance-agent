@@ -1,91 +1,64 @@
 <template>
   <div>
-    <h2 class="pt">角色权限</h2>
-    <p class="pdesc">菜单决定侧栏里能打开什么。知识库权限决定政策法规库里能进入哪些子库。</p>
-    <div class="wrap">
-      <aside class="roles">
-        <div v-for="r in roles" :key="r.id" class="role" :class="{ on: current?.id === r.id }" @click="pick(r)">
-          <b>{{ r.name }}</b>
-          <div class="remark">{{ r.remark }}</div>
-        </div>
-      </aside>
-      <el-card v-if="current" shadow="never" class="panel">
-        <template #header>
-          <span>{{ current.name }}</span>
-          <el-button type="primary" size="small" style="float: right" :loading="saving" @click="save">保存权限</el-button>
-        </template>
-        <h3>菜单访问权限</h3>
-        <div v-for="g in session.catalog" :key="g.name" class="block">
-          <div class="g">{{ g.name }}</div>
-          <el-checkbox v-for="item in g.items" :key="item.key" :model-value="menus.includes(item.key)"
-                       :disabled="locked(item.key)" @change="toggleMenu(item.key, $event)">{{ item.name }}</el-checkbox>
-        </div>
-        <h3>知识库访问权限</h3>
-        <div class="block">
-          <el-checkbox v-for="lib in libraries" :key="lib.id" :model-value="libraryIds.includes(lib.id)"
-                       @change="toggleLib(lib.id, $event)">{{ lib.name }}</el-checkbox>
-          <div v-if="!libraries.length" class="remark">还没有知识库</div>
-        </div>
-      </el-card>
-    </div>
+    <h2 class="pt">角色管理</h2>
+    <p class="pdesc">角色只负责身份。能看哪些菜单、能进哪些知识库，在权限管理里配置。</p>
+    <el-button type="primary" style="margin-bottom: 14px" @click="openCreate">＋ 新建角色</el-button>
+    <el-card shadow="never">
+      <el-table :data="roles" stripe>
+        <el-table-column prop="name" label="角色名称" width="160" />
+        <el-table-column prop="code" label="编码" width="140" />
+        <el-table-column prop="remark" label="说明" min-width="220" />
+        <el-table-column prop="userCount" label="用户数" width="90" />
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-dialog v-model="dlg" :title="form.id ? '编辑角色' : '新建角色'" width="440px">
+      <el-form label-width="80px">
+        <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="编码"><el-input v-model="form.code" :disabled="!!form.id" placeholder="如 auditor" /></el-form-item>
+        <el-form-item label="说明"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dlg = false">取消</el-button>
+        <el-button type="primary" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getRoleGrants, getRoles, saveRoleGrants } from '../api'
-import { loadSession, session } from '../session'
+import { createRole, getRoles, updateRole } from '../api'
 
 const roles = ref([])
-const current = ref(null)
-const menus = ref([])
-const libraryIds = ref([])
-const libraries = ref([])
-const saving = ref(false)
+const dlg = ref(false)
+const form = ref({ id: null, code: '', name: '', remark: '' })
 
-onMounted(async () => {
-  roles.value = await getRoles()
-  if (roles.value[0]) await pick(roles.value[0])
-})
-
-async function pick(role) {
-  current.value = role
-  const data = await getRoleGrants(role.id)
-  menus.value = [...data.menus]
-  libraryIds.value = [...data.libraryIds]
-  libraries.value = data.libraries || []
+onMounted(load)
+async function load() { roles.value = await getRoles() }
+function openCreate() {
+  form.value = { id: null, code: '', name: '', remark: '' }
+  dlg.value = true
 }
-function locked(key) {
-  return current.value?.code === 'admin' && (key === '/system/users' || key === '/system/roles')
-}
-function toggleMenu(key, checked) {
-  menus.value = checked ? [...menus.value, key] : menus.value.filter(k => k !== key)
-}
-function toggleLib(id, checked) {
-  libraryIds.value = checked ? [...libraryIds.value, id] : libraryIds.value.filter(k => k !== id)
+function openEdit(row) {
+  form.value = { id: row.id, code: row.code, name: row.name, remark: row.remark || '' }
+  dlg.value = true
 }
 async function save() {
-  saving.value = true
   try {
-    await saveRoleGrants(current.value.id, { menus: menus.value, libraryIds: libraryIds.value })
-    if (session.user?.roleId === current.value.id) await loadSession()
-    ElMessage.success('权限已保存')
+    if (form.value.id) await updateRole(form.value.id, { name: form.value.name, remark: form.value.remark })
+    else await createRole(form.value)
+    dlg.value = false
+    await load()
+    ElMessage.success('已保存')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '保存失败')
-  } finally { saving.value = false }
+  }
 }
 </script>
-
-<style scoped>
-.wrap { display: flex; gap: 14px; align-items: flex-start; }
-.roles { width: 220px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
-.role { padding: 10px 12px; border-radius: 8px; cursor: pointer; }
-.role.on { background: #eef3f8; }
-.remark { color: #8b99ad; font-size: 12px; margin-top: 4px; }
-.panel { flex: 1; min-width: 0; }
-h3 { margin: 8px 0 10px; font-size: 14px; }
-.block { margin-bottom: 14px; }
-.g { color: #6d7d92; font-size: 12px; margin-bottom: 6px; }
-.block .el-checkbox { margin-right: 16px; }
-</style>

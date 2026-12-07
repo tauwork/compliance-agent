@@ -2,7 +2,7 @@
   <div class="usage">
     <div class="head">
       <div class="head-text">
-        <h2 class="pt">用量看板</h2>
+        <h2 class="pt">词元用量</h2>
         <p class="pdesc">{{ note }}</p>
       </div>
       <div class="filters">

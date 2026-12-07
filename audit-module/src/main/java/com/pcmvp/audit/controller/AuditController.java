@@ -1,13 +1,19 @@
 package com.pcmvp.audit.controller;
 
 import com.pcmvp.audit.domain.Declaration;
+import com.pcmvp.audit.domain.InspectionRun;
 import com.pcmvp.audit.domain.PrecheckOpinion;
+import com.pcmvp.audit.review.DocumentReviewSink;
 import com.pcmvp.audit.service.AuditLogQueryService;
 import com.pcmvp.audit.service.HashChainService;
 import com.pcmvp.audit.service.PrecheckService;
 import com.pcmvp.audit.service.RiskEventService;
 import com.pcmvp.audit.service.StatsService;
 import com.pcmvp.audit.domain.RiskEvent;
+import com.pcmvp.rule.model.RuleHit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,19 +25,23 @@ import java.util.Map;
 @RestController
 public class AuditController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuditController.class);
+
     private final PrecheckService precheckService;
     private final RiskEventService riskEventService;
     private final StatsService statsService;
     private final HashChainService chainService;
     private final AuditLogQueryService auditLogQueryService;
     private final com.pcmvp.audit.service.InspectionService inspectionService;
+    private final ObjectProvider<DocumentReviewSink> reviewSink;
 
     public AuditController(PrecheckService precheckService, RiskEventService riskEventService,
                            StatsService statsService, HashChainService chainService,
                            AuditLogQueryService auditLogQueryService,
                            com.pcmvp.audit.service.GuaranteePrecheckService guaranteePrecheckService,
                            com.pcmvp.audit.service.LeasePrecheckService leasePrecheckService,
-                           com.pcmvp.audit.service.InspectionService inspectionService) {
+                           com.pcmvp.audit.service.InspectionService inspectionService,
+                           ObjectProvider<DocumentReviewSink> reviewSink) {
         this.precheckService = precheckService;
         this.riskEventService = riskEventService;
         this.statsService = statsService;
@@ -40,12 +50,16 @@ public class AuditController {
         this.guaranteePrecheckService = guaranteePrecheckService;
         this.leasePrecheckService = leasePrecheckService;
         this.inspectionService = inspectionService;
+        this.reviewSink = reviewSink;
     }
 
     /** 提交资产处置申报单并同步预审（返回申报单+意见单+命中明细） */
     @PostMapping("/api/precheck")
     public Map<String, Object> submit(@RequestBody Declaration d) {
-        return precheckService.submit(d);
+        Map<String, Object> out = precheckService.submit(d);
+        recordPrecheck(out, "asset", d.getAssetName(),
+                "资产处置申报。处置方式：" + text(d.getDisposalMode()) + "；决议文号：" + text(d.getResolutionNo()));
+        return out;
     }
 
     // ============ 场景A：对外担保 ============
@@ -55,7 +69,10 @@ public class AuditController {
 
     @PostMapping("/api/precheck/guarantee")
     public Map<String, Object> submitGuarantee(@RequestBody com.pcmvp.audit.domain.GuaranteeDeclaration d) {
-        return guaranteePrecheckService.submit(d);
+        Map<String, Object> out = guaranteePrecheckService.submit(d);
+        recordPrecheck(out, "guarantee", d.getGuaranteeee(),
+                "对外担保申报。担保人：" + text(d.getGuarantor()) + "；被担保人：" + text(d.getGuaranteeee()));
+        return out;
     }
 
     @GetMapping("/api/precheck/guarantee/{declarationId}/opinion")
@@ -72,7 +89,10 @@ public class AuditController {
 
     @PostMapping("/api/precheck/lease")
     public Map<String, Object> submitLease(@RequestBody com.pcmvp.audit.domain.LeaseDeclaration d) {
-        return leasePrecheckService.submit(d);
+        Map<String, Object> out = leasePrecheckService.submit(d);
+        recordPrecheck(out, "lease", d.getAssetName(),
+                "资产租赁申报。计价方式：" + text(d.getPricingMode()) + "；租期（月）：" + (d.getLeaseTermMonths() == null ? "未填" : d.getLeaseTermMonths()));
+        return out;
     }
 
     @GetMapping("/api/precheck/lease/{declarationId}/opinion")
@@ -133,7 +153,9 @@ public class AuditController {
     /** 全量巡检：扫描已入库申报。scenario=all/asset/guarantee/lease */
     @PostMapping("/api/inspections")
     public Map<String, Object> inspect(@RequestParam(defaultValue = "all") String scenario) {
-        return inspectionService.run(scenario);
+        Map<String, Object> out = inspectionService.run(scenario);
+        recordStockScan(out);
+        return out;
     }
 
     @GetMapping("/api/inspections")
@@ -169,5 +191,82 @@ public class AuditController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return auditLogQueryService.page(bizType, action, entityRef, keyword, from, to, page, size);
+    }
+
+    private void recordPrecheck(Map<String, Object> out, String scenario, String name, String reviewText) {
+        try {
+            DocumentReviewSink sink = reviewSink.getIfAvailable();
+            if (sink == null || out == null) return;
+            Object opinion = out.get("opinion");
+            if (!(opinion instanceof PrecheckOpinion op) || op.getId() == null) return;
+            Object decl = out.get("declaration");
+            String declNo = declNoOf(decl);
+            if (declNo == null) return;
+            sink.record("precheck", declNo, name, scenario, reviewText, op.getResult(),
+                    summarize(out.get("hits")), "precheck:" + scenario + ":" + op.getId());
+        } catch (RuntimeException ex) {
+            log.warn("预审写入审核记录失败: {}", ex.getMessage());
+        }
+    }
+
+    private void recordStockScan(Map<String, Object> out) {
+        try {
+            DocumentReviewSink sink = reviewSink.getIfAvailable();
+            if (sink == null || out == null) return;
+            Object runObj = out.get("run");
+            if (!(runObj instanceof InspectionRun run) || run.getId() == null) return;
+            Object findings = out.get("findings");
+            if (!(findings instanceof List<?> list)) return;
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> finding)) continue;
+                String declNo = text(finding.get("declNo"));
+                if ("未填".equals(declNo)) continue;
+                String subject = text(finding.get("subject"));
+                String scenario = text(finding.get("scenario"));
+                sink.record("stock_scan", declNo, "未填".equals(subject) ? declNo : subject, scenario,
+                        "存量扫描。对象：" + subject,
+                        text(finding.get("result")),
+                        summarize(finding.get("hits")),
+                        "stock:" + run.getId() + ":" + scenario + ":" + declNo);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("存量扫描写入审核记录失败: {}", ex.getMessage());
+        }
+    }
+
+    private static String declNoOf(Object decl) {
+        if (decl instanceof Declaration d) return d.getDeclNo();
+        if (decl instanceof com.pcmvp.audit.domain.GuaranteeDeclaration d) return d.getDeclNo();
+        if (decl instanceof com.pcmvp.audit.domain.LeaseDeclaration d) return d.getDeclNo();
+        return null;
+    }
+
+    private static String summarize(Object hits) {
+        if (!(hits instanceof List<?> list) || list.isEmpty()) return "未命中规则";
+        StringBuilder sb = new StringBuilder("命中 ").append(list.size()).append(" 条");
+        int shown = 0;
+        for (Object item : list) {
+            if (shown >= 5) break;
+            String code = null;
+            String severity = null;
+            if (item instanceof RuleHit hit) {
+                code = hit.getCode();
+                severity = hit.getSeverity();
+            } else if (item instanceof Map<?, ?> map) {
+                code = map.get("code") == null ? null : String.valueOf(map.get("code"));
+                severity = map.get("severity") == null ? null : String.valueOf(map.get("severity"));
+            }
+            if (code == null || code.isBlank()) continue;
+            sb.append("；").append(code);
+            if (severity != null && !severity.isBlank()) sb.append(" ").append(severity);
+            shown++;
+        }
+        return sb.toString();
+    }
+
+    private static String text(Object value) {
+        if (value == null) return "未填";
+        String s = String.valueOf(value).trim();
+        return s.isEmpty() ? "未填" : s;
     }
 }

@@ -10,24 +10,30 @@ public final class SystemCatalog {
     public record Group(String name, List<Item> items) {}
 
     public static final List<Group> GROUPS = List.of(
-            new Group("工作台", List.of(new Item("/", "合规驾驶舱"))),
-            new Group("政策管理", List.of(
-                    new Item("/policies", "政策法规库"),
-                    new Item("/rules", "AI规则库"))),
-            new Group("合规运行", List.of(
-                    new Item("/precheck", "前置预审"),
-                    new Item("/inspection", "全量巡检"),
+            new Group("工作台", List.of(
+                    new Item("/", "合规驾驶舱"),
+                    new Item("/assistant", "AI工作台"))),
+            new Group("政策法规", List.of(
+                    new Item("/policies", "知识库"),
+                    new Item("/rules", "规则库"),
+                    new Item("/ontology", "本体库"))),
+            new Group("业务单据", List.of(
+                    new Item("/documents/formal", "正式单据"),
+                    new Item("/documents/process", "过程单据"))),
+            new Group("合规审核", List.of(
+                    new Item("/reviews/scenarios", "审核场景"),
+                    new Item("/reviews/records", "审核记录"))),
+            new Group("风险预警", List.of(
                     new Item("/risks", "风险预警"),
                     new Item("/tickets", "整改闭环"))),
-            new Group("智能助手", List.of(
-                    new Item("/assistant", "对话助手"),
-                    new Item("/usage", "用量看板"))),
-            new Group("评测中心", List.of(new Item("/eval", "评测工作台"))),
             new Group("系统管理", List.of(
                     new Item("/system/users", "用户管理"),
-                    new Item("/system/roles", "角色权限"),
+                    new Item("/system/roles", "角色管理"),
+                    new Item("/system/permissions", "权限管理"),
                     new Item("/system/models", "模型配置"),
-                    new Item("/system/audit", "审计日志")))
+                    new Item("/usage", "词元用量"),
+                    new Item("/system/audit", "系统日志"),
+                    new Item("/system/openapi", "对外接口")))
     );
 
     public static final List<String> KEYS = GROUPS.stream().flatMap(g -> g.items().stream()).map(Item::key).toList();

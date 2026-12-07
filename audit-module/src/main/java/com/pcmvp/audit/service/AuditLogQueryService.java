@@ -41,9 +41,10 @@ public class AuditLogQueryService {
         q.le(to != null, AuditLog::getTs, to);
         // 关键字只搜 payload：想按标题/原因找强制入库记录时最常用
         q.like(hasText(keyword), AuditLog::getPayload, trim(keyword));
-        q.orderByDesc(AuditLog::getId);
 
         long total = mapper.selectCount(q);
+        // PostgreSQL 不允许在 COUNT(*) 上按未分组列排序，排序只加在列表查询上。
+        q.orderByDesc(AuditLog::getId);
         q.last("LIMIT " + s + " OFFSET " + ((long) (p - 1) * s));
         List<Map<String, Object>> items = new ArrayList<>();
         for (AuditLog row : mapper.selectList(q)) {

@@ -1,0 +1,146 @@
+package com.pcmvp.review.controller;
+
+import com.pcmvp.review.domain.BizDocumentFile;
+import com.pcmvp.review.service.DocumentReviewService;
+import com.pcmvp.review.service.ReviewScenarioService;
+import org.springframework.core.io.PathResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/review")
+public class DocumentReviewController {
+
+    private final DocumentReviewService reviews;
+    private final ReviewScenarioService scenarios;
+
+    public DocumentReviewController(DocumentReviewService reviews, ReviewScenarioService scenarios) {
+        this.reviews = reviews;
+        this.scenarios = scenarios;
+    }
+
+    @GetMapping("/documents")
+    public Object documents(@RequestParam(required = false) String stage) {
+        return reviews.listDocuments(stage);
+    }
+
+    @PostMapping("/documents")
+    public Object create(@RequestBody Map<String, Object> body) {
+        return reviews.create(text(body, "name"), text(body, "reviewText"), text(body, "scenario"), text(body, "stage"));
+    }
+
+    @PostMapping("/documents/{id}/formal")
+    public Object promote(@PathVariable long id) {
+        return reviews.promote(id);
+    }
+
+    @GetMapping("/scenarios")
+    public Object scenarios() {
+        return scenarios.overview();
+    }
+
+    @PostMapping("/scenarios")
+    public Object createScenario(@RequestBody Map<String, Object> body) {
+        return scenarios.create(text(body, "name"), text(body, "docType"), text(body, "remark"),
+                longs(body.get("libraryIds")), longs(body.get("ruleIds")));
+    }
+
+    @PutMapping("/scenarios/{id}")
+    public Object updateScenario(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        return scenarios.update(id, text(body, "name"), text(body, "docType"), text(body, "remark"),
+                longs(body.get("libraryIds")), longs(body.get("ruleIds")));
+    }
+
+    @DeleteMapping("/scenarios/{id}")
+    public void deleteScenario(@PathVariable long id) {
+        scenarios.delete(id);
+    }
+
+    @GetMapping("/documents/{id}")
+    public Object detail(@PathVariable long id) {
+        return reviews.detail(id);
+    }
+
+    @PutMapping("/documents/{id}")
+    public Object update(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        return reviews.update(id, text(body, "name"), text(body, "reviewText"));
+    }
+
+    @PostMapping("/documents/{id}/files")
+    public Object upload(@PathVariable long id, @RequestParam("file") MultipartFile file) {
+        return reviews.addFile(id, file);
+    }
+
+    @GetMapping("/documents/{id}/files/{fileId}")
+    public ResponseEntity<PathResource> download(@PathVariable long id, @PathVariable long fileId) {
+        BizDocumentFile row = reviews.fileOf(id, fileId);
+        PathResource resource = new PathResource(reviews.filePath(row));
+        MediaType type = MediaType.APPLICATION_OCTET_STREAM;
+        if (row.getContentType() != null && !row.getContentType().isBlank()) {
+            try {
+                type = MediaType.parseMediaType(row.getContentType());
+            } catch (Exception ignored) {
+                type = MediaType.APPLICATION_OCTET_STREAM;
+            }
+        }
+        return ResponseEntity.ok()
+                .contentType(type)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(row.getFileName(), StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
+                .body(resource);
+    }
+
+    @DeleteMapping("/documents/{id}/files/{fileId}")
+    public void deleteFile(@PathVariable long id, @PathVariable long fileId) {
+        reviews.deleteFile(id, fileId);
+    }
+
+    @PostMapping("/documents/{id}/records")
+    public Object record(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        return reviews.addManualRecord(id, text(body, "result"), text(body, "summary"));
+    }
+
+    @GetMapping("/records")
+    public Object records(@RequestParam(required = false) String type) {
+        return reviews.listRecords(type);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException ex) {
+        return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+    }
+
+    private static String text(Map<String, Object> body, String key) {
+        Object value = body == null ? null : body.get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static List<Long> longs(Object raw) {
+        if (!(raw instanceof List<?> list)) return List.of();
+        List<Long> out = new java.util.ArrayList<>();
+        for (Object value : list) {
+            if (value == null || String.valueOf(value).isBlank()) continue;
+            out.add(Long.valueOf(String.valueOf(value)));
+        }
+        return out;
+    }
+}

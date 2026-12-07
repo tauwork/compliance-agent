@@ -16,7 +16,7 @@
     </aside>
 
     <div class="main">
-      <h2 class="pt">政策法规库</h2>
+      <h2 class="pt">知识库</h2>
       <p class="pdesc">{{ currentLabel }}。失效日期早于今天的归入过期政策，未填失效日期的长期有效。</p>
       <div class="bar">
         <el-radio-group v-model="validity" @change="loadPolicies">

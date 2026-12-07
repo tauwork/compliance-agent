@@ -1,6 +1,6 @@
 <template>
   <div>
-    <h2 class="pt">AI规则库</h2>
+    <h2 class="pt">规则库</h2>
     <p class="pdesc">预审和巡检共用这里的规则。内置规则已发布即可生效；政策拆解产出的草稿以 D- 编号入库，发布后才参与判定。</p>
 
     <el-row :gutter="12">

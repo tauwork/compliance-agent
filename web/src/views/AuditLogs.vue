@@ -1,6 +1,6 @@
 <template>
   <div class="audit">
-    <h2 class="pt">审计日志</h2>
+    <h2 class="pt">系统日志</h2>
     <p class="pdesc">哈希链只追加、不修改。这里按时间倒序展示业务事实快照，批准强制入库的原因也记录在此。</p>
 
     <el-card shadow="never" class="filters">
