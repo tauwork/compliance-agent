@@ -92,6 +92,11 @@ services:
       OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-60}
       OCR_MAX_PAGES: ${OCR_MAX_PAGES:-200}
       OCR_MIN_CONFIDENCE: ${OCR_MIN_CONFIDENCE:-0.75}
+      # 旧版 .doc/.rtf：由 app 镜像内置的 LibreOffice 转换，宿主机无需安装。
+      # 并发默认 1，避免多个 soffice 冷启动把容器内存打满。
+      INGEST_SOFFICE_PATH: ${INGEST_SOFFICE_PATH:-/usr/bin/soffice}
+      INGEST_DOC_CONVERT_TIMEOUT_SECONDS: ${INGEST_DOC_CONVERT_TIMEOUT_SECONDS:-60}
+      INGEST_DOC_CONVERT_CONCURRENCY: ${INGEST_DOC_CONVERT_CONCURRENCY:-1}
     ports:
       - "8080:8080"
     volumes:

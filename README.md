@@ -46,6 +46,12 @@ docker compose --profile search up -d embed rerank
 > PP-OCR 模型打进镜像（约数分钟、镜像约 1GB）。本地验证：`curl http://127.0.0.1:8091/health`。
 > 详见 `deploy/ocr/README.md`；不需要扫描件识别时设 `OCR_ENABLED=false`。
 
+> 旧版 Word（`.doc`）与 RTF 由 `app` 镜像内置的 LibreOffice headless 转换，宿主机和开发机
+> **无需安装 LibreOffice**。首次转换会初始化临时 profile，单文件约 1~5 秒；并发默认 1，
+> 可用 `INGEST_DOC_CONVERT_CONCURRENCY` 调整。代价是 `app` 镜像会增大约 0.8~1GB
+> （LibreOffice + 中文字体）。非 Docker 本地运行后端时，`.doc` 上传会提示未找到 `soffice`，
+> 这是预期行为——请用 Docker 验证该路径。
+
 > 只保留 PostgreSQL；历史 MySQL 迁移在 `db/archive/mysql/`，不参与运行。
 > 干净数据快照是 `db/seed/clean-eval.dump`，只用于开发/演示，不导入生产。
 > `scripts/demo-seed.sh` 是额外的演示剧本数据，不是评测库初始化的必需步骤。

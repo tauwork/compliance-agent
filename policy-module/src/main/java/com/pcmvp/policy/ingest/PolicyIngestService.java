@@ -892,13 +892,18 @@ public class PolicyIngestService {
     }
 
     private void rejectUnsupported(FileKind kind) {
+        if (kind == FileKind.ENCRYPTED) {
+            throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "不支持加密文档，请取消密码后另存为 .docx 再上传");
+        }
         if (kind == FileKind.LEGACY_DOC) {
             throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
-                    "不支持老式 .doc（二进制格式），请在 Word 中另存为 .docx 后再上传");
+                    "不支持或无法识别该二进制 Office 格式（可能是 .xls / .ppt 或损坏文件），"
+                            + "请另存为 .docx 或 .pdf 后上传");
         }
         if (kind == FileKind.UNKNOWN) {
             throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
-                    "无法识别的文件格式，当前支持带文本层的 .pdf / .docx / .md / .txt；"
+                    "无法识别的文件格式，当前支持带文本层的 .pdf / .docx / .doc / .rtf / .md / .txt；"
                             + "扫描件与图片暂不支持，请把正文复制后用「粘贴全文」录入");
         }
     }

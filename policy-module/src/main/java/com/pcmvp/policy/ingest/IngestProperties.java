@@ -14,6 +14,18 @@ public class IngestProperties {
     /** 单文件上限，默认 50MB */
     private long maxFileSizeBytes = 50L * 1024 * 1024;
 
+    /** 老式 .doc/.rtf 转换用的 LibreOffice 可执行文件；容器内默认走 PATH */
+    private String sofficePath = "soffice";
+
+    /** 单次 LibreOffice 转换硬超时（秒） */
+    private int docConvertTimeoutSeconds = 60;
+
+    /** 同时允许多少个转换进程。LibreOffice 冷启动吃内存，默认串行 */
+    private int docConvertConcurrency = 1;
+
+    /** 转换临时目录；留空用系统临时目录 */
+    private String docConvertTempDir = "";
+
     /** PDF 页数上限，防大文件把堆打满 */
     private int pdfMaxPages = 500;
 
@@ -49,6 +61,38 @@ public class IngestProperties {
 
     public void setMaxFileSizeBytes(long maxFileSizeBytes) {
         this.maxFileSizeBytes = maxFileSizeBytes;
+    }
+
+    public String getSofficePath() {
+        return sofficePath;
+    }
+
+    public void setSofficePath(String sofficePath) {
+        this.sofficePath = sofficePath;
+    }
+
+    public int getDocConvertTimeoutSeconds() {
+        return docConvertTimeoutSeconds;
+    }
+
+    public void setDocConvertTimeoutSeconds(int docConvertTimeoutSeconds) {
+        this.docConvertTimeoutSeconds = docConvertTimeoutSeconds;
+    }
+
+    public int getDocConvertConcurrency() {
+        return docConvertConcurrency;
+    }
+
+    public void setDocConvertConcurrency(int docConvertConcurrency) {
+        this.docConvertConcurrency = docConvertConcurrency;
+    }
+
+    public String getDocConvertTempDir() {
+        return docConvertTempDir;
+    }
+
+    public void setDocConvertTempDir(String docConvertTempDir) {
+        this.docConvertTempDir = docConvertTempDir;
     }
 
     public int getPdfMaxPages() {

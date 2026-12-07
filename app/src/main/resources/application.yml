@@ -71,6 +71,12 @@ app:
   ingest:
     # 政策多格式摄取。默认值在 IngestProperties 里，这里只列需要运维改的项
     storage-path: ${INGEST_STORAGE_PATH:policy-files}
+    # 老式 .doc/.rtf：容器内 LibreOffice headless 转 .docx 后复用 docx 解析。
+    # 本机不装 LibreOffice 也能启动；只有上传 .doc 时才会明确报「未找到 soffice」。
+    soffice-path: ${INGEST_SOFFICE_PATH:soffice}
+    doc-convert-timeout-seconds: ${INGEST_DOC_CONVERT_TIMEOUT_SECONDS:60}
+    doc-convert-concurrency: ${INGEST_DOC_CONVERT_CONCURRENCY:1}
+    doc-convert-temp-dir: ${INGEST_DOC_CONVERT_TEMP_DIR:}
     # OCR 异步识别：默认关闭。配置 endpoint 且 enabled=true 后，扫描件与图片才会入队；
     # 未配置时扫描件会被明确拒绝，而不是"入库一份缺页的正文"
     ocr:

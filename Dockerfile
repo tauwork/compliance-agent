@@ -19,6 +19,12 @@ RUN --mount=type=cache,target=/root/.m2/repository \
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
+# 旧版 Word（.doc/.rtf）转换：容器内自带 LibreOffice + 中文字体。
+# 只装 writer，且不装推荐包，避免把整套办公套件塞进镜像；宿主机无需安装。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libreoffice-writer fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+ENV INGEST_SOFFICE_PATH=/usr/bin/soffice
 COPY --from=build /build/app/target/app-1.0.0-M1.jar app.jar
 # 日志同时写 stdout（docker logs 可采集）与 /app/logs；需要持久化时挂载该目录
 ENV LOG_PATH=/app/logs

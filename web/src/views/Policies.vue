@@ -53,10 +53,10 @@
         <el-tabs v-model="mode">
           <el-tab-pane label="上传文件" name="file">
             <el-upload drag :auto-upload="false" :limit="1" :file-list="fileList"
-                       accept=".pdf,.docx,.md,.txt"
+                       accept=".pdf,.docx,.doc,.rtf,.md,.txt"
                        :on-change="onPick" :on-remove="onRemove" :on-exceed="onExceed">
-              <div class="up-t">把 PDF / Word / md / txt 拖到这里，或点击选择</div>
-              <div class="up-d">支持带文本层的 PDF、.docx、.md、.txt。扫描件、扫描图片及含扫描页的 PDF 暂不支持，请把正文复制后用「粘贴全文」录入。单个文件 ≤ 50MB。</div>
+              <div class="up-t">把 PDF / Word / RTF / md / txt 拖到这里，或点击选择</div>
+              <div class="up-d">支持带文本层的 PDF、.docx、旧版 .doc、.rtf、.md、.txt。旧版 .doc 会在服务器内转换，复杂排版请校对。扫描件、扫描图片及含扫描页的 PDF 暂不支持，请把正文复制后用「粘贴全文」录入。单个文件 ≤ 50MB。</div>
             </el-upload>
           </el-tab-pane>
           <el-tab-pane label="粘贴全文" name="paste">

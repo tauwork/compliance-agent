@@ -151,7 +151,7 @@ function chunkLabel(c) {
   return c.heading
 }
 
-const SOURCE_LABEL = { paste: '粘贴全文', pdf: 'PDF', docx: 'Word', md: 'Markdown', txt: '文本', image: '图片', ocr: 'OCR' }
+const SOURCE_LABEL = { paste: '粘贴全文', pdf: 'PDF', docx: 'Word', doc: 'Word 97-2003', rtf: 'RTF', md: 'Markdown', txt: '文本', image: '图片', ocr: 'OCR' }
 
 const sourceHint = ref('正在读取源文件')
 

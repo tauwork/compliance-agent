@@ -1,7 +1,9 @@
 package com.pcmvp.policy.ingest;
 
+import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
 import java.util.Locale;
 
 /**
@@ -15,6 +17,8 @@ public class FileTypeDetector {
     private static final byte[] ZIP = {0x50, 0x4B, 0x03, 0x04};
     private static final byte[] ZIP_EMPTY = {0x50, 0x4B, 0x05, 0x06};
     private static final byte[] OLE2 = {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0};
+    /** RTF 文件头：{\rtf1 ... */
+    private static final byte[] RTF = {'{', '\\', 'r', 't', 'f'};
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G'};
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
     private static final byte[] GIF = {'G', 'I', 'F', '8'};
@@ -34,8 +38,11 @@ public class FileTypeDetector {
             // 只有 OOXML 的 docx 才是我们认的压缩包；其余 zip 一律拒绝，避免解压炸弹与误判
             return name.endsWith(".docx") ? FileKind.DOCX : FileKind.UNKNOWN;
         }
+        if (startsWith(bytes, RTF)) {
+            return FileKind.RTF;
+        }
         if (startsWith(bytes, OLE2)) {
-            return FileKind.LEGACY_DOC;
+            return detectOle2(bytes);
         }
         if (startsWith(bytes, PNG) || startsWith(bytes, JPEG) || startsWith(bytes, GIF)
                 || startsWith(bytes, BMP) || startsWith(bytes, TIFF_LE) || startsWith(bytes, TIFF_BE)
@@ -53,6 +60,26 @@ public class FileTypeDetector {
             return FileKind.MD;
         }
         return FileKind.TXT;
+    }
+
+    /**
+     * OLE2 只是一个容器：Word 97-2003、加密 OOXML、xls/ppt 都长这样。
+     * 必须看内部流名才能分流，否则加密 docx 会被当成老式 .doc 去解析。
+     */
+    private FileKind detectOle2(byte[] bytes) {
+        try (POIFSFileSystem poifs = new POIFSFileSystem(new ByteArrayInputStream(bytes))) {
+            var root = poifs.getRoot();
+            if (root.hasEntryCaseInsensitive("EncryptionInfo")
+                    || root.hasEntryCaseInsensitive("EncryptedPackage")) {
+                return FileKind.ENCRYPTED;
+            }
+            if (root.hasEntryCaseInsensitive("WordDocument")) {
+                return FileKind.DOC;
+            }
+        } catch (Exception e) {
+            // 损坏的 OLE2 不在这里抛：交给上层按不支持格式提示，避免 500
+        }
+        return FileKind.LEGACY_DOC;
     }
 
     private boolean isWebp(byte[] b) {
