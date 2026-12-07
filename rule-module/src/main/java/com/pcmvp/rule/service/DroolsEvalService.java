@@ -11,8 +11,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 规则评估服务：对规则DSL（JSON条件数组，全部AND）做进程内确定性解释执行。
@@ -38,23 +41,6 @@ public class DroolsEvalService {
         this.ruleMapper = ruleMapper;
     }
 
-    private List<Rule> effectiveRules() {
-        return ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
-                .eq(Rule::getStatus, "published")
-                .eq(Rule::getEnabled, true));
-    }
-
-    /** 场景过滤：仅评估该场景的已发布规则（null=全部场景，遗留接口兼容） */
-    private List<Rule> effectiveRules(String scenario) {
-        if (scenario == null || scenario.isBlank()) {
-            return effectiveRules();
-        }
-        return ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
-                .eq(Rule::getStatus, "published")
-                .eq(Rule::getEnabled, true)
-                .eq(Rule::getScenario, scenario));
-    }
-
     /** 兼容既有热更新语义：规则库变更后无需失效缓存（每次评估实时读库+解释执行） */
     public void invalidate() {
         // no-op：内置解释器无编译缓存
@@ -67,12 +53,32 @@ public class DroolsEvalService {
 
     /** 对一批事实执行指定场景的已发布规则（场景隔离） */
     public List<RuleHit> eval(List<Map<String, Object>> facts, String scenario) {
+        return evalRules(facts, selectRules(scenario, null));
+    }
+
+    /**
+     * 已发布且启用的规则。setIds 非空时再限在这些规则集内，并仍按业务类型隔离。
+     */
+    public List<Rule> selectRules(String scenario, Collection<Long> setIds) {
+        LambdaQueryWrapper<Rule> query = new LambdaQueryWrapper<Rule>()
+                .eq(Rule::getStatus, "published")
+                .eq(Rule::getEnabled, true);
+        if (scenario != null && !scenario.isBlank()) {
+            query.eq(Rule::getScenario, scenario);
+        }
+        if (setIds != null && !setIds.isEmpty()) {
+            query.in(Rule::getSetId, setIds);
+        }
+        return ruleMapper.selectList(query);
+    }
+
+    public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules) {
         long start = System.currentTimeMillis();
         List<RuleHit> hits = new ArrayList<>();
-        if (facts == null || facts.isEmpty()) {
+        if (facts == null || facts.isEmpty() || rules == null || rules.isEmpty()) {
             return hits;
         }
-        List<Rule> rules = effectiveRules(scenario);
+        String scenario = rules.get(0).getScenario();
         for (Rule r : rules) {
             List<Map<String, Object>> conds;
             try {
@@ -100,6 +106,34 @@ public class DroolsEvalService {
             }
         }
         return !conds.isEmpty();
+    }
+
+    /** 规则条件要用、事实里却没有的字段。空串算有值。 */
+    public List<String> missingFields(Rule rule, Map<String, Object> fact) {
+        Set<String> missing = new LinkedHashSet<>();
+        if (rule == null || rule.getDsl() == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> conds;
+        try {
+            conds = om.readValue(rule.getDsl(), new TypeReference<List<Map<String, Object>>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
+        for (Map<String, Object> c : conds) {
+            String field = String.valueOf(c.get("field"));
+            if (absent(fact, field)) {
+                missing.add(field);
+            }
+            if ("lt_field".equals(String.valueOf(c.get("op"))) && absent(fact, String.valueOf(c.get("value")))) {
+                missing.add(String.valueOf(c.get("value")));
+            }
+        }
+        return List.copyOf(missing);
+    }
+
+    private static boolean absent(Map<String, Object> fact, String field) {
+        return fact == null || !fact.containsKey(field) || fact.get(field) == null;
     }
 
     private boolean matchOne(Map<String, Object> c, Map<String, Object> fact) {

@@ -30,10 +30,43 @@ public class DocumentReviewController {
 
     private final DocumentReviewService reviews;
     private final ReviewScenarioService scenarios;
+    private final com.pcmvp.review.service.DocumentCatalogService catalog;
+    private final com.pcmvp.review.service.DocumentAuditService audits;
 
-    public DocumentReviewController(DocumentReviewService reviews, ReviewScenarioService scenarios) {
+    public DocumentReviewController(DocumentReviewService reviews, ReviewScenarioService scenarios,
+                                    com.pcmvp.review.service.DocumentCatalogService catalog,
+                                    com.pcmvp.review.service.DocumentAuditService audits) {
         this.reviews = reviews;
         this.scenarios = scenarios;
+        this.catalog = catalog;
+        this.audits = audits;
+    }
+
+    @GetMapping("/documents/tree")
+    public Object documentTree(@RequestParam(required = false) String stage) {
+        return catalog.tree(stage);
+    }
+
+    @PostMapping("/documents/categories")
+    public Object createDocumentCategory(@RequestBody Map<String, String> body) {
+        return catalog.createCategory(body.get("name"));
+    }
+
+    @PutMapping("/documents/categories/{id}")
+    public Object renameDocumentCategory(@PathVariable long id, @RequestBody Map<String, String> body) {
+        return catalog.renameCategory(id, body.get("name"));
+    }
+
+    @DeleteMapping("/documents/categories/{id}")
+    public void deleteDocumentCategory(@PathVariable long id) {
+        catalog.deleteCategory(id);
+    }
+
+    @PostMapping("/documents/libraries")
+    public Object createDocumentLibrary(@RequestBody Map<String, Object> body) {
+        Object categoryId = body.get("categoryId");
+        Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
+        return catalog.createLibrary(id, text(body, "name"), text(body, "description"));
     }
 
     @GetMapping("/documents")
@@ -43,7 +76,8 @@ public class DocumentReviewController {
 
     @PostMapping("/documents")
     public Object create(@RequestBody Map<String, Object> body) {
-        return reviews.create(text(body, "name"), text(body, "reviewText"), text(body, "scenario"), text(body, "stage"));
+        return reviews.create(text(body, "name"), text(body, "reviewText"), text(body, "scenario"),
+                text(body, "stage"), longOrNull(body.get("libraryId")));
     }
 
     @PostMapping("/documents/{id}/formal")
@@ -58,14 +92,16 @@ public class DocumentReviewController {
 
     @PostMapping("/scenarios")
     public Object createScenario(@RequestBody Map<String, Object> body) {
-        return scenarios.create(text(body, "name"), text(body, "docType"), text(body, "remark"),
-                longs(body.get("libraryIds")), longs(body.get("ruleIds")));
+        return scenarios.create(text(body, "name"), text(body, "remark"),
+                longs(body.get("documentLibraryIds")), longs(body.get("libraryIds")),
+                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")));
     }
 
     @PutMapping("/scenarios/{id}")
     public Object updateScenario(@PathVariable long id, @RequestBody Map<String, Object> body) {
-        return scenarios.update(id, text(body, "name"), text(body, "docType"), text(body, "remark"),
-                longs(body.get("libraryIds")), longs(body.get("ruleIds")));
+        return scenarios.update(id, text(body, "name"), text(body, "remark"),
+                longs(body.get("documentLibraryIds")), longs(body.get("libraryIds")),
+                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")));
     }
 
     @DeleteMapping("/scenarios/{id}")
@@ -114,6 +150,11 @@ public class DocumentReviewController {
         reviews.deleteFile(id, fileId);
     }
 
+    @PostMapping("/documents/{id}/audit")
+    public Object audit(@PathVariable long id) {
+        return audits.audit(id);
+    }
+
     @PostMapping("/documents/{id}/records")
     public Object record(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return reviews.addManualRecord(id, text(body, "result"), text(body, "summary"));
@@ -142,5 +183,10 @@ public class DocumentReviewController {
             out.add(Long.valueOf(String.valueOf(value)));
         }
         return out;
+    }
+
+    private static Long longOrNull(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) return null;
+        return Long.valueOf(String.valueOf(value));
     }
 }

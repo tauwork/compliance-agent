@@ -2,18 +2,15 @@ package com.pcmvp.audit.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.pcmvp.audit.domain.Declaration;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.domain.RiskEvent;
 import com.pcmvp.audit.mapper.DeclarationMapper;
 import com.pcmvp.audit.mapper.PrecheckOpinionMapper;
 import com.pcmvp.audit.mapper.RiskEventMapper;
-import com.pcmvp.rule.domain.Rule;
-import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.audit.review.AuditEngine;
+import com.pcmvp.audit.review.AuditVerdict;
 import com.pcmvp.rule.model.RuleHit;
-import com.pcmvp.rule.service.DroolsEvalService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -24,7 +21,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,29 +37,23 @@ import java.util.Map;
 public class PrecheckService {
 
     private static final Logger log = LoggerFactory.getLogger(PrecheckService.class);
-    private static final Map<String, String> ADVICE = Map.of(
-            "R1", "建议撤回本次申报，转入进场挂牌转让流程；或补充豁免情形证明材料并履行批准程序。",
-            "R2", "评估结果已超1年有效期，建议委托重新评估后再行申报。",
-            "R3", "首次挂牌价不得低于经核准或备案的评估结果，建议挂牌价不低于评估值。",
-            "R4", "请补齐党委会/董事会决议编号及决策文件后再提交。",
-            "R5", "成交价显著低于挂牌价，建议重新决策并书面说明理由。");
 
     private final DeclarationMapper declMapper;
     private final PrecheckOpinionMapper opinionMapper;
     private final RiskEventMapper riskMapper;
-    private final RuleMapper ruleMapper;
-    private final DroolsEvalService evalService;
+    private final AuditEngine engine;
+    private final PrecheckSupport support;
     private final HashChainService chain;
     private final ObjectMapper om = new ObjectMapper();
 
     public PrecheckService(DeclarationMapper declMapper, PrecheckOpinionMapper opinionMapper,
-                           RiskEventMapper riskMapper, RuleMapper ruleMapper,
-                           DroolsEvalService evalService, HashChainService chain) {
+                           RiskEventMapper riskMapper, AuditEngine engine, PrecheckSupport support,
+                           HashChainService chain) {
         this.declMapper = declMapper;
         this.opinionMapper = opinionMapper;
         this.riskMapper = riskMapper;
-        this.ruleMapper = ruleMapper;
-        this.evalService = evalService;
+        this.engine = engine;
+        this.support = support;
         this.chain = chain;
     }
 
@@ -86,12 +76,12 @@ public class PrecheckService {
         // 2. 归一化事实（含派生字段，供规则DSL消费）
         Map<String, Object> fact = normalize(d);
 
-        // 3. 同步规则评估（确定性判定，场景隔离：仅资产处置规则）
-        List<RuleHit> hits = evalService.eval(List.of(fact), "asset");
+        // 3. 规则集判定，再用知识库原文组织理由
+        AuditVerdict verdict = engine.judgeForm("asset", fact);
+        List<RuleHit> hits = verdict.hits();
 
         // 4. 生成预审意见单
-        PrecheckOpinion opinion = buildOpinion(d, hits);
-        opinionMapper.insert(opinion);
+        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "asset", verdict);
 
         // 5. 哈希链留痕：申报快照 + 预审意见
         chain.append(d.getDeclNo(), "DECL_SUBMIT", "submit", d.getDeclNo(), d);
@@ -131,41 +121,6 @@ public class PrecheckService {
             f.put("deal_discount", d.getDealPrice().doubleValue() / d.getListingPrice().doubleValue());
         }
         return f;
-    }
-
-    private PrecheckOpinion buildOpinion(Declaration d, List<RuleHit> hits) {
-        boolean red = hits.stream().anyMatch(h -> "红".equals(h.getSeverity()));
-        boolean yellow = hits.stream().anyMatch(h -> "黄".equals(h.getSeverity()));
-        PrecheckOpinion op = new PrecheckOpinion();
-        op.setDeclarationId(d.getId());
-        op.setScenario("asset");
-        op.setResult(red ? "RED" : (yellow ? "YELLOW" : "PASS"));
-        op.setHits(renderHits(hits));
-        op.setCreatedAt(LocalDateTime.now());
-        return op;
-    }
-
-    private String renderHits(List<RuleHit> hits) {
-        try {
-            ArrayNode arr = om.createArrayNode();
-            Map<String, Rule> ruleIdx = new HashMap<>();
-            for (Rule r : ruleMapper.selectList(null)) {
-                ruleIdx.put(r.getCode(), r);
-            }
-            for (RuleHit h : hits) {
-                ObjectNode n = arr.addObject();
-                n.put("code", h.getCode());
-                n.put("name", h.getName());
-                n.put("severity", h.getSeverity());
-                Rule r = ruleIdx.get(h.getCode());
-                n.put("clauseRef", r == null ? "" : r.getClauseRef());
-                n.put("advice", ADVICE.getOrDefault(h.getCode(), "请核对相关政策条款。"));
-            }
-            return om.writeValueAsString(arr);
-        } catch (Exception e) {
-            log.warn("render precheck hits failed hits={}", hits.size(), e);
-            return "[]";
-        }
     }
 
     private void createRiskEvent(Declaration d, RuleHit h) {

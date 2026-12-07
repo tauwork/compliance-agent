@@ -4,8 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.audit.domain.GuaranteeDeclaration;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.mapper.GuaranteeDeclarationMapper;
+import com.pcmvp.audit.review.AuditEngine;
+import com.pcmvp.audit.review.AuditVerdict;
 import com.pcmvp.rule.model.RuleHit;
-import com.pcmvp.rule.service.DroolsEvalService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -29,13 +30,13 @@ public class GuaranteePrecheckService {
     private static final Logger log = LoggerFactory.getLogger(GuaranteePrecheckService.class);
 
     private final GuaranteeDeclarationMapper declMapper;
-    private final DroolsEvalService evalService;
+    private final AuditEngine engine;
     private final PrecheckSupport support;
 
     public GuaranteePrecheckService(GuaranteeDeclarationMapper declMapper,
-                                    DroolsEvalService evalService, PrecheckSupport support) {
+                                    AuditEngine engine, PrecheckSupport support) {
         this.declMapper = declMapper;
-        this.evalService = evalService;
+        this.engine = engine;
         this.support = support;
     }
 
@@ -56,8 +57,9 @@ public class GuaranteePrecheckService {
         declMapper.insert(d);
 
         Map<String, Object> fact = normalize(d);
-        List<RuleHit> hits = evalService.eval(List.of(fact), "guarantee");
-        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", hits);
+        AuditVerdict verdict = engine.judgeForm("guarantee", fact);
+        List<RuleHit> hits = verdict.hits();
+        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", verdict);
         support.appendChain(d.getDeclNo(), d, opinion, hits);
         support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, hits);
 

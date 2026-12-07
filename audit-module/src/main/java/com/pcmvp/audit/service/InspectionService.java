@@ -10,8 +10,9 @@ import com.pcmvp.audit.domain.InspectionRun;
 import com.pcmvp.audit.domain.LeaseDeclaration;
 import com.pcmvp.audit.mapper.InspectionFindingMapper;
 import com.pcmvp.audit.mapper.InspectionRunMapper;
-import com.pcmvp.rule.model.RuleHit;
-import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.audit.domain.PrecheckOpinion;
+import com.pcmvp.audit.review.AuditEngine;
+import com.pcmvp.audit.review.AuditVerdict;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -40,7 +41,7 @@ public class InspectionService {
     private final PrecheckService assetPrecheck;
     private final GuaranteePrecheckService guaranteePrecheck;
     private final LeasePrecheckService leasePrecheck;
-    private final DroolsEvalService evalService;
+    private final AuditEngine engine;
     private final PrecheckSupport support;
     private final HashChainService chain;
     private final InspectionRunMapper runMapper;
@@ -48,13 +49,13 @@ public class InspectionService {
     private final ObjectMapper om = new ObjectMapper();
 
     public InspectionService(PrecheckService assetPrecheck, GuaranteePrecheckService guaranteePrecheck,
-                             LeasePrecheckService leasePrecheck, DroolsEvalService evalService,
+                             LeasePrecheckService leasePrecheck, AuditEngine engine,
                              PrecheckSupport support, HashChainService chain,
                              InspectionRunMapper runMapper, InspectionFindingMapper findingMapper) {
         this.assetPrecheck = assetPrecheck;
         this.guaranteePrecheck = guaranteePrecheck;
         this.leasePrecheck = leasePrecheck;
-        this.evalService = evalService;
+        this.engine = engine;
         this.support = support;
         this.chain = chain;
         this.runMapper = runMapper;
@@ -85,7 +86,7 @@ public class InspectionService {
         for (InspectionFinding row : rows) {
             if ("RED".equals(row.getResult())) red++;
             else if ("YELLOW".equals(row.getResult())) yellow++;
-            else pass++;
+            else if ("PASS".equals(row.getResult())) pass++;
         }
         InspectionRun run = new InspectionRun();
         run.setScenario(scope);
@@ -131,10 +132,10 @@ public class InspectionService {
     private int scanAssets(List<InspectionFinding> rows) {
         int created = 0;
         for (Declaration d : assetPrecheck.declarations()) {
-            Map<String, Object> fact = assetPrecheck.normalize(d);
-            List<RuleHit> hits = evalService.eval(List.of(fact), "asset");
-            created += support.createRiskEvents(d.getDeclNo(), d.getAssetName(), fact, hits);
-            rows.add(finding("asset", d.getDeclNo(), d.getAssetName(), hits, assetForm(d)));
+            Map<String, Object> fact = replay(d.getId(), "asset", assetPrecheck.normalize(d));
+            AuditVerdict verdict = engine.judgeForm("asset", fact);
+            created += support.createRiskEvents(d.getDeclNo(), d.getAssetName(), fact, verdict.hits());
+            rows.add(finding("asset", d.getDeclNo(), d.getAssetName(), verdict, assetForm(d)));
         }
         return created;
     }
@@ -142,10 +143,10 @@ public class InspectionService {
     private int scanGuarantees(List<InspectionFinding> rows) {
         int created = 0;
         for (GuaranteeDeclaration d : guaranteePrecheck.declarations()) {
-            Map<String, Object> fact = guaranteePrecheck.normalize(d);
-            List<RuleHit> hits = evalService.eval(List.of(fact), "guarantee");
-            created += support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, hits);
-            rows.add(finding("guarantee", d.getDeclNo(), d.getGuaranteeee(), hits, guaranteeForm(d)));
+            Map<String, Object> fact = replay(d.getId(), "guarantee", guaranteePrecheck.normalize(d));
+            AuditVerdict verdict = engine.judgeForm("guarantee", fact);
+            created += support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, verdict.hits());
+            rows.add(finding("guarantee", d.getDeclNo(), d.getGuaranteeee(), verdict, guaranteeForm(d)));
         }
         return created;
     }
@@ -153,24 +154,31 @@ public class InspectionService {
     private int scanLeases(List<InspectionFinding> rows) {
         int created = 0;
         for (LeaseDeclaration d : leasePrecheck.declarations()) {
-            Map<String, Object> fact = leasePrecheck.normalize(d);
-            List<RuleHit> hits = evalService.eval(List.of(fact), "lease");
-            created += support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, hits);
-            rows.add(finding("lease", d.getDeclNo(), d.getAssetName(), hits, leaseForm(d)));
+            Map<String, Object> fact = replay(d.getId(), "lease", leasePrecheck.normalize(d));
+            AuditVerdict verdict = engine.judgeForm("lease", fact);
+            created += support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, verdict.hits());
+            rows.add(finding("lease", d.getDeclNo(), d.getAssetName(), verdict, leaseForm(d)));
         }
         return created;
     }
 
+    private Map<String, Object> replay(Long declarationId, String scenario, Map<String, Object> fallback) {
+        PrecheckOpinion opinion = support.opinionLatest(declarationId, scenario);
+        if (opinion == null || opinion.getFactSnapshot() == null || opinion.getFactSnapshot().isBlank()) {
+            return fallback;
+        }
+        Map<String, Object> stored = read(opinion.getFactSnapshot(), new TypeReference<Map<String, Object>>() {});
+        return stored == null ? fallback : stored;
+    }
+
     private InspectionFinding finding(String scenario, String declNo, String subject,
-                                      List<RuleHit> hits, Map<String, Object> form) {
-        boolean red = hits.stream().anyMatch(h -> "红".equals(h.getSeverity()));
-        boolean yellow = hits.stream().anyMatch(h -> "黄".equals(h.getSeverity()));
+                                      AuditVerdict verdict, Map<String, Object> form) {
         InspectionFinding row = new InspectionFinding();
         row.setScenario(scenario);
         row.setDeclNo(declNo);
         row.setSubject(subject);
-        row.setResult(red ? "RED" : (yellow ? "YELLOW" : "PASS"));
-        row.setHits(support.renderHitsJson(hits));
+        row.setResult(verdict.result());
+        row.setHits(verdict.hitsJson());
         try {
             row.setFormSnapshot(om.writeValueAsString(form));
         } catch (Exception e) {

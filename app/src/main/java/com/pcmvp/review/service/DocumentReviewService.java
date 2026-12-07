@@ -32,14 +32,17 @@ public class DocumentReviewService implements DocumentReviewSink {
     private final BizDocumentFileMapper files;
     private final ReviewRecordMapper records;
     private final ReviewScenarioService scenarios;
+    private final DocumentCatalogService catalog;
     private final Path root;
 
     public DocumentReviewService(BizDocumentMapper documents, BizDocumentFileMapper files,
-                                 ReviewRecordMapper records, ReviewScenarioService scenarios) {
+                                 ReviewRecordMapper records, ReviewScenarioService scenarios,
+                                 DocumentCatalogService catalog) {
         this.documents = documents;
         this.files = files;
         this.records = records;
         this.scenarios = scenarios;
+        this.catalog = catalog;
         this.root = Paths.get("review-files").toAbsolutePath().normalize();
     }
 
@@ -49,23 +52,24 @@ public class DocumentReviewService implements DocumentReviewSink {
         if ("formal".equals(stage) || "process".equals(stage)) {
             query.eq(BizDocument::getStage, stage);
         }
-        return documents.selectList(query).stream().map(this::brief).toList();
+        Map<Long, String> names = catalog.names();
+        return documents.selectList(query).stream().map(doc -> brief(doc, names)).toList();
     }
 
     public Map<String, Object> detail(long id) {
         BizDocument doc = require(id);
-        Map<String, Object> view = brief(doc);
+        Map<String, Object> view = brief(doc, catalog.names());
         view.put("reviewText", doc.getReviewText());
         view.put("files", fileViews(id));
         view.put("records", recordViews(records.selectList(new LambdaQueryWrapper<ReviewRecord>()
                 .eq(ReviewRecord::getDocumentId, id)
                 .orderByDesc(ReviewRecord::getId))));
-        view.put("scenarios", scenarios.matching(doc.getScenario()));
+        view.put("scenarios", scenarios.matching(doc.getLibraryId()));
         return view;
     }
 
     @Transactional
-    public Map<String, Object> create(String name, String reviewText, String scenario, String stage) {
+    public Map<String, Object> create(String name, String reviewText, String scenario, String stage, Long libraryId) {
         String trimmed = name == null ? "" : name.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("请填写单据名称");
@@ -74,10 +78,17 @@ public class DocumentReviewService implements DocumentReviewSink {
         doc.setExternalNo("DOC-" + System.currentTimeMillis());
         doc.setName(trimmed);
         doc.setReviewText(blankToNull(reviewText));
-        doc.setScenario(blankToNull(scenario));
         doc.setOrigin("manual");
         doc.setStage("formal".equals(stage) ? "formal" : "process");
         doc.setCreatedAt(LocalDateTime.now());
+        if (libraryId != null) {
+            com.pcmvp.review.domain.DocumentLibrary lib = catalog.requireLibrary(libraryId);
+            doc.setLibraryId(lib.getId());
+            doc.setScenario(lib.getScenario() != null ? lib.getScenario() : blankToNull(scenario));
+        } else {
+            doc.setScenario(blankToNull(scenario));
+            doc.setLibraryId(catalog.place(doc.getScenario()));
+        }
         documents.insert(doc);
         return detail(doc.getId());
     }
@@ -189,7 +200,7 @@ public class DocumentReviewService implements DocumentReviewSink {
         BizDocument doc = require(documentId);
         String verdict = result == null ? "PASS" : result.trim().toUpperCase();
         if (!verdict.equals("PASS") && !verdict.equals("RED") && !verdict.equals("YELLOW")) {
-            throw new IllegalArgumentException("审核结果只接受通过、红、黄");
+            throw new IllegalArgumentException("审核结果只接受绿、红、黄");
         }
         ReviewRecord row = new ReviewRecord();
         row.setDocumentId(doc.getId());
@@ -224,6 +235,7 @@ public class DocumentReviewService implements DocumentReviewSink {
             doc.setName(name == null || name.isBlank() ? externalNo : name.trim());
             doc.setReviewText(blankToNull(reviewText));
             doc.setScenario(blankToNull(scenario));
+            doc.setLibraryId(catalog.place(doc.getScenario()));
             doc.setOrigin(reviewType == null ? "precheck" : reviewType);
             doc.setStage("process");
             doc.setCreatedAt(LocalDateTime.now());
@@ -247,12 +259,14 @@ public class DocumentReviewService implements DocumentReviewSink {
         return doc;
     }
 
-    private Map<String, Object> brief(BizDocument doc) {
+    private Map<String, Object> brief(BizDocument doc, Map<Long, String> libraryNames) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", doc.getId());
         view.put("externalNo", doc.getExternalNo());
         view.put("name", doc.getName());
         view.put("scenario", doc.getScenario());
+        view.put("libraryId", doc.getLibraryId());
+        view.put("libraryName", doc.getLibraryId() == null ? null : libraryNames.get(doc.getLibraryId()));
         view.put("origin", doc.getOrigin());
         view.put("stage", doc.getStage());
         view.put("createdAt", doc.getCreatedAt());

@@ -9,7 +9,6 @@ import Dashboard from './views/Dashboard.vue'
 import Policies from './views/Policies.vue'
 import PolicyDoc from './views/PolicyDoc.vue'
 import Rules from './views/Rules.vue'
-import Precheck from './views/Precheck.vue'
 import Inspection from './views/Inspection.vue'
 import Risks from './views/Risks.vue'
 import Tickets from './views/Tickets.vue'
@@ -37,7 +36,7 @@ const router = createRouter({
     { path: '/rules', component: Rules },
     { path: '/ontology', component: Ontology },
     { path: '/decompose', redirect: '/rules' },
-    { path: '/precheck', component: Precheck },
+    { path: '/precheck', redirect: to => ({ path: '/assistant', query: { scene: to.query.scene || 'asset' } }) },
     { path: '/inspection', component: Inspection },
     { path: '/documents/formal', component: ReviewDocuments, props: { stage: 'formal' } },
     { path: '/documents/process', component: ReviewDocuments, props: { stage: 'process' } },

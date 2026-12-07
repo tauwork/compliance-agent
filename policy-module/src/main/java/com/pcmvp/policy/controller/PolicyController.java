@@ -1,6 +1,7 @@
 package com.pcmvp.policy.controller;
 
 import com.pcmvp.policy.domain.Policy;
+import com.pcmvp.policy.domain.PolicySourceFile;
 import com.pcmvp.policy.dedup.PolicyDedupService;
 import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.ingest.PolicyIngestService;
@@ -8,10 +9,17 @@ import com.pcmvp.policy.service.PolicyService;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.PersistResult;
 import com.pcmvp.policy.structure.model.StructuredDocument;
+import org.springframework.core.io.PathResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,6 +71,38 @@ public class PolicyController {
     @GetMapping("/{id}")
     public Policy get(@PathVariable Long id) {
         return service.get(id);
+    }
+
+    /** 原文件摘要：是否有落盘文件、文件名与类型。正文仍走政策本身的 sourceText。 */
+    @GetMapping("/{id}/source")
+    public Map<String, Object> source(@PathVariable Long id) {
+        return ingestService.sourceMeta(id);
+    }
+
+    @GetMapping("/{id}/source/file")
+    public ResponseEntity<PathResource> sourceFile(@PathVariable Long id) {
+        PolicySourceFile row = ingestService.storedFile(id);
+        var path = ingestService.sourcePath(row);
+        if (!Files.exists(path)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "原文件已不在磁盘上");
+        }
+        MediaType type = MediaType.APPLICATION_OCTET_STREAM;
+        if (row.getMimeType() != null && !row.getMimeType().isBlank()) {
+            try {
+                type = MediaType.parseMediaType(row.getMimeType());
+            } catch (Exception ignored) {
+                type = MediaType.APPLICATION_OCTET_STREAM;
+            }
+        }
+        String name = row.getOriginalName() == null || row.getOriginalName().isBlank()
+                ? "source" : row.getOriginalName();
+        return ResponseEntity.ok()
+                .contentType(type)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename(name, StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
+                .body(new PathResource(path));
     }
 
     /** 政策详情：政策+条款+义务五级视图（M1简化版，M2补控制点与规则草稿联动） */

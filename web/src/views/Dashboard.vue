@@ -20,7 +20,7 @@
             申报 {{ s.declarations }}
             <span class="red">红 {{ s.red }}</span>
             <span class="yellow">黄 {{ s.yellow }}</span>
-            <span class="pass">通过 {{ s.pass }}</span>
+            <span class="pass">绿 {{ s.pass }}</span>
             · 规则 {{ s.publishedRules }}
           </div>
         </el-card>
@@ -114,7 +114,7 @@ const kpis = [
 
 const scenarioText = (s) => ({ asset: '资产处置', guarantee: '对外担保', lease: '资产租赁' }[s] || s)
 const resultType = (r) => r === 'RED' ? 'danger' : r === 'YELLOW' ? 'warning' : 'success'
-const resultText = (r) => ({ RED: '红色', YELLOW: '黄色', PASS: '通过' }[r] || '通过')
+const resultText = (r) => ({ RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[r] || '绿')
 
 const doVerify = async () => { chain.value = await verifyChain() }
 </script>

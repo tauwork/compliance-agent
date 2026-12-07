@@ -26,7 +26,10 @@ public class PrecheckOpinion {
 
     private String result;   // PASS/RED/YELLOW
 
-    private String hits;     // JSON: [{code,name,severity,clauseRef,advice}]
+    private String hits;     // JSON: [{code,name,severity,clauseRef,advice,quote,status}]
+
+    /** 判定当时的事实快照。巡检重放这份快照。 */
+    private String factSnapshot;
 
     private LocalDateTime createdAt;
 }

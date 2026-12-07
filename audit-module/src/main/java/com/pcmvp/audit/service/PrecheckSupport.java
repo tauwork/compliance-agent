@@ -60,14 +60,13 @@ public class PrecheckSupport {
 
     /** 生成并落库预审意见单。scenario 与 declarationId 一起构成意见单归属。 */
     @Transactional
-    public PrecheckOpinion buildOpinion(Long declarationId, String scenario, java.util.List<RuleHit> hits) {
-        boolean red = hits.stream().anyMatch(h -> "红".equals(h.getSeverity()));
-        boolean yellow = hits.stream().anyMatch(h -> "黄".equals(h.getSeverity()));
+    public PrecheckOpinion buildOpinion(Long declarationId, String scenario, com.pcmvp.audit.review.AuditVerdict verdict) {
         PrecheckOpinion op = new PrecheckOpinion();
         op.setDeclarationId(declarationId);
         op.setScenario(scenario);
-        op.setResult(red ? "RED" : (yellow ? "YELLOW" : "PASS"));
-        op.setHits(renderHits(hits));
+        op.setResult(verdict.result());
+        op.setHits(verdict.hitsJson());
+        op.setFactSnapshot(verdict.factSnapshot());
         op.setCreatedAt(LocalDateTime.now());
         opinionMapper.insert(op);
         return op;
@@ -109,7 +108,7 @@ public class PrecheckSupport {
         return created;
     }
 
-    /** 命中明细 JSON，与预审意见单同一结构。 */
+    /** 命中明细 JSON。没有事实时只保留规则编号，供旧调用方使用。 */
     public String renderHitsJson(java.util.List<RuleHit> hits) {
         return renderHits(hits);
     }

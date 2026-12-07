@@ -3,7 +3,7 @@
     <div class="ai-head">
       <div>
         <h2 class="pt">AI工作台</h2>
-        <p class="pdesc">政策条款级问答，答案可溯源到知识库原文；不替代合规定性，复杂问题转合规部门人工确认。</p>
+        <p class="pdesc">政策问答和三资预审都在这个对话里完成。预审覆盖资产处置、对外担保、资产租赁，意见单随申报留痕，不替代人工决策。</p>
       </div>
       <el-button @click="router.push('/eval')">评测工作台</el-button>
     </div>
@@ -45,7 +45,7 @@
               <div class="welcome-inner">
                 <div class="welcome-mark">合</div>
                 <div class="welcome-t">您好，我是政策合规助手</div>
-                <div class="welcome-d">可就三资政策条款提问，回答将附依据条款原文</div>
+                <div class="welcome-d">可就三资政策提问，回答附依据原文；也可以在下方发起资产处置、对外担保或资产租赁预审</div>
                 <div class="quicks">
                   <button v-for="q in quicks" :key="q" class="quick" @click="ask(q)">{{ q }}</button>
                 </div>
@@ -54,8 +54,35 @@
 
             <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
               <div class="av">{{ m.role === 'user' ? '问' : '答' }}</div>
-              <div class="bb">
-                <div v-if="m.mode === 'no-hit'" class="nohit">{{ m.text }}</div>
+              <div class="bb" :class="{ wide: m.kind === 'precheck' }">
+                <div v-if="m.kind === 'precheck'" class="pcard" :class="'is-' + (m.result || 'pass').toLowerCase()">
+                  <div class="pcard-h">
+                    <b>预审意见 · {{ m.declNo }}</b>
+                    <el-tag :type="resultTag(m.result)" size="small">{{ resultText(m.result) }}</el-tag>
+                  </div>
+                  <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
+                  <div v-else-if="m.result === 'UNCONFIGURED'" class="plaw">这个场景没有可执行的已发布规则，不能记绿。</div>
+                  <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段，整单不能记绿。</div>
+                  <div v-for="(h, hi) in m.hits" :key="hi" class="phit">
+                    <div v-if="h.status === 'hit'">
+                      <el-tag :type="h.severity === '红' ? 'danger' : 'warning'" size="small">{{ h.severity }}</el-tag>
+                      <b>{{ h.code }} {{ h.name }}</b>
+                    </div>
+                    <div v-else class="plaw">{{ h.name }}</div>
+                    <div>{{ h.advice }}</div>
+                    <div v-if="h.clauseRef" class="plaw">依据：{{ h.clauseRef }}</div>
+                    <div v-if="h.quote" class="plaw">{{ h.quote }}</div>
+                  </div>
+                  <div v-if="m.changed" class="prevs">
+                    <div class="prevs-h">建议修正</div>
+                    <div v-for="row in m.rows.filter(r => r.changed)" :key="row.key" class="prev">
+                      <span class="pk">{{ row.label }}</span>
+                      <span class="pv"><s>{{ row.before }}</s> {{ row.after }}</span>
+                    </div>
+                    <el-button size="small" type="primary" plain @click="applyRevision(m)">按建议再预审</el-button>
+                  </div>
+                </div>
+                <div v-else-if="m.mode === 'no-hit'" class="nohit">{{ m.text }}</div>
                 <div v-else-if="m.role === 'assistant'" class="txt">
                   <template v-for="(seg, si) in splitRefs(m.text)" :key="si">
                     <span v-if="seg.type === 'text'">{{ seg.text }}</span>
@@ -92,6 +119,99 @@
           </div>
 
           <div class="inputbar">
+            <div class="scenes">
+              <button v-for="s in scenes" :key="s.id" type="button" class="scene"
+                      :class="{ on: scene === s.id }" @click="toggleScene(s.id)">{{ s.name }}预审</button>
+            </div>
+            <div v-if="scene" class="draft">
+              <div class="draft-h">
+                <b>{{ sceneLabel }}</b>
+                <button type="button" class="draft-x" @click="scene = ''">收起</button>
+              </div>
+              <el-form v-if="scene === 'asset'" :model="assetForm" label-width="132px" size="small">
+                <el-row :gutter="12">
+                  <el-col :span="12"><el-form-item label="资产名称"><el-input v-model="assetForm.assetName" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="资产类别">
+                      <el-select v-model="assetForm.assetCategory"><el-option label="房产" value="房产"/><el-option label="土地" value="土地"/><el-option label="股权" value="股权"/><el-option label="设备" value="设备"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="账面价值（万元）"><el-input-number v-model="assetForm.bookValue" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="评估值（万元）"><el-input-number v-model="assetForm.appraisedValue" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="评估基准日"><el-date-picker v-model="assetForm.assessmentDate" type="date" value-format="YYYY-MM-DD" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="处置方式">
+                      <el-select v-model="assetForm.disposalMode"><el-option label="进场挂牌转让" value="进场挂牌转让"/><el-option label="非公开协议转让" value="非公开协议转让"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="豁免情形">
+                      <el-select v-model="assetForm.exemption"><el-option :value="false" label="无"/><el-option :value="true" label="符合国家规定非公开协议情形"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="决策决议编号"><el-input v-model="assetForm.resolutionNo" placeholder="党委会/董事会决议编号" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="拟挂牌价（万元）"><el-input-number v-model="assetForm.listingPrice" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="成交价（万元）"><el-input-number v-model="assetForm.dealPrice" :min="0" /></el-form-item></el-col>
+                </el-row>
+              </el-form>
+              <el-form v-else-if="scene === 'guarantee'" :model="guaForm" label-width="156px" size="small">
+                <el-row :gutter="12">
+                  <el-col :span="12"><el-form-item label="被担保方"><el-input v-model="guaForm.guaranteeee" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="担保类型">
+                      <el-select v-model="guaForm.guaranteeType"><el-option label="融资担保" value="融资担保"/><el-option label="履约担保" value="履约担保"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="本次担保金额（万元）"><el-input-number v-model="guaForm.guaranteeAmount" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="余额占净资产比例"><el-input-number v-model="guaForm.balanceRatio" :min="0" :max="5" :step="0.05" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="被担保方评级">
+                      <el-select v-model="guaForm.guaranteeeeRating">
+                        <el-option label="AAA" value="AAA"/><el-option label="AA" value="AA"/><el-option label="BBB" value="BBB"/><el-option label="BB以下" value="BB以下"/><el-option label="未评级" value="未评级"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="本集团控股子企业">
+                      <el-select v-model="guaForm.isHoldingSub"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="是否落实反担保">
+                      <el-select v-model="guaForm.counterGuarantee"><el-option :value="true" label="已落实"/><el-option :value="false" label="未落实"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="决策决议编号"><el-input v-model="guaForm.resolutionNo" placeholder="党委会/董事会决议编号" /></el-form-item></el-col>
+                </el-row>
+              </el-form>
+              <el-form v-else :model="leaseForm" label-width="168px" size="small">
+                <el-row :gutter="12">
+                  <el-col :span="12"><el-form-item label="租赁资产名称"><el-input v-model="leaseForm.assetName" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="资产类型">
+                      <el-select v-model="leaseForm.assetType"><el-option label="商铺" value="商铺"/><el-option label="仓库" value="仓库"/><el-option label="土地" value="土地"/><el-option label="广告位" value="广告位"/><el-option label="车位" value="车位"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="定价方式">
+                      <el-select v-model="leaseForm.pricingMode"><el-option label="公开竞价" value="公开竞价"/><el-option label="协议定价" value="协议定价"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="租期（月）"><el-input-number v-model="leaseForm.leaseTermMonths" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="租金（万元/月）"><el-input-number v-model="leaseForm.monthlyRent" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="市场参考租金"><el-input-number v-model="leaseForm.marketRentRef" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="是否到期续签">
+                      <el-select v-model="leaseForm.isRenewal"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="决策决议编号"><el-input v-model="leaseForm.resolutionNo" placeholder="董事会决议编号" /></el-form-item></el-col>
+                </el-row>
+              </el-form>
+              <div class="draft-ops">
+                <el-button type="primary" size="small" :loading="precheckBusy" :disabled="loading" @click="runPrecheck">提交并预审</el-button>
+              </div>
+            </div>
             <div class="inputbox">
               <el-input v-model="question" placeholder="输入问题，回车发送" @keyup.enter="ask()" />
               <el-button type="primary" class="send" :loading="loading" :disabled="loading" @click="ask()">
@@ -107,18 +227,42 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { chat, getConversations, getMessages, deleteConversation } from '../api'
+import { chat, deleteConversation, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
 import { session } from '../session'
+import { reviseForm, revisionRows, scenarioName } from '../revise'
 
 const router = useRouter()
+const route = useRoute()
 const conversations = ref([])
 const messages = ref([])
 const activeId = ref(null)
 const question = ref('')
 const loading = ref(false)
+const precheckBusy = ref(false)
 const chatBox = ref(null)
+const scene = ref('')
+const scenes = [
+  { id: 'asset', name: '资产处置' },
+  { id: 'guarantee', name: '对外担保' },
+  { id: 'lease', name: '资产租赁' }
+]
+const assetForm = ref({
+  assetName: '福田区某办公楼3-4层（演示）', assetCategory: '房产', bookValue: 680,
+  appraisedValue: 720, assessmentDate: '2025-08-20', disposalMode: '非公开协议转让',
+  exemption: false, resolutionNo: '', listingPrice: 650, dealPrice: null
+})
+const guaForm = ref({
+  guaranteeee: '某某科技（深圳）有限公司（演示）', guaranteeType: '融资担保', guaranteeAmount: 800,
+  balanceRatio: 0.62, guaranteeeeRating: '未评级', isHoldingSub: false,
+  counterGuarantee: false, resolutionNo: ''
+})
+const leaseForm = ref({
+  assetName: '南山某临街商铺（演示）', assetType: '商铺', pricingMode: '协议定价',
+  leaseTermMonths: 84, monthlyRent: 2.8, marketRentRef: 4.2, isRenewal: true, resolutionNo: ''
+})
+const sceneLabel = computed(() => `${scenarioName(scene.value)}预审`)
 // 会话加载序号：新建对话/切换会话后，丢弃迟到的旧请求结果，避免 activeId 被写回
 let convLoadSeq = 0
 const quicks = ['资产转让什么情况下可以不进场交易？', '评估报告能用多久？', '挂牌价可以低于评估值吗？', '处置立项需要哪些决策要件？']
@@ -254,6 +398,85 @@ async function openConv(id) {
   await scrollBottom()
 }
 
+function toggleScene(id) {
+  scene.value = scene.value === id ? '' : id
+}
+
+function currentForm() {
+  if (scene.value === 'guarantee') return guaForm.value
+  if (scene.value === 'lease') return leaseForm.value
+  return assetForm.value
+}
+
+function subjectOf(id, form) {
+  if (id === 'guarantee') return form.guaranteeee
+  return form.assetName
+}
+
+function resultText(result) {
+  return { RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[result] || result
+}
+
+function resultTag(result) {
+  if (result === 'RED') return 'danger'
+  if (result === 'YELLOW') return 'warning'
+  if (result === 'PASS') return 'success'
+  return 'info'
+}
+
+function applyRevision(m) {
+  const target = m.scenario === 'guarantee' ? guaForm : m.scenario === 'lease' ? leaseForm : assetForm
+  Object.assign(target.value, JSON.parse(JSON.stringify(m.next)))
+  scene.value = m.scenario
+}
+
+async function runPrecheck() {
+  const id = scene.value
+  const form = currentForm()
+  const name = subjectOf(id, form)
+  if (!String(name || '').trim()) {
+    ElMessage.warning(id === 'guarantee' ? '被担保方必填' : id === 'lease' ? '租赁资产名称必填' : '资产名称必填')
+    return
+  }
+  if (precheckBusy.value || loading.value) return
+  const snapshot = JSON.parse(JSON.stringify(form))
+  precheckBusy.value = true
+  messages.value.push({ role: 'user', text: `发起${scenarioName(id)}预审：${name}` })
+  await scrollBottom()
+  try {
+    const call = id === 'guarantee' ? submitGuarantee : id === 'lease' ? submitLease : submitPrecheck
+    const r = await call(snapshot)
+    const hits = parseHits(r.opinion?.hits)
+    const rows = revisionRows(id, snapshot, hits)
+    messages.value.push({
+      role: 'assistant',
+      kind: 'precheck',
+      scenario: id,
+      declNo: r.declaration?.declNo || '',
+      result: r.opinion?.result || 'PASS',
+      hits,
+      rows,
+      changed: rows.some(row => row.changed),
+      next: reviseForm(id, snapshot, hits).next
+    })
+    scene.value = ''
+  } catch (e) {
+    messages.value.push({ role: 'assistant', text: '预审失败：' + (e.response?.data?.message || e.message) })
+  } finally {
+    precheckBusy.value = false
+    await scrollBottom()
+  }
+}
+
+function parseHits(raw) {
+  try {
+    const arr = JSON.parse(raw || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch {
+    return []
+  }
+}
+
 function newChat() {
   convLoadSeq++
   activeId.value = null
@@ -305,7 +528,16 @@ async function ask(q) {
   }
 }
 
-onMounted(initList)
+function openSceneFromRoute() {
+  const s = route.query.scene
+  if (s === 'asset' || s === 'guarantee' || s === 'lease') scene.value = s
+}
+
+onMounted(() => {
+  initList()
+  openSceneFromRoute()
+})
+watch(() => route.query.scene, openSceneFromRoute)
 
 // App.vue 的用户切换不会重挂组件，必须在这里监听 userId 清空并重拉
 watch(() => session.user?.id, () => {
@@ -370,6 +602,7 @@ watch(() => session.user?.id, () => {
 .msg.assistant .av { background: #eaf2fc; color: #2C75B8; }
 .msg .bb { max-width: min(660px, 78%); padding: 11px 14px; font-size: 13.5px; line-height: 1.75;
   background: #fff; border: 1px solid #e6ebf2; border-radius: 2px 10px 10px 10px; }
+.msg .bb.wide { max-width: min(760px, 94%); }
 .msg.user .bb { background: #0A1B33; border-color: #0A1B33; color: #fff;
   border-radius: 10px 2px 10px 10px; }
 .txt { white-space: pre-wrap; word-break: break-word; }
@@ -420,8 +653,35 @@ watch(() => session.user?.id, () => {
   font-family: inherit; font-size: 12.5px; color: #3e4e63; cursor: pointer; transition: all .15s; }
 .quick:hover { border-color: #b9d2ea; background: #f5f9fe; color: #2C75B8; }
 
-/* 输入区：独立圆角容器 */
+.pcard-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.pcard.is-red { box-shadow: inset 3px 0 0 #e07a76; }
+.pcard.is-yellow { box-shadow: inset 3px 0 0 #e0b15a; }
+.pcard.is-pass { box-shadow: inset 3px 0 0 #3aaa78; }
+.pcard-pass { color: #1E9E6A; }
+.phit { padding: 8px 0; border-top: 1px solid #f0f3f8; }
+.phit b { margin-left: 6px; }
+.plaw { margin-top: 4px; font-size: 12px; color: #5d6f88; }
+.prevs { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e8f3ec; }
+.prevs-h { font-size: 12px; color: #5d8f78; margin-bottom: 4px; }
+.prev { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 3px 0; }
+.pk { color: #7b8aa0; }
+.pv s { color: #b0b8c4; margin-right: 6px; }
+.pv { color: #1E9E6A; font-weight: 600; text-align: right; }
+
+/* 输入区：场景预审 + 对话 */
 .inputbar { padding: 10px 16px 14px; border-top: 1px solid #eef1f6; background: #fff; }
+.scenes { display: flex; gap: 8px; margin-bottom: 8px; }
+.scene { padding: 4px 10px; border: 1px solid #e4e9f1; border-radius: 14px; background: #fff;
+  font-family: inherit; font-size: 12.5px; color: #3e4e63; cursor: pointer; }
+.scene.on, .scene:hover { border-color: #b9d2ea; background: #f5f9fe; color: #2C75B8; }
+.draft { margin-bottom: 10px; padding: 10px 12px 4px; border: 1px solid #e4e9f1; border-radius: 10px; background: #fbfcfe;
+  max-height: 280px; overflow: auto; }
+.draft-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.draft-x { border: none; background: transparent; color: #8b97a8; cursor: pointer; font-family: inherit; font-size: 12px; }
+.draft :deep(.el-form-item) { margin-bottom: 10px; }
+.draft :deep(.el-select), .draft :deep(.el-input-number), .draft :deep(.el-date-editor) { width: 100%; }
+.draft-ops { position: sticky; bottom: 0; display: flex; justify-content: flex-end; margin: 0 -12px;
+  padding: 6px 12px 8px; background: #fbfcfe; }
 .inputbox { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 12px;
   border: 1px solid #e4e9f1; border-radius: 10px; background: #fbfcfe;
   transition: border-color .15s, box-shadow .15s, background .15s; }

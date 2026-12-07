@@ -31,5 +31,7 @@ public class BizDocument {
     /** process 过程单据，formal 正式单据 */
     private String stage;
 
+    private Long libraryId;
+
     private LocalDateTime createdAt;
 }

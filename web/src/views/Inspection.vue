@@ -1,7 +1,7 @@
 <template>
   <div>
     <h2 class="pt">全量巡检</h2>
-    <p class="pdesc">对已入库申报按当前生效规则重新扫描，与前置预审共用同一套判定。已有风险事件不重复生成，新命中会补记并留痕。</p>
+    <p class="pdesc">对已入库申报重放当时保存的事实快照，再用当前已发布规则判定。已有风险事件不重复生成，新命中会补记并留痕。</p>
 
     <el-card shadow="never">
       <div class="bar">
@@ -64,7 +64,7 @@
         <el-table-column prop="scanned" label="扫描" width="80" />
         <el-table-column prop="redCount" label="红" width="70" />
         <el-table-column prop="yellowCount" label="黄" width="70" />
-        <el-table-column prop="passCount" label="通过" width="80" />
+        <el-table-column prop="passCount" label="绿" width="80" />
         <el-table-column prop="newRisks" label="新风险" width="90" />
         <el-table-column prop="createdAt" label="时间" min-width="160" />
       </el-table>
@@ -120,7 +120,7 @@ const cards = computed(() => {
     { label: '命中', value: r.hitDecls ?? 0 },
     { label: '红', value: r.redCount ?? 0 },
     { label: '黄', value: r.yellowCount ?? 0 },
-    { label: '通过', value: r.passCount ?? 0 },
+    { label: '绿', value: r.passCount ?? 0 },
     { label: '新风险', value: r.newRisks ?? 0 }
   ]
 })
@@ -141,7 +141,7 @@ function tagOf(result) {
   return result === 'RED' ? 'danger' : result === 'YELLOW' ? 'warning' : 'success'
 }
 function textOf(result) {
-  return { RED: '红', YELLOW: '黄', PASS: '通过' }[result] || result
+  return { RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[result] || result
 }
 function suggestText(row) {
   const rows = revisionRows(row.scenario, row.form, row.hits).filter(r => r.changed)

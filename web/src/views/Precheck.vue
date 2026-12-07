@@ -186,7 +186,7 @@ async function run(fn) {
     hits.value = JSON.parse(r.opinion.hits || '[]')
     submitted.value = { scenario: tab.value, form: JSON.parse(JSON.stringify(currentForm())) }
     ElMessage[r.opinion.result === 'PASS' ? 'success' : r.opinion.result === 'RED' ? 'error' : 'warning'](
-      `预审完成：${r.opinion.result === 'PASS' ? '通过' : r.opinion.result === 'RED' ? '红色拦截提示' : '黄色整改提示'}（${hits.value.length}条命中）`)
+      `预审完成：${r.opinion.result === 'PASS' ? '绿' : r.opinion.result === 'RED' ? '红' : '黄'}（${hits.value.length}条命中）`)
     await nextTick()
     resultRow.value?.$el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   } catch (e) {
@@ -242,7 +242,7 @@ const onSubmitLease = () => {
 }
 
 const opTag = computed(() => opinion.value?.result === 'RED' ? 'danger' : opinion.value?.result === 'YELLOW' ? 'warning' : 'success')
-const opText = computed(() => ({ RED: '红色 · 拦截提示', YELLOW: '黄色 · 整改提示', PASS: '通过' }[opinion.value?.result]))
+const opText = computed(() => ({ RED: '红', YELLOW: '黄', PASS: '绿' }[opinion.value?.result]))
 const opCard = computed(() => opinion.value?.result === 'RED' ? 'op-red' : opinion.value?.result === 'YELLOW' ? 'op-yellow' : 'op-pass')
 </script>
 

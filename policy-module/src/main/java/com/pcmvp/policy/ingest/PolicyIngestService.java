@@ -35,6 +35,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -539,6 +540,46 @@ public class PolicyIngestService {
         storage.deleteQuietly(row.getStoragePath());
         audit("ABANDON", fileId, Map.of("sourceType", String.valueOf(row.getSourceType())));
         log.info("policy ingest abandoned fileId={}", fileId);
+    }
+
+    /** 已入库政策的原文件摘要。粘贴入库没有落盘文件，hasFile 为 false。 */
+    public Map<String, Object> sourceMeta(Long policyId) {
+        Policy policy = policyService.get(policyId);
+        PolicySourceFile row = storedRow(policy);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("sourceType", policy.getSourceType() == null ? "paste" : policy.getSourceType());
+        m.put("hasFile", row != null);
+        if (row != null) {
+            m.put("originalName", row.getOriginalName());
+            m.put("mimeType", row.getMimeType());
+            m.put("sizeBytes", row.getSizeBytes());
+            m.put("pageCount", row.getPageCount());
+        }
+        return m;
+    }
+
+    /** 已落盘的原文件；粘贴入库或文件缺失时返回 404。 */
+    public PolicySourceFile storedFile(Long policyId) {
+        PolicySourceFile row = storedRow(policyService.get(policyId));
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "这份政策没有原文件");
+        }
+        return row;
+    }
+
+    public Path sourcePath(PolicySourceFile row) {
+        return storage.resolve(row.getStoragePath());
+    }
+
+    private PolicySourceFile storedRow(Policy policy) {
+        if (policy.getSourceFileId() == null) {
+            return null;
+        }
+        PolicySourceFile row = fileMapper.selectById(policy.getSourceFileId());
+        if (row == null || row.getStoragePath() == null || row.getStoragePath().isBlank()) {
+            return null;
+        }
+        return row;
     }
 
     // ---------------- 原页预览 ----------------

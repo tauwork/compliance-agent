@@ -49,10 +49,10 @@ function formatTime(v) {
   return String(v).replace('T', ' ').slice(0, 19)
 }
 function typeLabel(v) {
-  return { precheck: '预审', stock_scan: '存量扫描', manual: '手工登记' }[v] || v || '—'
+  return { precheck: '预审', stock_scan: '存量扫描', manual: '手工登记', document: '单据审核' }[v] || v || '—'
 }
 function resultLabel(v) {
-  return { PASS: '通过', RED: '红', YELLOW: '黄' }[v] || v || '—'
+  return { PASS: '绿', RED: '红', YELLOW: '黄', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[v] || v || '—'
 }
 function resultType(v) {
   if (v === 'RED') return 'danger'

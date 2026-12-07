@@ -13,7 +13,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @MapperScan({"com.pcmvp.rule.mapper", "com.pcmvp.audit.mapper", "com.pcmvp.remediation.mapper",
         "com.pcmvp.policy.mapper", "com.pcmvp.agent.mapper", "com.pcmvp.llm", "com.pcmvp.system.mapper",
-        "com.pcmvp.review.mapper"})
+        "com.pcmvp.review.mapper", "com.pcmvp.ontology.mapper"})
 public class PolicyComplianceApplication {
 
     public static void main(String[] args) {
