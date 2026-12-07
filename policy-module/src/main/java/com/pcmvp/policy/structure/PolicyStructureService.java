@@ -10,6 +10,7 @@ import com.pcmvp.policy.domain.PolicySourceFile;
 import com.pcmvp.policy.ingest.BlockCodec;
 import com.pcmvp.policy.ingest.IngestProperties;
 import com.pcmvp.policy.ingest.model.DocBlock;
+import com.pcmvp.policy.ingest.parser.PdfTextNoiseCleaner;
 import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyChunkMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
@@ -73,7 +74,16 @@ public class PolicyStructureService {
     /** 纯解析，不写库；dry-run 与正式重建共用。 */
     public StructuredDocument build(Long policyId) {
         Policy p = requirePolicy(policyId);
-        return scan(policyId, p.getSourceText(), loadBlocks(p));
+        String text = p.getSourceText();
+        List<DocBlock> blocks = loadBlocks(p);
+        // 存量 PDF 的 source_text / blocks_json 可能还带着旧页脚；
+        // rebuild 入口再洗一次，才能在不重新上传的情况下修复 clause 与 chunk。
+        if ("pdf".equalsIgnoreCase(p.getSourceType())) {
+            PdfTextNoiseCleaner.Cleaned cleaned = PdfTextNoiseCleaner.clean(text, blocks);
+            text = cleaned.text();
+            blocks = cleaned.blocks();
+        }
+        return scan(policyId, text, blocks);
     }
 
     /**

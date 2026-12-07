@@ -57,6 +57,12 @@ public class PdfDocumentParser implements DocumentParser {
         }
         DocMeta meta = DocMeta.of("pdf", fileHash, null, scan.pageCount(), collector.length(),
                 scan.scannedPages(), null, false, note);
-        return collector.build(meta);
+        // 页脚噪声在这里清掉：后续 OCR 回写、确认入库、结构预览拿到的都是干净正文
+        ParsedDocument raw = collector.build(meta);
+        PdfTextNoiseCleaner.Cleaned cleaned = PdfTextNoiseCleaner.clean(raw.text(), raw.blocks());
+        DocMeta cleanMeta = DocMeta.of(meta.sourceType(), meta.fileHash(), meta.encoding(),
+                meta.pageCount(), cleaned.text().length(), meta.scannedPages(), meta.headerFooter(),
+                meta.encodingUncertain(), meta.note());
+        return new ParsedDocument(cleaned.text(), cleaned.blocks(), cleanMeta);
     }
 }

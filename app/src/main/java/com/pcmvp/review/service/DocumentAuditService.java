@@ -185,6 +185,8 @@ public class DocumentAuditService {
             case "lease_term_months" -> numberAfter(text, "租期");
             case "monthly_rent" -> numberAfter(text, "租金");
             case "market_rent_ref" -> numberAfter(text, "市场参考租金", "市场参考");
+            case "deposit_amount" -> numberAfter(text, "押金", "履约保证金", "保证金");
+            case "rent_arrears" -> numberAfter(text, "拖欠租金", "欠租", "租金欠缴");
             case "guaranteeee_rating" -> textAfter(text, "评级", "被担保方评级");
             case "resolution_no" -> blank(textAfter(text, "决议编号", "决议文号", "决策决议编号"));
             case "assessment_date" -> dateAfter(text, "评估基准日");

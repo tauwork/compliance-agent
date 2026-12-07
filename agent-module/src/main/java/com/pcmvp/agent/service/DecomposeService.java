@@ -24,15 +24,19 @@ import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.service.RuleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -67,13 +71,14 @@ public class DecomposeService {
     private final BlockCodec codec;
     private final PolicyDocService policyDocService;
     private final com.pcmvp.policy.structure.StructureProperties structureProps;
+    private final JdbcTemplate jdbc;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                             ObligationMapper obligationMapper, ControlPointMapper controlPointMapper,
                             RuleMapper ruleMapper, RuleService ruleService, DeepSeekClient llm, HashChainService chain,
                             AnchorService anchors, BlockCodec codec, PolicyDocService policyDocService,
-                            com.pcmvp.policy.structure.StructureProperties structureProps) {
+                            com.pcmvp.policy.structure.StructureProperties structureProps, JdbcTemplate jdbc) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -86,6 +91,7 @@ public class DecomposeService {
         this.codec = codec;
         this.policyDocService = policyDocService;
         this.structureProps = structureProps;
+        this.jdbc = jdbc;
     }
 
     /** 触发拆解：同步执行五步（MVP演示同步即可，量级小） */
@@ -148,6 +154,7 @@ public class DecomposeService {
             ruleService.place(r);
             ruleMapper.insert(r);
         }
+        bindReviewScenario(p, drafts);
 
         p.setStatus("decomposed"); // 五级产物齐备，进入待审批（门禁在规则维度）
         policyMapper.updateById(p);
@@ -272,6 +279,11 @@ public class DecomposeService {
      * <p>原实现 {@code controlPointMapper.delete(null)} 会在重拆一个政策时清空全库控制点。
      */
     private void clearDecomposeProducts(Long policyId) {
+        // 幂等：先删本政策上一轮未发布规则（draft/trial/rejected），避免 uk_rule_code 冲突；
+        // 已发布规则保留，新草稿编号从已有最大序号之后继续。
+        ruleMapper.delete(new LambdaQueryWrapper<Rule>()
+                .likeRight(Rule::getCode, "D-" + policyId + "-")
+                .and(w -> w.ne(Rule::getStatus, "published").or().isNull(Rule::getStatus)));
         List<Long> clauseIds = clauseMapper.selectList(
                         new LambdaQueryWrapper<Clause>().eq(Clause::getPolicyId, policyId))
                 .stream().map(Clause::getId).toList();
@@ -373,35 +385,30 @@ public class DecomposeService {
 
     private List<Rule> ruleDraftsFromLlm(Policy p, List<Clause> clauses) {
         List<Rule> out = new ArrayList<>();
+        String scenario = scenarioOf(p);
         StringBuilder sb = new StringBuilder();
         sb.append("以下是条款列表。请仅对可量化判定的条款生成规则DSL草稿，输出JSON数组，每项：\n");
         sb.append("{\"clauseNo\":\"第X条\",\"name\":\"规则名\",\"severity\":\"红|黄|蓝\",\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq|neq|gt|gte|lt|lte|in|lt_field\",\"value\":值}]}\n");
         sb.append("字段与取值域（value必须严格取下列枚举值，禁止自造取值）：\n");
-        sb.append("- disposal_mode：字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」\n");
-        sb.append("- exemption：布尔\n");
-        sb.append("- book_value/appraised_value/listing_price/deal_price：数值（万元）\n");
-        sb.append("- resolution_no：字符串，空串表示缺失\n");
-        sb.append("- days_since_assessment：数值（天数）\n");
-        sb.append("- deal_discount：数值（成交价/挂牌价比值，如0.9）\n");
-        sb.append("lt_field的value为另一字段名。\n\n");
-        sb.append("【关键】规则DSL描述的是「违规命中条件」——规则命中即预警。示例：\n");
-        sb.append("条款「账面价值达到80万元的应当进场交易」的违规情形是非公开协议转让且无豁免且金额达标，故：\n");
-        sb.append("{\"clauseNo\":\"第一条\",\"name\":\"应进场未进场\",\"severity\":\"红\",\"dsl\":[{\"field\":\"disposal_mode\",\"op\":\"eq\",\"value\":\"非公开协议转让\"},{\"field\":\"exemption\",\"op\":\"eq\",\"value\":false},{\"field\":\"book_value\",\"op\":\"gte\",\"value\":80}]}\n");
-        sb.append("条款「评估结果有效期1年」的违规情形是超期，故：\n");
-        sb.append("{\"clauseNo\":\"第二条\",\"name\":\"评估报告超有效期\",\"severity\":\"红\",\"dsl\":[{\"field\":\"days_since_assessment\",\"op\":\"gt\",\"value\":365}]}\n");
-        sb.append("条款「应当形成书面决议」的违规情形是决议编号缺失，故：\n");
-        sb.append("{\"clauseNo\":\"第三条\",\"name\":\"决策程序要件缺失\",\"severity\":\"黄\",\"dsl\":[{\"field\":\"resolution_no\",\"op\":\"eq\",\"value\":\"\"}]}\n");
-        sb.append("注意：合规情形（如已进场、在有效期内、决议齐全）绝不能作为命中条件。只输出JSON数组。\n条款：\n");
+        appendFieldGuide(sb, scenario);
+        sb.append("【关键】规则DSL描述的是「违规命中条件」——规则命中即预警。\n");
+        sb.append("注意：合规情形绝不能作为命中条件。只输出JSON数组。\n条款：\n");
         for (Clause c : clauses) sb.append(c.getClauseNo()).append("：").append(c.getContent()).append("\n");
         String resp = llm.chat("decompose", "你是规则引擎专家，输出严格JSON数组，不要markdown。", sb.toString());
         if (resp.startsWith("[LLM_UNAVAILABLE]")) return ruleDraftsHeuristic(p, clauses);
         JsonNode arr = parseJsonArray(resp);
         if (arr == null) return ruleDraftsHeuristic(p, clauses);
-        int i = 1;
+        int i = nextRuleIndex(p.getId());
         Map<String, Integer> seen = new java.util.HashMap<>();
         for (JsonNode n : arr) {
             Clause c = findByNo(clauses, n.path("clauseNo").asText(), seen);
-            if (!validateDsl(n.path("dsl"))) {
+            if (c == null) {
+                // 规则必须能回指条款；LLM 编造或编号写法不一致的草稿不入库
+                log.warn("llm rule clauseNo not matched, skip policyId={} clauseNo={}",
+                        p.getId(), n.path("clauseNo").asText());
+                continue;
+            }
+            if (!validateDsl(n.path("dsl"), scenario)) {
                 continue; // 值域校验不过（LLM幻觉取值）→ 丢弃该草稿
             }
             Rule r = new Rule();
@@ -412,12 +419,12 @@ public class DecomposeService {
                 r.setDsl(om.writeValueAsString(n.path("dsl")));
             } catch (Exception e) {
                 log.warn("serialize llm rule dsl failed policyId={} clauseNo={}", p.getId(),
-                        c == null ? "" : c.getClauseNo(), e);
+                        c.getClauseNo(), e);
                 continue;
             }
-            r.setClauseRef(p.getTitle() + c.getClauseNo());
-            r.setClauseId(c == null ? null : c.getId());
-            r.setScenario("asset");
+            r.setClauseRef(c.getClauseNo());
+            r.setClauseId(c.getId());
+            r.setScenario(scenario);
             r.setStatus("draft");
             r.setEnabled(true);
             r.setVersion(1L);
@@ -426,10 +433,65 @@ public class DecomposeService {
         return out;
     }
 
+    /** 规则生成提示词按场景切换字段表：租赁用租期/租金/押金/欠租，担保用余额/担保额等。 */
+    private void appendFieldGuide(StringBuilder sb, String scenario) {
+        if ("lease".equals(scenario)) {
+            sb.append("- lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120\n");
+            sb.append("- monthly_rent：数值，月租金（元）\n");
+            sb.append("- market_rent_ref：数值，市场参考租金（元/月）\n");
+            sb.append("- deposit_amount：数值，押金/履约保证金（元）\n");
+            sb.append("- rent_arrears：数值，拖欠租金金额（元）\n");
+            sb.append("- is_renewal：布尔，本次是否续租/续签\n");
+            sb.append("- resolution_no：字符串，审批/备案/决议文号，空串表示缺失\n");
+            sb.append("lt_field的value为另一字段名。示例：\n");
+            sb.append("条款「租赁期限一般不得超过 5 年」的违规情形是超过 60 个月：\n");
+            sb.append("{\"clauseNo\":\"第二十六条\",\"name\":\"租赁期限超五年未经批准\",\"severity\":\"黄\",\"dsl\":[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":60}]}\n");
+            sb.append("条款「非公开招租租金不得低于市场参考租金」的违规情形是月租金低于市场参考：\n");
+            sb.append("{\"clauseNo\":\"第十二条\",\"name\":\"租金低于市场参考价\",\"severity\":\"黄\",\"dsl\":[{\"field\":\"monthly_rent\",\"op\":\"lt_field\",\"value\":\"market_rent_ref\"}]}\n");
+            sb.append("条款「拖欠租金超过押金金额」的违规情形是押金小于欠租：\n");
+            sb.append("{\"clauseNo\":\"第二十九条\",\"name\":\"拖欠租金超过押金\",\"severity\":\"黄\",\"dsl\":[{\"field\":\"deposit_amount\",\"op\":\"lt_field\",\"value\":\"rent_arrears\"}]}\n");
+            sb.append("条款「未经审批或备案擅自对外出租」的违规情形是审批文号缺失：\n");
+            sb.append("{\"clauseNo\":\"第八条\",\"name\":\"未经审批或备案擅自出租\",\"severity\":\"红\",\"dsl\":[{\"field\":\"resolution_no\",\"op\":\"eq\",\"value\":\"\"}]}\n");
+            sb.append("\n");
+            return;
+        }
+        if ("guarantee".equals(scenario)) {
+            sb.append("- balance_ratio：数值，担保余额占净资产比例（如 0.5）\n");
+            sb.append("- guarantee_amount：数值，担保金额（万元）\n");
+            sb.append("- guaranteeee_rating：字符串，被担保方评级\n");
+            sb.append("- counter_guarantee：布尔，是否落实反担保\n");
+            sb.append("- is_holding_sub：布尔，是否控股子企业\n");
+            sb.append("- resolution_no：字符串，决议文号，空串表示缺失\n");
+            sb.append("- exemption：布尔\n");
+            sb.append("lt_field的value为另一字段名。\n\n");
+            return;
+        }
+        sb.append("- disposal_mode：字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」\n");
+        sb.append("- exemption：布尔\n");
+        sb.append("- book_value/appraised_value/listing_price/deal_price：数值（万元）\n");
+        sb.append("- resolution_no：字符串，空串表示缺失\n");
+        sb.append("- days_since_assessment：数值（天数）\n");
+        sb.append("- deal_discount：数值（成交价/挂牌价比值，如0.9）\n");
+        sb.append("lt_field的value为另一字段名。\n\n");
+        sb.append("示例：\n");
+        sb.append("条款「账面价值达到80万元的应当进场交易」的违规情形是非公开协议转让且无豁免且金额达标，故：\n");
+        sb.append("{\"clauseNo\":\"第一条\",\"name\":\"应进场未进场\",\"severity\":\"红\",\"dsl\":[{\"field\":\"disposal_mode\",\"op\":\"eq\",\"value\":\"非公开协议转让\"},{\"field\":\"exemption\",\"op\":\"eq\",\"value\":false},{\"field\":\"book_value\",\"op\":\"gte\",\"value\":80}]}\n");
+        sb.append("条款「评估结果有效期1年」的违规情形是超期，故：\n");
+        sb.append("{\"clauseNo\":\"第二条\",\"name\":\"评估报告超有效期\",\"severity\":\"红\",\"dsl\":[{\"field\":\"days_since_assessment\",\"op\":\"gt\",\"value\":365}]}\n");
+        sb.append("条款「应当形成书面决议」的违规情形是决议编号缺失，故：\n");
+        sb.append("{\"clauseNo\":\"第三条\",\"name\":\"决策程序要件缺失\",\"severity\":\"黄\",\"dsl\":[{\"field\":\"resolution_no\",\"op\":\"eq\",\"value\":\"\"}]}\n\n");
+    }
+
     /** 确定性降级：关键词模板生成规则草稿（演示政策全部覆盖） */
     List<Rule> ruleDraftsHeuristic(Policy p, List<Clause> clauses) {
+        if ("lease".equals(scenarioOf(p))) {
+            return leaseRuleDraftsHeuristic(p, clauses);
+        }
+        if ("guarantee".equals(scenarioOf(p))) {
+            return guaranteeRuleDraftsHeuristic(p, clauses);
+        }
         List<Rule> out = new ArrayList<>();
-        int i = 1;
+        int i = nextRuleIndex(p.getId());
         for (Clause c : clauses) {
             String s = c.getContent();
             Rule r = null;
@@ -461,25 +523,115 @@ public class DecomposeService {
         return out;
     }
 
+    /** 租赁场景的确定性规则草稿：租期、租金、押金、欠租、审批文号。 */
+    private List<Rule> leaseRuleDraftsHeuristic(Policy p, List<Clause> clauses) {
+        List<Rule> out = new ArrayList<>();
+        int i = nextRuleIndex(p.getId());
+        for (Clause c : clauses) {
+            String s = c.getContent();
+            String code = "D-" + p.getId() + "-" + i;
+            Rule r = null;
+            if ((s.contains("租赁期限") || s.contains("租期"))
+                    && (s.contains("5 年") || s.contains("5年") || s.contains("五年"))) {
+                r = draft(p, c, code, "租赁期限超五年未经批准", "黄",
+                        List.of(Map.of("field", "lease_term_months", "op", "gt", "value", 60)));
+            } else if (s.contains("拖欠租金") || s.contains("欠租")) {
+                r = draft(p, c, code, "拖欠租金超过押金", "黄",
+                        List.of(Map.of("field", "deposit_amount", "op", "lt_field", "value", "rent_arrears")));
+            } else if (s.contains("不得低于") && (s.contains("市场参考") || s.contains("评估"))) {
+                r = draft(p, c, code, "租金低于市场参考价", "黄",
+                        List.of(Map.of("field", "monthly_rent", "op", "lt_field", "value", "market_rent_ref")));
+            } else if ((s.contains("未经") && (s.contains("审批") || s.contains("备案")))
+                    && (s.contains("出租") || s.contains("对外出租"))) {
+                r = draft(p, c, code, "未经审批或备案擅自出租", "红",
+                        List.of(Map.of("field", "resolution_no", "op", "eq", "value", "")));
+            }
+            if (r != null) {
+                out.add(r);
+                i++;
+            }
+        }
+        return out;
+    }
+
+    /** 担保场景的确定性规则草稿：反担保、决议、担保余额占净资产比例。 */
+    private List<Rule> guaranteeRuleDraftsHeuristic(Policy p, List<Clause> clauses) {
+        List<Rule> out = new ArrayList<>();
+        int i = nextRuleIndex(p.getId());
+        for (Clause c : clauses) {
+            String s = c.getContent();
+            String code = "D-" + p.getId() + "-" + i;
+            Rule r = null;
+            if (s.contains("反担保") && (s.contains("不得") || s.contains("未"))) {
+                r = draft(p, c, code, "未落实反担保", "黄",
+                        List.of(Map.of("field", "counter_guarantee", "op", "eq", "value", false)));
+            } else if (s.contains("决议")) {
+                r = draft(p, c, code, "决策程序要件缺失", "黄",
+                        List.of(Map.of("field", "resolution_no", "op", "eq", "value", "")));
+            } else if (s.contains("担保余额") && s.contains("净资产")) {
+                Matcher m = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*%").matcher(s);
+                if (m.find()) {
+                    double ratio = Double.parseDouble(m.group(1)) / 100d;
+                    r = draft(p, c, code, "担保余额占净资产比例超限", "红",
+                            List.of(Map.of("field", "balance_ratio", "op", "gt", "value", ratio)));
+                }
+            }
+            if (r != null) {
+                out.add(r);
+                i++;
+            }
+        }
+        return out;
+    }
+
     /**
      * LLM规则草稿确定性校验（防幻觉兜底）：
      * 字段必须在值域表内；disposal_mode的eq/neq取值必须在枚举内；
      * lt_field的value必须是合法字段名。校验不过的草稿不入库。
      */
-    private static final java.util.Set<String> FIELDS = java.util.Set.of(
+    private static final Set<String> ASSET_FIELDS = Set.of(
             "disposal_mode", "exemption", "book_value", "appraised_value", "listing_price",
             "deal_price", "resolution_no", "days_since_assessment", "deal_discount");
-    private static final java.util.Set<String> DISPOSAL_MODES = java.util.Set.of("进场挂牌转让", "非公开协议转让");
+    private static final Set<String> GUARANTEE_FIELDS = Set.of(
+            "balance_ratio", "guarantee_amount", "guaranteeee_rating", "counter_guarantee",
+            "is_holding_sub", "resolution_no", "exemption");
+    private static final Set<String> LEASE_FIELDS = Set.of(
+            "lease_term_months", "monthly_rent", "market_rent_ref", "deposit_amount",
+            "rent_arrears", "is_renewal", "resolution_no", "exemption");
+    private static final Set<String> ALL_FIELDS = allFields();
+    private static final Set<String> DISPOSAL_MODES = Set.of("进场挂牌转让", "非公开协议转让");
 
+    private static Set<String> allFields() {
+        Set<String> all = new LinkedHashSet<>();
+        all.addAll(ASSET_FIELDS);
+        all.addAll(GUARANTEE_FIELDS);
+        all.addAll(LEASE_FIELDS);
+        return Set.copyOf(all);
+    }
+
+    private static Set<String> fieldsFor(String scenario) {
+        if ("lease".equals(scenario)) return LEASE_FIELDS;
+        if ("guarantee".equals(scenario)) return GUARANTEE_FIELDS;
+        if ("asset".equals(scenario)) return ASSET_FIELDS;
+        // 未归集：不预设业务字段，放行全部已知字段，等人工归集后再收紧
+        return ALL_FIELDS;
+    }
+
+    /** 向后兼容：默认按资产处置字段校验。 */
     boolean validateDsl(JsonNode dsl) {
+        return validateDsl(dsl, "asset");
+    }
+
+    boolean validateDsl(JsonNode dsl, String scenario) {
         if (dsl == null || !dsl.isArray() || dsl.isEmpty()) return false;
+        Set<String> fields = fieldsFor(scenario);
         for (JsonNode c : dsl) {
             String field = c.path("field").asText();
             String op = c.path("op").asText();
             JsonNode v = c.path("value");
-            if (!FIELDS.contains(field)) return false;
+            if (!fields.contains(field)) return false;
             if ("lt_field".equals(op)) {
-                if (!FIELDS.contains(v.asText())) return false;
+                if (!fields.contains(v.asText())) return false;
                 continue;
             }
             if ("in".equals(op)) {
@@ -494,6 +646,46 @@ public class DecomposeService {
         return true;
     }
 
+    /**
+     * 政策所属知识库 → 审核场景 / 规则集场景。
+     * <p>库 1/2/3 分别对应 asset/guarantee/lease；库 4（未归类）返回 null，
+     * 由 {@link RuleService#place(Rule)} 自动落到「未归集」规则集。
+     */
+    static String scenarioOf(Policy p) {
+        Long libraryId = p == null ? null : p.getLibraryId();
+        if (libraryId == null) return null;
+        return switch (libraryId.intValue()) {
+            case 1 -> "asset";
+            case 2 -> "guarantee";
+            case 3 -> "lease";
+            default -> null;
+        };
+    }
+
+    /**
+     * 把本轮规则所属规则集挂到同场景的审核场景。
+     * <p>审核场景与规则集通过 review_scenario_rule_set 关联；V30 迁移已按 scenario 预置，
+     * 这里再幂等补一次，兼容历史库或运营手工删掉关联的情况。
+     */
+    private void bindReviewScenario(Policy p, List<Rule> drafts) {
+        String scenario = scenarioOf(p);
+        if (scenario == null || drafts.isEmpty()) return;
+        Long setId = drafts.get(0).getSetId();
+        if (setId == null) return;
+        try {
+            List<Long> scenarioIds = jdbc.queryForList(
+                    "SELECT id FROM review_scenario WHERE doc_type = ? ORDER BY id LIMIT 1",
+                    Long.class, scenario);
+            if (scenarioIds.isEmpty()) return;
+            jdbc.update("INSERT INTO review_scenario_rule_set (scenario_id, set_id) VALUES (?, ?) "
+                            + "ON CONFLICT (scenario_id, set_id) DO NOTHING",
+                    scenarioIds.get(0), setId);
+        } catch (DataAccessException e) {
+            log.warn("bind review scenario skipped policyId={} scenario={} setId={} reason={}",
+                    p.getId(), scenario, setId, e.getMessage());
+        }
+    }
+
     private Rule draft(Policy p, Clause c, String code, String name, String severity, List<Map<String, Object>> dsl) {
         Rule r = new Rule();
         r.setCode(code);
@@ -505,13 +697,30 @@ public class DecomposeService {
             log.warn("serialize heuristic rule dsl failed policyId={} clauseNo={}", p.getId(), c.getClauseNo(), e);
             r.setDsl("[]");
         }
-        r.setClauseRef(p.getTitle() + " " + c.getClauseNo());
+        r.setClauseRef(c.getClauseNo());
         r.setClauseId(c.getId());
-        r.setScenario("asset");
+        r.setScenario(scenarioOf(p));
         r.setStatus("draft");
         r.setEnabled(true);
         r.setVersion(1L);
         return r;
+    }
+
+    /** 本政策已有规则的最大序号 + 1，避免与保留下来的已发布规则撞 uk_rule_code。 */
+    private int nextRuleIndex(Long policyId) {
+        String prefix = "D-" + policyId + "-";
+        int max = 0;
+        for (Rule r : ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
+                .likeRight(Rule::getCode, prefix))) {
+            String code = r.getCode();
+            if (code == null || !code.startsWith(prefix)) continue;
+            try {
+                max = Math.max(max, Integer.parseInt(code.substring(prefix.length())));
+            } catch (NumberFormatException ignored) {
+                // 手工编码不符合 D-<policyId>-<n> 时跳过
+            }
+        }
+        return max + 1;
     }
 
     private Clause findByNo(List<Clause> clauses, String no) {
