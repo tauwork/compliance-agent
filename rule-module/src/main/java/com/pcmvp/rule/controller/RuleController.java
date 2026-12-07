@@ -5,6 +5,7 @@ import com.pcmvp.rule.service.RuleService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/rules")
@@ -14,6 +15,40 @@ public class RuleController {
 
     public RuleController(RuleService service) {
         this.service = service;
+    }
+
+    @GetMapping("/tree")
+    public List<Map<String, Object>> tree() {
+        return service.tree();
+    }
+
+    @PostMapping("/categories")
+    public com.pcmvp.rule.domain.RuleCategory createCategory(@RequestBody Map<String, String> body) {
+        return service.createCategory(body.get("name"));
+    }
+
+    @PutMapping("/categories/{id}")
+    public com.pcmvp.rule.domain.RuleCategory renameCategory(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        return service.renameCategory(id, body.get("name"));
+    }
+
+    @DeleteMapping("/categories/{id}")
+    public void deleteCategory(@PathVariable Long id) {
+        service.deleteCategory(id);
+    }
+
+    @PostMapping("/sets")
+    public com.pcmvp.rule.domain.RuleSet createSet(@RequestBody Map<String, Object> body) {
+        Object categoryId = body.get("categoryId");
+        Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
+        Object description = body.get("description");
+        return service.createSet(id, (String) body.get("name"), description == null ? null : description.toString());
+    }
+
+    @PutMapping("/{id}/set")
+    public Rule assign(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Object setId = body.get("setId");
+        return service.assign(id, setId == null ? null : Long.valueOf(setId.toString()));
     }
 
     @GetMapping

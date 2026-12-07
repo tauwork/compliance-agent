@@ -21,6 +21,7 @@ import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.service.RuleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -59,6 +60,7 @@ public class DecomposeService {
     private final ObligationMapper obligationMapper;
     private final ControlPointMapper controlPointMapper;
     private final RuleMapper ruleMapper;
+    private final RuleService ruleService;
     private final DeepSeekClient llm;
     private final HashChainService chain;
     private final AnchorService anchors;
@@ -69,7 +71,7 @@ public class DecomposeService {
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                             ObligationMapper obligationMapper, ControlPointMapper controlPointMapper,
-                            RuleMapper ruleMapper, DeepSeekClient llm, HashChainService chain,
+                            RuleMapper ruleMapper, RuleService ruleService, DeepSeekClient llm, HashChainService chain,
                             AnchorService anchors, BlockCodec codec, PolicyDocService policyDocService,
                             com.pcmvp.policy.structure.StructureProperties structureProps) {
         this.policyMapper = policyMapper;
@@ -77,6 +79,7 @@ public class DecomposeService {
         this.obligationMapper = obligationMapper;
         this.controlPointMapper = controlPointMapper;
         this.ruleMapper = ruleMapper;
+        this.ruleService = ruleService;
         this.llm = llm;
         this.chain = chain;
         this.anchors = anchors;
@@ -142,6 +145,7 @@ public class DecomposeService {
                 ? ruleDraftsFromLlm(p, clauses)
                 : ruleDraftsHeuristic(p, clauses);
         for (Rule r : drafts) {
+            ruleService.place(r);
             ruleMapper.insert(r);
         }
 

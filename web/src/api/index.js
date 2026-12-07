@@ -34,6 +34,12 @@ export const getLlmUsageDetails = (params) => http.get('/stats/llm-usage/details
 
 // 规则
 export const getRules = (status) => http.get('/rules', { params: { status } }).then(r => r.data)
+export const getRuleTree = () => http.get('/rules/tree').then(r => r.data)
+export const createRuleCategory = (name) => http.post('/rules/categories', { name }).then(r => r.data)
+export const renameRuleCategory = (id, name) => http.put(`/rules/categories/${id}`, { name }).then(r => r.data)
+export const deleteRuleCategory = (id) => http.delete(`/rules/categories/${id}`)
+export const createRuleSet = (body) => http.post('/rules/sets', body).then(r => r.data)
+export const assignRuleSet = (id, setId) => http.put(`/rules/${id}/set`, { setId }).then(r => r.data)
 export const ruleTransition = (id, action) => http.post(`/rules/${id}/transition`, null, { params: { action } }).then(r => r.data)
 export const toggleRule = (id) => http.put(`/rules/${id}/toggle`).then(r => r.data)
 

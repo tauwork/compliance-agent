@@ -15,7 +15,7 @@ public final class SystemCatalog {
                     new Item("/assistant", "AI工作台"))),
             new Group("政策法规", List.of(
                     new Item("/policies", "知识库"),
-                    new Item("/rules", "规则库"),
+                    new Item("/rules", "规则集"),
                     new Item("/ontology", "本体库"))),
             new Group("业务单据", List.of(
                     new Item("/documents/formal", "正式单据"),

@@ -8,12 +8,6 @@
           <div class="t2">三资监管</div>
         </div>
       </div>
-      <div class="search">
-        <svg viewBox="0 0 24 24" class="search-ico" aria-hidden="true">
-          <circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" />
-        </svg>
-        <input v-model="keyword" placeholder="搜索菜单" aria-label="搜索菜单" />
-      </div>
       <el-menu :key="menuKey" :default-active="active" :default-openeds="opened" router
                background-color="#10192b" text-color="#c5d0e0" active-text-color="#fff"
                class="menu" @open="onOpen" @close="onClose">
@@ -27,8 +21,6 @@
           </el-menu-item>
         </el-sub-menu>
       </el-menu>
-      <div v-if="keyword.trim() && !visible.length" class="empty">没有匹配的菜单</div>
-      <div class="ft">演示系统均为模拟数据</div>
     </el-aside>
     <el-container>
       <el-header class="top">
@@ -69,7 +61,7 @@ const groups = [
   ]},
   { key: 'policy', label: '政策法规', items: [
     { path: '/policies', name: '知识库', icon: 'M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm8 0v4h4M8 12h8M8 16h6' },
-    { path: '/rules', name: '规则库', icon: 'M5 7h14M5 12h14M5 17h9' },
+    { path: '/rules', name: '规则集', icon: 'M5 7h14M5 12h14M5 17h9' },
     { path: '/ontology', name: '本体库', icon: 'M12 4a2 2 0 1 0 .01 0zM5 16a2 2 0 1 0 .01 0zM19 16a2 2 0 1 0 .01 0zM12 6v5M12 11 6.5 15M12 11l5.5 4' }
   ]},
   { key: 'docs', label: '业务单据', items: [
@@ -98,26 +90,16 @@ const groups = [
 const names = Object.fromEntries(groups.flatMap(g => g.items.map(i => [i.path, i.name])))
 const route = useRoute()
 const router = useRouter()
-const keyword = ref('')
 const opened = ref(groups.map(g => g.key))
 const menuKey = ref(0)
-let openedBeforeSearch = null
 
 const active = computed(() => menuOf(route.path))
 const activeName = computed(() => names[active.value] || '')
 const switchable = computed(() => session.users.filter(u => u.enabled))
 const initial = computed(() => (session.user?.displayName || '用').slice(0, 1))
-const permitted = computed(() => groups
+const visible = computed(() => groups
   .map(g => ({ ...g, items: g.items.filter(i => session.menus.includes(i.path)) }))
   .filter(g => g.items.length))
-const visible = computed(() => {
-  const q = keyword.value.trim()
-  if (!q) return permitted.value
-  return permitted.value.map(g => {
-    const items = g.label.includes(q) ? g.items : g.items.filter(i => i.name.includes(q))
-    return { ...g, items }
-  }).filter(g => g.items.length)
-})
 
 function menuOf(path) {
   if (path.startsWith('/policies')) return '/policies'
@@ -140,14 +122,6 @@ async function switchUser(id) {
   if (id === session.user?.id) return
   await setCurrentUser(id)
 }
-
-watch(keyword, (val, prev) => {
-  const now = val.trim()
-  const before = (prev || '').trim()
-  if (now && !before) openedBeforeSearch = [...opened.value]
-  opened.value = now ? visible.value.map(g => g.key) : (openedBeforeSearch || groups.map(g => g.key))
-  menuKey.value += 1
-})
 
 function onOpen(key) {
   if (!opened.value.includes(key)) opened.value = [...opened.value, key]
@@ -181,12 +155,6 @@ html, body, #app { margin: 0; height: 100%; font-family: var(--el-font-family); 
   color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; letter-spacing: 0; flex: none; }
 .logo .t1 { font-size: 15px; font-weight: 650; color: #fff; letter-spacing: .4px; }
 .logo .t2 { font-size: 11px; color: #8ea0bb; margin-top: 2px; letter-spacing: .12em; }
-.search { position: relative; margin: 0 14px 8px; }
-.search input { width: 100%; box-sizing: border-box; height: 34px; border: 1px solid rgba(255,255,255,.08);
-  background: rgba(255,255,255,.05); color: #e8eef8; border-radius: 8px; padding: 0 12px 0 32px; outline: none; font-size: 13px; }
-.search input::placeholder { color: #7e90aa; }
-.search input:focus { border-color: rgba(120, 166, 224, .7); background: rgba(255,255,255,.08); }
-.search-ico { position: absolute; left: 10px; top: 9px; width: 15px; height: 15px; stroke: #8ea0bb; fill: none; stroke-width: 1.8; }
 .menu { flex: 1; min-height: 0; border-right: none; overflow-y: auto; padding-bottom: 8px; }
 .menu .el-sub-menu__title { height: 36px; line-height: 36px; color: #8ea0bb !important; font-size: 12px; letter-spacing: .08em; }
 .menu .el-sub-menu__title:hover { background: rgba(255,255,255,.04) !important; color: #d5deec !important; }
@@ -197,8 +165,6 @@ html, body, #app { margin: 0; height: 100%; font-family: var(--el-font-family); 
 .menu .el-sub-menu .el-menu { background: transparent !important; }
 .group { font-weight: 600; }
 .ico { width: 16px; height: 16px; margin-right: 8px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
-.empty { padding: 12px 18px; font-size: 12px; color: #7e90aa; }
-.ft { padding: 14px 18px; font-size: 11px; color: #667892; border-top: 1px solid rgba(255,255,255,.06); }
 .top { height: 56px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
 .crumb { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; white-space: nowrap; }
 .crumb-k { color: var(--muted); }

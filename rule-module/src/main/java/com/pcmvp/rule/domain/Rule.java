@@ -31,6 +31,8 @@ public class Rule {
 
     private String scenario;      // 场景隔离：asset/guarantee/lease（评估按场景过滤，防跨场景误命中）
 
+    private Long setId;           // 所属规则集（整理用，不参与判定）
+
     private Long clauseId;        // 关联条款ID（拆解链路发布时回填，M2）
 
     private String status;        // draft/trial/published/rejected

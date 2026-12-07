@@ -1,8 +1,13 @@
 package com.pcmvp.rule.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.domain.RuleCategory;
+import com.pcmvp.rule.domain.RuleSet;
+import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.mapper.RuleSetMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -10,7 +15,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** 规则管理：CRUD、启停热更新、草稿状态流转（draft→trial→published/rejected） */
 @Service
@@ -19,11 +28,139 @@ public class RuleService {
     private static final Logger log = LoggerFactory.getLogger(RuleService.class);
 
     private final RuleMapper mapper;
+    private final RuleCategoryMapper categoryMapper;
+    private final RuleSetMapper setMapper;
     private final DroolsEvalService evalService;
 
-    public RuleService(RuleMapper mapper, DroolsEvalService evalService) {
+    public RuleService(RuleMapper mapper, RuleCategoryMapper categoryMapper, RuleSetMapper setMapper,
+                       DroolsEvalService evalService) {
         this.mapper = mapper;
+        this.categoryMapper = categoryMapper;
+        this.setMapper = setMapper;
         this.evalService = evalService;
+    }
+
+    public List<Map<String, Object>> tree() {
+        List<Rule> rules = mapper.selectList(null);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (RuleCategory category : categoryMapper.selectList(
+                new LambdaQueryWrapper<RuleCategory>().orderByAsc(RuleCategory::getId))) {
+            List<Map<String, Object>> sets = new ArrayList<>();
+            for (RuleSet set : setMapper.selectList(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getCategoryId, category.getId())
+                    .orderByAsc(RuleSet::getId))) {
+                long count = rules.stream().filter(r -> set.getId().equals(r.getSetId())).count();
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", set.getId());
+                row.put("name", set.getName());
+                row.put("description", set.getDescription());
+                row.put("scenario", set.getScenario());
+                row.put("ruleCount", count);
+                sets.add(row);
+            }
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("id", category.getId());
+            node.put("name", category.getName());
+            node.put("sets", sets);
+            out.add(node);
+        }
+        return out;
+    }
+
+    @Transactional
+    public RuleCategory createCategory(String name) {
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类名称必填");
+        }
+        RuleCategory category = new RuleCategory();
+        category.setName(name.trim());
+        category.setCreatedAt(LocalDateTime.now());
+        categoryMapper.insert(category);
+        return category;
+    }
+
+    @Transactional
+    public RuleCategory renameCategory(Long id, String name) {
+        RuleCategory category = categoryMapper.selectById(id);
+        if (category == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "分类不存在");
+        }
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类名称必填");
+        }
+        category.setName(name.trim());
+        categoryMapper.updateById(category);
+        return category;
+    }
+
+    /** 删除分类及其规则集。规则保留，改放到其他分类下的「未归集」；没有则暂时不归属。 */
+    @Transactional
+    public void deleteCategory(Long id) {
+        if (categoryMapper.selectById(id) == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "分类不存在");
+        }
+        List<Long> setIds = setMapper.selectList(new LambdaQueryWrapper<RuleSet>()
+                        .eq(RuleSet::getCategoryId, id))
+                .stream().map(RuleSet::getId).toList();
+        if (!setIds.isEmpty()) {
+            RuleSet fallback = setMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getName, "未归集")
+                    .notIn(RuleSet::getId, setIds)
+                    .orderByAsc(RuleSet::getId)
+                    .last("LIMIT 1"));
+            mapper.update(null, new LambdaUpdateWrapper<Rule>()
+                    .in(Rule::getSetId, setIds)
+                    .set(Rule::getSetId, fallback == null ? null : fallback.getId()));
+            setMapper.delete(new LambdaQueryWrapper<RuleSet>().eq(RuleSet::getCategoryId, id));
+        }
+        categoryMapper.deleteById(id);
+    }
+
+    @Transactional
+    public RuleSet createSet(Long categoryId, String name, String description) {
+        if (categoryId == null || categoryMapper.selectById(categoryId) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类不存在");
+        }
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "规则集名称必填");
+        }
+        RuleSet set = new RuleSet();
+        set.setCategoryId(categoryId);
+        set.setName(name.trim());
+        set.setDescription(description);
+        set.setCreatedAt(LocalDateTime.now());
+        setMapper.insert(set);
+        return set;
+    }
+
+    /** 新规则没指定规则集时，按场景归入内置集合，对不上就放进未归集。 */
+    public void place(Rule r) {
+        if (r.getSetId() != null) return;
+        RuleSet set = null;
+        if (r.getScenario() != null && !r.getScenario().isBlank()) {
+            set = setMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getScenario, r.getScenario())
+                    .orderByAsc(RuleSet::getId)
+                    .last("LIMIT 1"));
+        }
+        if (set == null) {
+            set = setMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getName, "未归集")
+                    .orderByAsc(RuleSet::getId)
+                    .last("LIMIT 1"));
+        }
+        if (set != null) r.setSetId(set.getId());
+    }
+
+    @Transactional
+    public Rule assign(Long id, Long setId) {
+        if (setId == null || setMapper.selectById(setId) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "规则集不存在");
+        }
+        Rule r = get(id);
+        r.setSetId(setId);
+        mapper.updateById(r);
+        return get(id);
     }
 
     public List<Rule> list(String status) {
@@ -46,6 +183,7 @@ public class RuleService {
         if (r.getStatus() == null) r.setStatus("draft");
         if (r.getEnabled() == null) r.setEnabled(true);
         if (r.getVersion() == null) r.setVersion(1L);
+        place(r);
         mapper.insert(r);
         evalService.invalidate();
         log.info("rule created id={} code={} severity={} status={}", r.getId(), r.getCode(), r.getSeverity(), r.getStatus());

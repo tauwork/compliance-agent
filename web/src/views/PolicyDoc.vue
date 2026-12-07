@@ -121,7 +121,7 @@
 
       <el-tab-pane :label="`规则 ${rules.length}`" name="rules">
         <div class="bar">
-          <span class="hint">规则拆解保持原来的流水线。发布后进入 AI 规则库，并参与预审和巡检。</span>
+          <span class="hint">规则拆解保持原来的流水线。发布后进入规则集，并参与预审和巡检。</span>
           <el-button size="small" type="primary" :loading="decomposing" @click="runDecompose">发起拆解</el-button>
         </div>
         <el-table :data="rules" stripe empty-text="还没有规则。发起拆解后会出现在这里。">
