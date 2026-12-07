@@ -84,6 +84,19 @@
     <el-dialog v-model="open" :title="active ? `${active.code} ${active.name}` : '规则'" width="640px">
       <template v-if="active">
         <div class="meta">{{ scenarioName(active.scenario) }} · {{ statusText(active.status) }} · {{ active.clauseRef || '未填依据' }}</div>
+        <div v-if="sources.length" class="rule-source">
+          <div class="source-title">出处</div>
+          <div v-for="s in sources" :key="s.id" class="source-row">
+            <div><b>{{ s.policyTitle || ('政策 #' + s.policyId) }}</b></div>
+            <div v-if="s.chapterPath" class="hint">{{ s.chapterPath }}</div>
+            <div class="hint">
+              {{ s.clauseNo || s.clauseKey || '条款' }}
+              <template v-if="s.pageNo"> · 第 {{ s.pageNo }} 页</template>
+              <template v-if="s.generationMode"> · {{ s.generationMode === 'llm' ? 'LLM 生成' : '规则生成' }}</template>
+            </div>
+            <blockquote v-if="s.quote">{{ s.quote }}</blockquote>
+          </div>
+        </div>
         <el-form label-width="90px">
           <el-form-item label="所属规则集">
             <el-select :model-value="active.setId" style="width: 100%" @change="move">
@@ -139,7 +152,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getRuleTree, getRules, renameRuleCategory, ruleTransition, toggleRule } from '../api'
+import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getRuleSource, getRuleTree, getRules, renameRuleCategory, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 
 const tree = ref([])
@@ -151,6 +164,7 @@ const source = ref('all')
 const status = ref('all')
 const open = ref(false)
 const active = ref(null)
+const sources = ref([])
 const catDlg = ref(false)
 const renameDlg = ref(false)
 const renameId = ref(null)
@@ -208,9 +222,15 @@ function pick(category, set) {
   setName.value = set.name
   setForm.value.categoryId = category.id
 }
-function openRow(row) {
+async function openRow(row) {
   active.value = row
   open.value = true
+  sources.value = []
+  try {
+    sources.value = await getRuleSource(row.id)
+  } catch {
+    // 老规则可能还没有 rule_source，详情页仍展示规则本身
+  }
 }
 function openSet() {
   if (!setForm.value.categoryId && tree.value[0]) setForm.value.categoryId = tree.value[0].id
@@ -331,4 +351,9 @@ onMounted(load)
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .cond { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f3f8; font-size: 13px; }
 .cond span { color: #7b8aa0; }
+.rule-source { border: 1px solid #e6edf7; background: #f8fbff; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.source-title { font-weight: 700; margin-bottom: 6px; }
+.source-row { padding: 6px 0; border-top: 1px dashed #e1e9f5; font-size: 13px; }
+.source-row:first-of-type { border-top: none; }
+.source-row blockquote { margin: 6px 0 0; padding: 6px 10px; background: #fff; border-left: 3px solid #a9c3e8; color: #46566d; white-space: pre-wrap; }
 </style>

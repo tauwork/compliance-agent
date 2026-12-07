@@ -6,6 +6,7 @@ import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.domain.PolicyChunk;
 import com.pcmvp.policy.domain.PolicyLibrary;
 import com.pcmvp.policy.domain.PolicySourceFile;
+import com.pcmvp.policy.classify.PolicyScenarioDetector;
 import com.pcmvp.policy.ingest.model.BlockCollector;
 import com.pcmvp.policy.ingest.model.DocBlock;
 import com.pcmvp.policy.ingest.model.DocumentParseException;
@@ -22,6 +23,7 @@ import com.pcmvp.policy.dedup.PolicyDedupService;
 import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.structure.PlainTextBlockBuilder;
 import com.pcmvp.policy.structure.PolicyStructureService;
+import com.pcmvp.policy.structure.StructureQuality;
 import com.pcmvp.policy.structure.model.ChunkUnit;
 import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.slf4j.Logger;
@@ -77,6 +79,7 @@ public class PolicyIngestService {
     private final ObjectProvider<IngestAudit> auditProvider;
     private final PolicyStructureService structureService;
     private final PolicyDedupService dedupService;
+    private final PolicyScenarioDetector scenarioDetector;
 
     public PolicyIngestService(PolicySourceFileMapper fileMapper, PolicyChunkMapper chunkMapper,
                                PolicyLibraryMapper libraryMapper, PolicyService policyService,
@@ -84,7 +87,8 @@ public class PolicyIngestService {
                                List<DocumentParser> parsers, BlockCodec codec, IngestProperties props,
                                PdfPageRenderer renderer, OcrEngine ocr,
                                PolicyOcrWorker ocrWorker, ObjectProvider<IngestAudit> auditProvider,
-                               PolicyStructureService structureService, PolicyDedupService dedupService) {
+                               PolicyStructureService structureService, PolicyDedupService dedupService,
+                               PolicyScenarioDetector scenarioDetector) {
         this.fileMapper = fileMapper;
         this.chunkMapper = chunkMapper;
         this.libraryMapper = libraryMapper;
@@ -100,6 +104,7 @@ public class PolicyIngestService {
         this.auditProvider = auditProvider;
         this.structureService = structureService;
         this.dedupService = dedupService;
+        this.scenarioDetector = scenarioDetector;
     }
 
     // ---------------- 摄取 ----------------
@@ -149,7 +154,6 @@ public class PolicyIngestService {
         String text = doc.text() == null ? "" : doc.text();
         List<Integer> scanned = doc.meta().scannedPages();
         BigDecimal ratio = ClauseDiagnostics.ratio(text);
-        boolean lowClause = ClauseDiagnostics.needsReview(ratio, props.getClauseHintThreshold());
         if (text.isBlank() && scanned.isEmpty()) {
             return markFailed(row, "解析后没有可用文本", reused);
         }
@@ -188,14 +192,17 @@ public class PolicyIngestService {
             row.setOcrPagesDone(0);
             row.setOcrMessage(null);
         } else {
-            if (lowClause) {
-                messages.add("条款号命中率偏低（" + ratio + "），疑似使用阿拉伯数字或特殊编号，建议人工校正后再拆解");
-            }
             if (doc.meta().encodingUncertain()) {
                 messages.add("编码无法确定，已按替换模式解码，请校对");
             }
             if (doc.meta().note() != null && !doc.meta().note().isBlank()) {
                 messages.add(doc.meta().note());
+            }
+            // 按结构模式做覆盖率诊断，并比较“识别业务域”和用户选择的库。
+            String structureWarning = structureCoverageWarning(text, doc.blocks(), row.getId(),
+                    row.getDraftTitle(), row.getLibraryId());
+            if (structureWarning != null) {
+                messages.add(structureWarning);
             }
             status = messages.isEmpty() ? PolicySourceFile.STATUS_READY : PolicySourceFile.STATUS_NEEDS_REVIEW;
             row.setParseStatus(status);
@@ -320,7 +327,9 @@ public class PolicyIngestService {
                 row.setBlocksJson(lineBlocks(cleaned));
                 BigDecimal ratio = ClauseDiagnostics.ratio(cleaned);
                 row.setClauseHintRatio(ratio);
-                row.setParseStatus(ClauseDiagnostics.needsReview(ratio, props.getClauseHintThreshold())
+                boolean structureWarning = structureCoverageWarning(cleaned,
+                        codec.decode(row.getBlocksJson()), row.getId(), row.getDraftTitle(), row.getLibraryId()) != null;
+                row.setParseStatus(structureWarning
                         ? PolicySourceFile.STATUS_NEEDS_REVIEW : PolicySourceFile.STATUS_READY);
             }
         }
@@ -388,7 +397,9 @@ public class PolicyIngestService {
             row.setOcrPagesTotal(scanned.size());
             row.setOcrPagesDone(0);
         } else {
-            row.setParseStatus(ClauseDiagnostics.needsReview(ratio, props.getClauseHintThreshold())
+            boolean structureWarning = structureCoverageWarning(text, doc.blocks(), row.getId(),
+                    row.getDraftTitle(), row.getLibraryId()) != null;
+            row.setParseStatus(structureWarning
                     ? PolicySourceFile.STATUS_NEEDS_REVIEW : PolicySourceFile.STATUS_READY);
             row.setOcrState(PolicySourceFile.OCR_NONE);
             row.setOcrPagesTotal(0);
@@ -489,6 +500,8 @@ public class PolicyIngestService {
         p.setSourceText(text);
         p.setSourceType(row.getSourceType());
         p.setSourceFileId(row.getId());
+        PolicyScenarioDetector.Detection classification = classify(row, text);
+        p.setClassification(classification.policyType());
 
         // 跨渠道去重：上传 PDF 与粘贴全文最终都落到 policy.source_text，必须用同一套正文指纹
         DedupCheck check = dedupService.check(text, p.getDocNo(), p.getLibraryId(), null);
@@ -625,6 +638,28 @@ public class PolicyIngestService {
         m.put("previewTotal", preview.total());
         m.put("structureMode", preview.mode());
         m.put("previewWarnings", preview.warnings());
+        m.put("classification", preview.detection().policyType());
+        m.put("primaryDomains", preview.detection().primaryDomains());
+        m.put("domainStats", preview.detection().domainStats());
+        m.put("classificationSource", preview.detection().source());
+        m.put("classificationConfidence", preview.detection().confidence());
+        List<String> classificationWarnings = new ArrayList<>(preview.detection().warnings());
+        Long effectiveLibraryId = row.getLibraryId();
+        if (row.getPolicyId() != null) {
+            try {
+                Policy linked = policyService.get(row.getPolicyId());
+                if (linked.getLibraryId() != null) {
+                    effectiveLibraryId = linked.getLibraryId();
+                }
+            } catch (RuntimeException ignored) {
+                // 政策已删除时沿用草稿库，不让详情接口 500
+            }
+        }
+        String conflict = classificationConflict(preview.detection(), effectiveLibraryId);
+        if (conflict != null) {
+            classificationWarnings.add(conflict);
+        }
+        m.put("classificationWarnings", classificationWarnings);
         return m;
     }
 
@@ -708,6 +743,10 @@ public class PolicyIngestService {
      * 同时附带 L1/L2/L3 去重结果，前端可在确认入库前提示。
      */
     public Map<String, Object> previewText(String text, String docNo, Long libraryId) {
+        return previewText(text, docNo, libraryId, null);
+    }
+
+    public Map<String, Object> previewText(String text, String docNo, Long libraryId, String title) {
         if (text == null || text.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "全文不能为空");
         }
@@ -716,7 +755,7 @@ public class PolicyIngestService {
         }
         // 不做字符清洗：预览必须和 create() 实际入库的 sourceText 完全一致，否则偏移与分片会失真
         StructuredDocument doc = structureService.buildPreview(text, PlainTextBlockBuilder.build(text), 0L);
-        PreviewResult preview = shape(doc);
+        PreviewResult preview = shape(doc, title, libraryId);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("charCount", text.length());
         m.put("clauseCount", doc.clauses().size());
@@ -726,6 +765,17 @@ public class PolicyIngestService {
         m.put("previewTotal", preview.total());
         m.put("structureMode", preview.mode());
         m.put("previewWarnings", preview.warnings());
+        m.put("classification", preview.detection().policyType());
+        m.put("primaryDomains", preview.detection().primaryDomains());
+        m.put("domainStats", preview.detection().domainStats());
+        m.put("classificationSource", preview.detection().source());
+        m.put("classificationConfidence", preview.detection().confidence());
+        List<String> classificationWarnings = new ArrayList<>(preview.detection().warnings());
+        String conflict = classificationConflict(preview.detection(), libraryId);
+        if (conflict != null) {
+            classificationWarnings.add(conflict);
+        }
+        m.put("classificationWarnings", classificationWarnings);
         m.put("dedup", dedupService.check(text, docNo, libraryId, null).toMap());
         return m;
     }
@@ -734,16 +784,26 @@ public class PolicyIngestService {
      * 预览与实际入库同一口径：都走 PolicyStructureService 的 StructureScanner。
      * <p>这是 CHUNK-03 的关键——预览如果还按旧 split() 切，用户会看到“预览 X 片、入库 Y 片”。
      */
+    /** 确认入库时落政策级分类；预览与正式解析共用同一套检测。 */
+    private PolicyScenarioDetector.Detection classify(PolicySourceFile row, String text) {
+        List<DocBlock> blocks = codec.decode(row.getBlocksJson());
+        StructuredDocument doc = structureService.buildPreview(text, blocks, row.getId());
+        return scenarioDetector.detect(row.getDraftTitle(),
+                PolicyScenarioDetector.fromUnits(doc.clauses()));
+    }
+
     private PreviewResult preview(PolicySourceFile row) {
         String text = row.getTextContent();
         if (text == null || text.isBlank()) {
-            return new PreviewResult(List.of(), 0, "EMPTY", List.of());
+            return new PreviewResult(List.of(), 0, "EMPTY", List.of(),
+                    PolicyScenarioDetector.Detection.empty());
         }
         List<DocBlock> blocks = codec.decode(row.getBlocksJson());
-        return shape(structureService.buildPreview(text, blocks, row.getId()));
+        return shape(structureService.buildPreview(text, blocks, row.getId()),
+                row.getDraftTitle(), row.getLibraryId());
     }
 
-    private PreviewResult shape(StructuredDocument doc) {
+    private PreviewResult shape(StructuredDocument doc, String title, Long libraryId) {
         List<Map<String, Object>> out = new ArrayList<>();
         int limit = Math.min(8, doc.chunks().size());
         for (int i = 0; i < limit; i++) {
@@ -756,11 +816,82 @@ public class PolicyIngestService {
             item.put("unitType", u.unitType());
             out.add(item);
         }
-        return new PreviewResult(out, doc.chunks().size(), doc.structureMode(), doc.warnings());
+        PolicyScenarioDetector.Detection detection = scenarioDetector.detect(title,
+                PolicyScenarioDetector.fromUnits(doc.clauses()));
+        return new PreviewResult(out, doc.chunks().size(), doc.structureMode(), doc.warnings(), detection);
     }
 
     private record PreviewResult(List<Map<String, Object>> items, int total,
-                                 String mode, List<String> warnings) {
+                                 String mode, List<String> warnings,
+                                 PolicyScenarioDetector.Detection detection) {
+    }
+
+    /**
+     * 结构覆盖率兜底：只靠 clauseHintRatio 会把“只认出 6 条、剩下 59 条没认出来”判成 100%。
+     * <p>正文有足够多的“第X条”候选，但结构层切出的 clause 明显少于候选时，返回可读警告。
+     * 检查失败不影响摄取主流程，只记日志。
+     */
+    private String structureCoverageWarning(String text, List<DocBlock> blocks, Long fileId,
+                                            String title, Long libraryId) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            StructuredDocument preview = structureService.buildPreview(text, blocks,
+                    fileId == null ? 0L : fileId);
+            String structureWarning = StructureQuality.warning(preview, text);
+            if (structureWarning != null) {
+                return structureWarning;
+            }
+            PolicyScenarioDetector.Detection detection = scenarioDetector.detect(title,
+                    PolicyScenarioDetector.fromUnits(preview.clauses()));
+            return classificationConflict(detection, libraryId);
+        } catch (RuntimeException e) {
+            log.warn("structure coverage check failed fileId={} reason={}", fileId, e.toString());
+            return null;
+        }
+    }
+
+    private String classificationConflict(PolicyScenarioDetector.Detection detection, Long libraryId) {
+        if (detection == null || libraryId == null) {
+            return null;
+        }
+        PolicyLibrary library = libraryMapper.selectById(libraryId);
+        if (library == null) {
+            return null;
+        }
+        String selected = library.getScenario();
+        if (selected == null || selected.isBlank()) {
+            if ("composite".equals(detection.policyType())
+                    && !library.getName().contains("综合")) {
+                return "系统识别为综合政策（" + domainsLabel(detection.primaryDomains())
+                        + "），建议先按“综合政策/待归类”归档，再按条款业务域生成规则";
+            }
+            return null;
+        }
+        if ("composite".equals(detection.policyType())) {
+            return "系统识别为综合政策（" + domainsLabel(detection.primaryDomains())
+                    + "），当前选择“" + library.getName() + "”会漏掉其他业务域的规则，建议改到“综合政策/待归类”";
+        }
+        if (detection.primaryDomains().size() == 1) {
+            String detected = detection.primaryDomains().get(0);
+            if (!selected.equals(detected)) {
+                return "内容更像“" + PolicyScenarioDetector.label(detected) + "”，当前选择“"
+                        + library.getName() + "”，请确认归类是否正确";
+            }
+        } else if (detection.primaryDomains().isEmpty()) {
+            return "正文未检测到“" + PolicyScenarioDetector.label(selected)
+                    + "”相关内容，当前库可能归类不准确，建议改到“待归类/综合政策”";
+        }
+        return null;
+    }
+
+    private static String domainsLabel(List<String> domains) {
+        if (domains == null || domains.isEmpty()) {
+            return "未识别";
+        }
+        return domains.stream().map(PolicyScenarioDetector::label)
+                .reduce((a, b) -> a + " + " + b).orElse("未识别");
     }
 
     /** 人工改写后按行重建块：页码不再可靠（所以留空），行号仍准确 */

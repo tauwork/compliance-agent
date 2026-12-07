@@ -1,6 +1,8 @@
 package com.pcmvp.policy.structure;
 
 import com.pcmvp.policy.ingest.BlockCodec;
+import com.pcmvp.policy.ingest.ClauseDiagnostics;
+import com.pcmvp.policy.ingest.TextNormalizer;
 import com.pcmvp.policy.ingest.model.DocBlock;
 import com.pcmvp.policy.ingest.model.DocLocator;
 import com.pcmvp.policy.structure.model.ChunkUnit;
@@ -39,8 +41,10 @@ final class StructureScanner {
 
     StructureScanner(String sourceText, List<DocBlock> blocks, int maxChunkChars,
                      long policyId, BlockCodec codec) {
-        this.sourceText = sourceText == null ? "" : sourceText;
-        this.blocks = blocks == null ? List.of() : blocks;
+        // 兼容字符归一化放在扫描器入口，保证 rebuild/预览即使拿到的是历史脏文本也能正确识别；
+        // 替换严格一对一，blocks 的 charStart/charEnd 仍然可用。
+        this.sourceText = TextNormalizer.normalize(sourceText == null ? "" : sourceText);
+        this.blocks = normalizeBlocks(blocks);
         this.maxChunkChars = maxChunkChars;
         this.policyId = policyId;
         this.codec = codec;
@@ -59,7 +63,55 @@ final class StructureScanner {
         if (clauses.isEmpty()) {
             warnings.add("structureMode=" + mode + ", no clause recognized");
         }
+        addCoverageWarnings(mode, clauses);
         return new ScanResult(mode, clauses, chunks, warnings);
+    }
+
+    /**
+     * 结构覆盖率诊断：不只看“有没有 clause”，还要看“正文里有多少条、切出来多少条”。
+     * <p>老版本在康熙部首/Unicode 空格场景下会切出 6 条而不是 65 条，单看 warnings 里的
+     * no clause recognized 不足以覆盖这种“切了一部分”的情况。
+     */
+    private void addCoverageWarnings(String mode, List<ClauseUnit> clauses) {
+        int headings = ClauseDiagnostics.articleHeadingCount(sourceText);
+        if (headings < 5) {
+            return;
+        }
+        if (clauses.size() < (int) Math.ceil(headings * 0.8)) {
+            warnings.add("article headings=" + headings + ", clauses=" + clauses.size()
+                    + " (coverage too low, mode=" + mode + ")");
+        }
+        ClauseUnit largest = null;
+        for (ClauseUnit c : clauses) {
+            if (largest == null || c.content().length() > largest.content().length()) {
+                largest = c;
+            }
+        }
+        if (largest != null && sourceText.length() > 0
+                && largest.content().length() > sourceText.length() / 2) {
+            warnings.add("largest clause " + largest.content().length() + " chars: " + largest.clauseNo());
+        }
+    }
+
+    private static List<DocBlock> normalizeBlocks(List<DocBlock> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            return List.of();
+        }
+        List<DocBlock> out = new ArrayList<>(blocks.size());
+        for (DocBlock b : blocks) {
+            if (b == null) {
+                out.add(null);
+                continue;
+            }
+            String text = TextNormalizer.normalize(b.text());
+            if (text == null || text.equals(b.text())) {
+                out.add(b);
+            } else {
+                out.add(new DocBlock(text, b.kind(), b.page(), b.line(), b.style(),
+                        b.confidence(), b.charStart(), b.charEnd()));
+            }
+        }
+        return out;
     }
 
     // ---------------- 输入扁平化 ----------------

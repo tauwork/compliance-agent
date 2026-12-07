@@ -34,6 +34,7 @@ export const getLlmUsageDetails = (params) => http.get('/stats/llm-usage/details
 
 // 规则
 export const getRules = (status) => http.get('/rules', { params: { status } }).then(r => r.data)
+export const getRuleSource = (id) => http.get(`/rules/${id}/source`).then(r => r.data)
 export const getRuleTree = () => http.get('/rules/tree').then(r => r.data)
 export const createRuleCategory = (name) => http.post('/rules/categories', { name }).then(r => r.data)
 export const renameRuleCategory = (id, name) => http.put(`/rules/categories/${id}`, { name }).then(r => r.data)

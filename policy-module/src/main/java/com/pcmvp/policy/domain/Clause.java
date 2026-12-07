@@ -42,6 +42,9 @@ public class Clause {
 
     private String clauseType;  // duty/forbid/procedure/authorize
 
+    /** 条款业务域：lease/asset/guarantee/general；综合政策按域分别生成规则 */
+    private String domain;
+
     private String revisedBy;   // ai/human
 
     /** 条款起点所在页：问答引用与规则草稿的溯源锚点，仅 pdf/ocr 来源有值 */

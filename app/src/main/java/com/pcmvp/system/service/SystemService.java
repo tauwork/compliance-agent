@@ -192,7 +192,16 @@ public class SystemService {
     }
 
     private List<Long> libraryIds(Long roleId) {
-        return libraryGrantMapper.selectList(new LambdaQueryWrapper<SysRoleLibrary>().eq(SysRoleLibrary::getRoleId, roleId))
+        // 管理员默认拥有全部政策库：新建“综合政策”等库后，不应再依赖逐库手工授权，
+        // 否则左侧知识库树会直接过滤掉新库，看起来像政策丢失。
+        SysRole role = roleMapper.selectById(roleId);
+        if (role != null && "admin".equals(role.getCode())) {
+            return libraryMapper.selectList(new LambdaQueryWrapper<PolicyLibrary>()
+                            .orderByAsc(PolicyLibrary::getId))
+                    .stream().map(PolicyLibrary::getId).toList();
+        }
+        return libraryGrantMapper.selectList(new LambdaQueryWrapper<SysRoleLibrary>()
+                        .eq(SysRoleLibrary::getRoleId, roleId))
                 .stream().map(SysRoleLibrary::getLibraryId).toList();
     }
 

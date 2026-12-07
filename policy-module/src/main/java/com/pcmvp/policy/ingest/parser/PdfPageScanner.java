@@ -1,6 +1,7 @@
 package com.pcmvp.policy.ingest.parser;
 
 import com.pcmvp.policy.ingest.IngestProperties;
+import com.pcmvp.policy.ingest.TextNormalizer;
 import com.pcmvp.policy.ingest.model.DocumentParseException;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -65,7 +66,10 @@ public class PdfPageScanner {
                 stripper.setStartPage(page);
                 stripper.setEndPage(page);
                 String raw = stripper.getText(doc);
-                String text = repairBrokenClauseNo(raw == null ? "" : raw);
+                // 先归一化字体映射产生的康熙部首/兼容字符，再修复断行条号；
+                // 替换是一对一的，后续块与条款偏移仍然成立。
+                String text = repairBrokenClauseNo(
+                        TextNormalizer.normalize(raw == null ? "" : raw));
                 if (text.replaceAll("\\s", "").length() < props.getScannedPageChars()) {
                     scanned.add(page);
                     continue;

@@ -93,11 +93,17 @@
             {{ pastePreview.clauseCount || 0 }} 条 ·
             共 {{ pastePreview.previewTotal || 0 }} 片
           </span>
-          <el-tag v-if="pastePreview.clauseHintRatio != null" size="small"
-                  :type="(pastePreview.clauseHintRatio ?? 1) >= 0.8 ? 'success' : 'warning'">
-            条款号命中率 {{ Math.round(pastePreview.clauseHintRatio * 100) }}%
+          <el-tag v-if="pastePreview.classification" size="small"
+                  :type="pastePreview.classification === 'composite' ? 'warning' : 'info'">
+            {{ classificationLabel(pastePreview.classification) }}
+          </el-tag>
+          <el-tag v-if="pastePreview.clauseHintRatio != null" size="small" type="info">
+            条号占比 {{ Math.round(pastePreview.clauseHintRatio * 100) }}%
           </el-tag>
         </div>
+        <el-alert v-if="pastePreview.classificationWarnings?.length"
+                  :title="pastePreview.classificationWarnings.join('；')"
+                  type="warning" :closable="false" show-icon style="margin-bottom: 10px" />
         <el-alert v-if="pasteDedup?.exact" type="error" :closable="false" show-icon style="margin-bottom: 10px">
           <template #title>
             该正文已入库：《{{ pasteDedup.exact.policyTitle || '已有政策' }}》。为避免重复分片，请直接打开已有政策。
@@ -155,8 +161,12 @@
         <div class="ingest-bar">
           <el-tag :type="parseTagType(ingest.parseStatus)" size="small">{{ parseTagText(ingest.parseStatus) }}</el-tag>
           <span class="meta">{{ ingest.sourceType?.toUpperCase() }} · {{ ingest.pageCount ? ingest.pageCount + ' 页 · ' : '' }}{{ ingest.charCount || 0 }} 字</span>
-          <el-tag v-if="ingest.clauseHintRatio != null" size="small" :type="ratioType">
-            条款号命中率 {{ Math.round(ingest.clauseHintRatio * 100) }}%
+          <el-tag v-if="ingest.classification" size="small"
+                  :type="ingest.classification === 'composite' ? 'warning' : 'info'">
+            {{ classificationLabel(ingest.classification) }}
+          </el-tag>
+          <el-tag v-if="ingest.clauseHintRatio != null" size="small" type="info">
+            条号占比 {{ Math.round(ingest.clauseHintRatio * 100) }}%
           </el-tag>
           <el-tag v-if="ingest.ocrState && ingest.ocrState !== 'none'" size="small" type="info">
             OCR {{ ocrStateText }}
@@ -165,6 +175,9 @@
             置信度 {{ Math.round(ingest.ocrConfidence * 100) }}%
           </el-tag>
         </div>
+        <el-alert v-if="ingest.classificationWarnings?.length"
+                  :title="ingest.classificationWarnings.join('；')"
+                  type="warning" :closable="false" show-icon style="margin-bottom: 10px" />
         <div v-if="ocrBusy" class="ocr-box">
           <el-progress :percentage="ocrPercent" :stroke-width="10" :show-text="false" />
           <div class="hint">
@@ -435,6 +448,9 @@ function unitLabel(t) {
 function modeLabel(m) {
   return MODE_LABEL[m] || m || '—'
 }
+function classificationLabel(c) {
+  return { single: '单一业务政策', composite: '综合政策', unknown: '业务域未识别' }[c] || c
+}
 
 // OCR 是异步的：queued/running 时禁用编辑与确认，轮询 detail 直到 done/failed
 const ocrBusy = computed(() => ['queued', 'running'].includes(ingest.value.ocrState))
@@ -590,6 +606,7 @@ async function doPastePreview() {
     pastePreview.value = await previewPolicyStructure({
       text: form.value.sourceText,
       docNo: form.value.docNo,
+      title: form.value.title,
       libraryId: libraryId.value
     })
     step.value = 2

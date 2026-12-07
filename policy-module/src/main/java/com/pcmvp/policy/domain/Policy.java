@@ -42,6 +42,9 @@ public class Policy {
 
     private String status;   // draft/decomposing/decomposed
 
+    /** unknown/single/composite：综合政策可同时产生多个业务域的规则 */
+    private String classification;
+
     private String sourceText;
 
     /** 归一化正文 SHA-256：入库去重（L1），由 PolicyDedupService 计算 */

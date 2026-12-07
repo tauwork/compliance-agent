@@ -25,5 +25,8 @@ public class PolicyLibrary {
 
     private String description;
 
+    /** asset/guarantee/lease；自定义库为空 */
+    private String scenario;
+
     private LocalDateTime createdAt;
 }

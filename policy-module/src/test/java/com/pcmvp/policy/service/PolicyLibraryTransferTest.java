@@ -60,11 +60,14 @@ class PolicyLibraryTransferTest {
         PolicyLibraryMapper libraryMapper = mock(PolicyLibraryMapper.class);
         PolicyDocService docService = mock(PolicyDocService.class);
         PolicyDedupService dedupService = mock(PolicyDedupService.class);
+        com.pcmvp.policy.classify.PolicyScenarioDetector scenarioDetector =
+                mock(com.pcmvp.policy.classify.PolicyScenarioDetector.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<PolicyAudit> audit = mock(ObjectProvider.class);
 
         PolicyService service = new PolicyService(policyMapper, clauseMapper, obligationMapper, ruleMapper,
-                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper, docService, dedupService, audit);
+                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper, docService, dedupService,
+                scenarioDetector, audit);
 
         Policy policy = new Policy();
         policy.setId(7L);

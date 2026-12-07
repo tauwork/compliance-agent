@@ -204,8 +204,9 @@ public class PolicyController {
     public Map<String, Object> structurePreviewText(@RequestBody(required = false) Map<String, Object> body) {
         String text = body == null ? null : stringValue(body.get("text"));
         String docNo = body == null ? null : stringValue(body.get("docNo"));
+        String title = body == null ? null : stringValue(body.get("title"));
         Long libraryId = body == null ? null : longValue(body.get("libraryId"));
-        return ingestService.previewText(text, docNo, libraryId);
+        return ingestService.previewText(text, docNo, libraryId, title);
     }
 
     /**

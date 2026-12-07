@@ -3,6 +3,7 @@ package com.pcmvp.policy.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pcmvp.policy.audit.PolicyAudit;
+import com.pcmvp.policy.classify.PolicyScenarioDetector;
 import com.pcmvp.policy.dedup.DedupCheck;
 import com.pcmvp.policy.dedup.PolicyDedupService;
 import com.pcmvp.policy.dedup.PolicyDuplicateException;
@@ -56,6 +57,7 @@ public class PolicyService {
     private final PolicyLibraryMapper libraryMapper;
     private final PolicyDocService docService;
     private final PolicyDedupService dedupService;
+    private final PolicyScenarioDetector scenarioDetector;
     private final ObjectProvider<PolicyAudit> auditProvider;
 
     public PolicyService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
@@ -63,6 +65,7 @@ public class PolicyService {
                          RuleSetMapper ruleSetMapper, RuleCategoryMapper ruleCategoryMapper,
                          PolicyCategoryMapper categoryMapper, PolicyLibraryMapper libraryMapper,
                          PolicyDocService docService, PolicyDedupService dedupService,
+                         PolicyScenarioDetector scenarioDetector,
                          ObjectProvider<PolicyAudit> auditProvider) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
@@ -74,6 +77,7 @@ public class PolicyService {
         this.libraryMapper = libraryMapper;
         this.docService = docService;
         this.dedupService = dedupService;
+        this.scenarioDetector = scenarioDetector;
         this.auditProvider = auditProvider;
     }
 
@@ -169,6 +173,7 @@ public class PolicyService {
         }
         Policy saved = insertDraft(p);
         docService.rebuild(saved.getId());
+        classify(saved);
         if (check.needsAck()) {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("reason", reason);
@@ -207,6 +212,22 @@ public class PolicyService {
         docService.rebuild(policyId);
     }
 
+    /** 粘贴入库/重建后补一次业务域分类；纯解析，不触发 LLM。 */
+    private void classify(Policy policy) {
+        if (policy == null || policy.getId() == null) return;
+        List<Clause> clauses = clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
+                .eq(Clause::getPolicyId, policy.getId())
+                .eq(Clause::getStatus, "active")
+                .orderByAsc(Clause::getId));
+        if (clauses.isEmpty()) return;
+        PolicyScenarioDetector.Detection detection =
+                scenarioDetector.detect(policy.getTitle(), PolicyScenarioDetector.fromClauses(clauses));
+        policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
+                .eq(Policy::getId, policy.getId())
+                .set(Policy::getClassification, detection.policyType()));
+        policy.setClassification(detection.policyType());
+    }
+
     @Transactional
     public Policy update(Long id, Policy in) {
         Policy existing = get(id);
@@ -223,7 +244,7 @@ public class PolicyService {
                 .eq(Policy::getId, id)
                 .set(Policy::getExpireDate, in.getExpireDate())
                 .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId()));
-        if (libraryChanged) {
+        if (libraryChanged && !"composite".equals(existing.getClassification())) {
             syncRelatedRules(id, targetSet, scenario);
         }
         return get(id);
@@ -254,7 +275,8 @@ public class PolicyService {
                 .eq(Policy::getId, id)
                 .set(Policy::getLibraryId, libraryId)
                 .set(Policy::getUpdatedAt, LocalDateTime.now()));
-        int movedRules = syncRelatedRules(id, targetSet, scenario);
+        int movedRules = "composite".equals(p.getClassification())
+                ? 0 : syncRelatedRules(id, targetSet, scenario);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("fromLibraryId", fromLibraryId);

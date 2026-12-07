@@ -15,37 +15,44 @@ public final class StructurePatterns {
     /** 中文/阿拉伯/全角数字，含“两” */
     static final String NUM = "[一二三四五六七八九十百零〇两\\d０-９]+";
 
+    /**
+     * 行首允许的空白。
+     * <p>Java 默认的 {@code \s} 只含 ASCII 空白，匹配不到网页/PDF 常见的
+     * U+3000（全角空格）与 U+2003（EM SPACE）；{@code \p{Z}} 正好覆盖这两类。
+     */
+    private static final String LEAD = "^[\\s\\p{Z}]*";
+
     /** 章/编：第一章 总则、第 2 编 ... */
     public static final Pattern CHAPTER = Pattern.compile(
-            "^\\s*第\\s*" + NUM + "\\s*[章编]\\s*(.*)$");
+            LEAD + "第\\s*" + NUM + "\\s*[章编]\\s*(.*)$");
 
     /** 节：第一节 一般规定 */
     public static final Pattern SECTION = Pattern.compile(
-            "^\\s*第\\s*" + NUM + "\\s*节\\s*(.*)$");
+            LEAD + "第\\s*" + NUM + "\\s*节\\s*(.*)$");
 
     /**
      * 条：第1条、第 1 条、第一条、第五条之一。
      * <p>group(1)=条号原文（含“第/条”），group(2)=紧跟的（标题）。
      */
     public static final Pattern ARTICLE = Pattern.compile(
-            "^\\s*(第\\s*" + NUM + "\\s*条(?:\\s*之\\s*[一二三四五六七八九十]+)?)\\s*"
+            LEAD + "(第\\s*" + NUM + "\\s*条(?:\\s*之\\s*[一二三四五六七八九十]+)?)\\s*"
                     + "(?:[（(]([^）)]{1,60})[）)])?");
 
     /** 一、总则 */
     public static final Pattern ITEM_CN = Pattern.compile(
-            "^\\s*([一二三四五六七八九十]+)\\s*、\\s*(.*)$");
+            LEAD + "([一二三四五六七八九十]+)\\s*、\\s*(.*)$");
 
     /** （一）一般规定 */
     public static final Pattern ITEM_PAREN = Pattern.compile(
-            "^\\s*[（(]([一二三四五六七八九十]+)[）)]\\s*(.*)$");
+            LEAD + "[（(]([一二三四五六七八九十]+)[）)]\\s*(.*)$");
 
     /** 1. / 1.1 / 1、 */
     public static final Pattern ITEM_NUM = Pattern.compile(
-            "^\\s*(\\d+(?:\\.\\d+)*)\\s*[、.．]\\s*(.*)$");
+            LEAD + "(\\d+(?:\\.\\d+)*)\\s*[、.．]\\s*(.*)$");
 
     /** 顶层数字项：只认 1、 1. 1．，不认 1.1（子项拼进正文） */
     public static final Pattern ITEM_NUM_TOP = Pattern.compile(
-            "^\\s*(\\d+)\\s*[、.．]\\s*(.*)$");
+            LEAD + "(\\d+)\\s*[、.．]\\s*(.*)$");
 
     /** 目录行：点线/省略号 + 行尾页码 */
     public static final Pattern TOC = Pattern.compile(
@@ -53,13 +60,13 @@ public final class StructurePatterns {
 
     /** 附件/附录：附件1、附录 A、附件：... */
     public static final Pattern APPENDIX = Pattern.compile(
-            "^\\s*(附件|附录)\\s*[A-Za-z一二三四五六七八九十\\d]*\\s*[:：]?\\s*(.*)$");
+            LEAD + "(附件|附录)\\s*[A-Za-z一二三四五六七八九十\\d]*\\s*[:：]?\\s*(.*)$");
 
     /** PDF 断行条号：上一行以“第五”结尾，下一行以“条”开头 */
     public static final Pattern BROKEN_ARTICLE_TAIL = Pattern.compile(
             "第\\s*" + NUM + "\\s*$");
 
-    public static final Pattern BROKEN_ARTICLE_HEAD = Pattern.compile("^\\s*条");
+    public static final Pattern BROKEN_ARTICLE_HEAD = Pattern.compile(LEAD + "条");
 
     public static boolean isChapter(String line) {
         return line != null && CHAPTER.matcher(line).matches();

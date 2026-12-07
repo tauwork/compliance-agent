@@ -58,6 +58,22 @@ class StructureScannerTest {
     }
 
     @Test
+    void kangxiRadicalsAndUnicodeSpacesAreRecognized() {
+        // 模拟网页打印 PDF：行首是 U+2003，条号里的「一/二/十」是康熙部首。
+        String text = "\u2003\u2003第⼀条 内容一。\n"
+                + "\u2003\u2003第⼆条 内容二。\n"
+                + "\u2003\u2003第⼗条 内容十。";
+        StructureScanner.ScanResult r = scan(text);
+
+        assertEquals("ARTICLE", r.mode());
+        assertEquals(3, r.clauses().size());
+        assertEquals(List.of("第一条", "第二条", "第十条"),
+                r.clauses().stream().map(ClauseUnit::clauseNo).toList());
+        assertEquals("内容一。", r.clauses().get(0).content());
+        assertEquals("内容十。", r.clauses().get(2).content());
+    }
+
+    @Test
     void spacesInsideArticleNumber() {
         String spaced = "第 1 条 内容一。\n第 2 条 内容二。\n第 3 条 内容三。";
         String plain = "第1条 内容一。\n第2条 内容二。\n第3条 内容三。";

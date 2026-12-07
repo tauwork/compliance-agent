@@ -10,11 +10,16 @@ import com.pcmvp.policy.ingest.IngestAudit;
 import com.pcmvp.policy.ingest.IngestProperties;
 import com.pcmvp.policy.ingest.PdfPageRenderer;
 import com.pcmvp.policy.ingest.SourceFileStorage;
+import com.pcmvp.policy.ingest.TextNormalizer;
 import com.pcmvp.policy.ingest.model.BlockCollector;
 import com.pcmvp.policy.ingest.model.DocBlock;
 import com.pcmvp.policy.ingest.model.ParsedDocument;
 import com.pcmvp.policy.ingest.parser.PdfPageScanner;
+import com.pcmvp.policy.ingest.parser.PdfTextNoiseCleaner;
 import com.pcmvp.policy.mapper.PolicySourceFileMapper;
+import com.pcmvp.policy.structure.PolicyStructureService;
+import com.pcmvp.policy.structure.StructureQuality;
+import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -50,11 +55,13 @@ public class PolicyOcrWorker {
     private final IngestProperties props;
     private final BlockCodec codec;
     private final ObjectProvider<IngestAudit> auditProvider;
+    private final PolicyStructureService structureService;
 
     public PolicyOcrWorker(PolicySourceFileMapper fileMapper, SourceFileStorage storage,
                            FileTypeDetector detector, PdfPageScanner scanner, PdfPageRenderer renderer,
                            OcrEngine engine, OcrProperties ocrProps, IngestProperties props,
-                           BlockCodec codec, ObjectProvider<IngestAudit> auditProvider) {
+                           BlockCodec codec, ObjectProvider<IngestAudit> auditProvider,
+                           PolicyStructureService structureService) {
         this.fileMapper = fileMapper;
         this.storage = storage;
         this.detector = detector;
@@ -65,6 +72,7 @@ public class PolicyOcrWorker {
         this.props = props;
         this.codec = codec;
         this.auditProvider = auditProvider;
+        this.structureService = structureService;
     }
 
     @Async(OcrAsyncConfig.EXECUTOR)
@@ -107,7 +115,9 @@ public class PolicyOcrWorker {
                 }
                 byte[] image = kind == FileKind.PDF ? renderer.render(bytes, page, ocrProps.getDpi()) : toPng(bytes);
                 OcrResult result = engine.recognize(image, "page-" + page + ".png");
-                String text = result.text() == null ? "" : result.text();
+                // OCR 引擎通常输出标准汉字，但不同引擎对全角空格/兼容字符处理不一致；
+                // 这里统一一次，保证与文本层 PDF 走同一套结构识别。
+                String text = TextNormalizer.normalize(result.text() == null ? "" : result.text());
                 texts.put(page, text);
                 if (text.isBlank()) {
                     emptyPages.add(page);
@@ -120,7 +130,7 @@ public class PolicyOcrWorker {
                 int doneNow = done;
                 update(fileId, w -> w.set(PolicySourceFile::getOcrPagesDone, doneNow));
             }
-            finish(fileId, plan.pageCount(), plan.needOcr().size(), texts, emptyPages,
+            finish(fileId, kind == FileKind.PDF, plan.pageCount(), plan.needOcr().size(), texts, emptyPages,
                     confCount == 0 ? null : confSum / confCount);
             log.info("ocr done fileId={} pages={} costMs={}", fileId, plan.pageCount(),
                     System.currentTimeMillis() - begin);
@@ -153,8 +163,8 @@ public class PolicyOcrWorker {
         return new Plan(scan.pageCount(), textPages, scan.scannedPages());
     }
 
-    private void finish(Long fileId, int pageCount, int ocrPagesTotal, Map<Integer, String> texts,
-                        List<Integer> emptyPages, Double confidence) {
+    private void finish(Long fileId, boolean cleanPdfNoise, int pageCount, int ocrPagesTotal,
+                        Map<Integer, String> texts, List<Integer> emptyPages, Double confidence) {
         BlockCollector collector = new BlockCollector(props.getMaxChars());
         for (int page = 1; page <= pageCount; page++) {
             String text = texts.get(page);
@@ -170,8 +180,14 @@ public class PolicyOcrWorker {
         if (collector.isEmpty()) {
             throw new OcrException("OCR 未识别出文字，请改用可复制文字的版本，或「改为粘贴全文」");
         }
-        ParsedDocument doc = collector.build(null);
-        BigDecimal ratio = ClauseDiagnostics.ratio(doc.text());
+        ParsedDocument raw = collector.build(null);
+        // 纯图片不是分页文档，不做页眉页脚跨页判断；PDF（含混排）与文本层共用清洗规则。
+        PdfTextNoiseCleaner.Cleaned cleaned = cleanPdfNoise
+                ? PdfTextNoiseCleaner.clean(raw.text(), raw.blocks())
+                : new PdfTextNoiseCleaner.Cleaned(raw.text(), raw.blocks());
+        String text = cleaned.text();
+        List<DocBlock> blocks = cleaned.blocks();
+        BigDecimal ratio = ClauseDiagnostics.ratio(text);
         BigDecimal conf = confidence == null ? null
                 : BigDecimal.valueOf(confidence).setScale(2, RoundingMode.HALF_UP);
 
@@ -179,8 +195,10 @@ public class PolicyOcrWorker {
         if (!emptyPages.isEmpty()) {
             notes.add("第 " + joinPages(emptyPages) + " 页未识别出文字，可能缺段");
         }
-        if (ClauseDiagnostics.needsReview(ratio, props.getClauseHintThreshold())) {
-            notes.add("条款号命中率偏低（" + ratio + "），疑似使用阿拉伯数字或特殊编号，建议人工校正后再拆解");
+        StructuredDocument structure = structureService.buildPreview(text, blocks, fileId);
+        String structureWarning = StructureQuality.warning(structure, text);
+        if (structureWarning != null) {
+            notes.add(structureWarning);
         }
         if (confidence != null && confidence < ocrProps.getMinConfidence()) {
             notes.add("OCR 平均置信度偏低（" + conf + "），建议对照原图校对");
@@ -192,9 +210,9 @@ public class PolicyOcrWorker {
                 .eq(PolicySourceFile::getId, fileId)
                 .eq(PolicySourceFile::getOcrState, PolicySourceFile.OCR_RUNNING)
                 .isNull(PolicySourceFile::getPolicyId)
-                .set(PolicySourceFile::getTextContent, doc.text())
-                .set(PolicySourceFile::getBlocksJson, codec.encode(doc.blocks()))
-                .set(PolicySourceFile::getCharCount, doc.text().length())
+                .set(PolicySourceFile::getTextContent, text)
+                .set(PolicySourceFile::getBlocksJson, codec.encode(blocks))
+                .set(PolicySourceFile::getCharCount, text.length())
                 .set(PolicySourceFile::getPageCount, pageCount)
                 .set(PolicySourceFile::getClauseHintRatio, ratio)
                 .set(PolicySourceFile::getOcrConfidence, conf)
@@ -210,7 +228,7 @@ public class PolicyOcrWorker {
             log.info("ocr result dropped: draft confirmed or removed fileId={}", fileId);
             return;
         }
-        audit("OCR_DONE", fileId, Map.of("pages", pageCount, "chars", doc.text().length(),
+        audit("OCR_DONE", fileId, Map.of("pages", pageCount, "chars", text.length(),
                 "status", status, "confidence", String.valueOf(conf)));
     }
 

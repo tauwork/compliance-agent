@@ -61,6 +61,12 @@ public class RuleController {
         return service.get(id);
     }
 
+    /** 规则出处：政策、章节、条款、页码、原文引用。 */
+    @GetMapping("/{id}/source")
+    public List<com.pcmvp.rule.domain.RuleSource> source(@PathVariable Long id) {
+        return service.sources(id);
+    }
+
     @PostMapping
     public Rule create(@RequestBody Rule rule) {
         return service.create(rule);

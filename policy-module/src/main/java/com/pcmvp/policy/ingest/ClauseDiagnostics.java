@@ -17,7 +17,22 @@ public final class ClauseDiagnostics {
 
     /** 非常规条款号：阿拉伯数字，或 8.1 / 一、 之类 */
     public static final Pattern CLAUSE_ALIEN = Pattern.compile(
-            "第\\s*\\d+\\s*条|^\\s*\\d+(?:\\.\\d+)*\\s*[、.．]", Pattern.MULTILINE);
+            "第\\s*\\d+\\s*条|^[\\p{Zs}\\t]*\\d+(?:\\.\\d+)*\\s*[、.．]", Pattern.MULTILINE);
+
+    /**
+     * 行首条款号候选（含以康熙部首书写的“第⼗条”）。
+     * <p>先归一化再匹配，用于判断“正文里明明有很多条，但结构层没切出来”的异常。
+     */
+    public static final Pattern ARTICLE_HEADING = Pattern.compile(
+            "^[\\p{Zs}\\t]*第\\s*[一二三四五六七八九十百零〇两\\d]+\\s*条", Pattern.MULTILINE);
+
+    /** ITEM 顶层编号：一、/（一）/1、。用于 ITEM 文档的覆盖率判断，不把正文里的条号引用算进去。 */
+    public static final Pattern ITEM_HEADING_CN = Pattern.compile(
+            "^[\\p{Zs}\\t]*[一二三四五六七八九十]+\\s*、", Pattern.MULTILINE);
+    public static final Pattern ITEM_HEADING_PAREN = Pattern.compile(
+            "^[\\p{Zs}\\t]*[（(][一二三四五六七八九十]+[）)]", Pattern.MULTILINE);
+    public static final Pattern ITEM_HEADING_NUM = Pattern.compile(
+            "^[\\p{Zs}\\t]*\\d+\\s*[、.．]", Pattern.MULTILINE);
 
     private ClauseDiagnostics() {
     }
@@ -27,12 +42,31 @@ public final class ClauseDiagnostics {
         if (text == null || text.isBlank()) {
             return null;
         }
-        int cjk = count(CLAUSE_CN, text);
-        int alien = count(CLAUSE_ALIEN, text);
+        String normalized = TextNormalizer.normalize(text);
+        int cjk = count(CLAUSE_CN, normalized);
+        int alien = count(CLAUSE_ALIEN, normalized);
         if (cjk + alien == 0) {
             return null;
         }
         return BigDecimal.valueOf((double) cjk / (cjk + alien)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 行首“第X条”数量；用于结构层覆盖率诊断，不把正文里的“参见第五条”算进去。 */
+    public static int articleHeadingCount(String text) {
+        return count(ARTICLE_HEADING, TextNormalizer.normalize(text));
+    }
+
+    /**
+     * ITEM 文档的顶层编号数量。
+     * <p>优先“一、”，没有时再看“（一）”，最后看“1、”，与 StructureScanner 的 itemStartPattern 口径一致。
+     */
+    public static int itemHeadingCount(String text) {
+        String normalized = TextNormalizer.normalize(text);
+        int cn = count(ITEM_HEADING_CN, normalized);
+        if (cn > 0) return cn;
+        int paren = count(ITEM_HEADING_PAREN, normalized);
+        if (paren > 0) return paren;
+        return count(ITEM_HEADING_NUM, normalized);
     }
 
     public static int count(Pattern pattern, String text) {

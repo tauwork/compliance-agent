@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
+import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
+import com.pcmvp.rule.mapper.RuleSourceMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -30,13 +32,15 @@ public class RuleService {
     private final RuleMapper mapper;
     private final RuleCategoryMapper categoryMapper;
     private final RuleSetMapper setMapper;
+    private final RuleSourceMapper sourceMapper;
     private final DroolsEvalService evalService;
 
     public RuleService(RuleMapper mapper, RuleCategoryMapper categoryMapper, RuleSetMapper setMapper,
-                       DroolsEvalService evalService) {
+                       RuleSourceMapper sourceMapper, DroolsEvalService evalService) {
         this.mapper = mapper;
         this.categoryMapper = categoryMapper;
         this.setMapper = setMapper;
+        this.sourceMapper = sourceMapper;
         this.evalService = evalService;
     }
 
@@ -175,6 +179,14 @@ public class RuleService {
         Rule r = mapper.selectById(id);
         if (r == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规则不存在");
         return r;
+    }
+
+    /** 规则出处：保留政策、章节、条款、页码和原文片段，供规则详情与审计追溯。 */
+    public List<RuleSource> sources(Long ruleId) {
+        get(ruleId);
+        return sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, ruleId)
+                .orderByAsc(RuleSource::getId));
     }
 
     @Transactional
