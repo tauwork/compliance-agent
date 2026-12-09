@@ -62,7 +62,7 @@ public class LeaseSemanticAnalyzer {
         List<String> gaps = new ArrayList<>();
         for (DocumentNode node : nodes) {
             String role = roles.get(node.nodeKey());
-            List<NormRecord> nodeNorms = normsFor(node, role, byKey);
+            List<NormRecord> nodeNorms = normsFor(node, role, byKey, nodes);
             boolean expect = !nodeNorms.isEmpty();
             assignments.add(new RoleAssignment(
                     node.policyId() == null ? 0L : node.policyId(),
@@ -73,7 +73,7 @@ public class LeaseSemanticAnalyzer {
                     expect));
             norms.addAll(nodeNorms);
             for (NormRecord norm : nodeNorms) {
-                rules.addAll(rulesFor(norm, parentText(node, byKey), gaps));
+                rules.addAll(rulesFor(norm, parentContext(node, byKey, nodes), gaps));
             }
         }
         return new SemanticResult(List.copyOf(assignments), List.copyOf(norms),
@@ -184,11 +184,13 @@ public class LeaseSemanticAnalyzer {
         return UNRESOLVED;
     }
 
-    private List<NormRecord> normsFor(DocumentNode node, String role, Map<String, DocumentNode> byKey) {
+    private List<NormRecord> normsFor(DocumentNode node, String role, Map<String, DocumentNode> byKey,
+                                       List<DocumentNode> ordered) {
         if (isNonNorm(role) || isIntro(node.text())) {
             return List.of();
         }
         String text = node.text() == null ? "" : node.text();
+        String parentText = parentContext(node, byKey, ordered);
         List<NormRecord> out = new ArrayList<>();
         int seq = 1;
         for (int[] span : sentences(text)) {
@@ -202,8 +204,10 @@ public class LeaseSemanticAnalyzer {
             String mainRole = modalityRole(main);
             String excRole = exc.isEmpty() ? null : modalityRole(exc);
             String useRole = mainRole != null ? mainRole : (compact(main).isEmpty() ? excRole : null);
+            boolean fromParent = false;
             if (useRole == null) {
                 useRole = role;
+                fromParent = true;
             }
             String modality = modalityOf(useRole);
             if (modality == null) {
@@ -217,18 +221,19 @@ public class LeaseSemanticAnalyzer {
             String evidence = text.substring(localStart, localEnd);
             String excModality = modalityOf(excRole);
             String exception = excModality == null ? "" : exc;
-            out.add(build(node, seq++, modality, evidence, localStart, localEnd, exception));
+            out.add(build(node, seq++, modality, evidence, localStart, localEnd, exception,
+                    fromParent ? parentText : ""));
             if (excModality != null && !excModality.equals(modality)) {
                 int excStart = span[0] + proviso;
                 String excEvidence = text.substring(excStart, span[1]);
-                out.add(build(node, seq++, excModality, excEvidence, excStart, span[1], ""));
+                out.add(build(node, seq++, excModality, excEvidence, excStart, span[1], "", ""));
             }
         }
         return out;
     }
 
     private NormRecord build(DocumentNode node, int seq, String modality, String evidence,
-                             int localStart, int localEnd, String exception) {
+                             int localStart, int localEnd, String exception, String inheritedContext) {
         int absStart = node.charStart() + localStart;
         int absEnd = node.charStart() + localEnd;
         String check = node.text().substring(localStart, localEnd);
@@ -236,6 +241,7 @@ public class LeaseSemanticAnalyzer {
             throw new IllegalStateException("evidence span broke invariant at " + node.nodeKey());
         }
         String compact = compact(evidence);
+        String actionInput = inheritedContext.isEmpty() ? compact : compact(inheritedContext) + compact;
         return new NormRecord(
                 node.policyId() == null ? 0L : node.policyId(),
                 node.clauseId() == null ? 0L : node.clauseId(),
@@ -244,7 +250,7 @@ public class LeaseSemanticAnalyzer {
                 seq,
                 modality,
                 subject(compact),
-                action(compact, modality),
+                action(actionInput, modality),
                 "",
                 condition(evidence),
                 exception,
@@ -378,6 +384,16 @@ public class LeaseSemanticAnalyzer {
         return left.clauseKey() != null && left.clauseKey().equals(right.clauseKey());
     }
 
+    /** 上文文本：有父节点取父节点；列举项没有 parent_key 时，回退到同条最近的「以下/下列」引导段。 */
+    public String parentContext(DocumentNode node, Map<String, DocumentNode> byKey, List<DocumentNode> ordered) {
+        String text = parentText(node, byKey);
+        if (!text.isEmpty()) {
+            return text;
+        }
+        DocumentNode head = listHead(node, ordered);
+        return head == null || head.text() == null ? "" : head.text();
+    }
+
     private static String parentText(DocumentNode node, Map<String, DocumentNode> byKey) {
         if (node.parentKey() == null) {
             return "";
@@ -437,13 +453,24 @@ public class LeaseSemanticAnalyzer {
                 || NARRATIVE.equals(role) || UNRESOLVED.equals(role);
     }
 
-    private static boolean isIntro(String text) {
+    private boolean isIntro(String text) {
         String trimmed = text == null ? "" : text.trim();
-        if (!(trimmed.endsWith("：") || trimmed.endsWith(":"))) {
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String endChars = lexicon.getIntroEndChars() == null ? "：:" : lexicon.getIntroEndChars();
+        boolean endsWithDelim = false;
+        for (int i = 0; i < endChars.length(); i++) {
+            if (trimmed.charAt(trimmed.length() - 1) == endChars.charAt(i)) {
+                endsWithDelim = true;
+                break;
+            }
+        }
+        if (!endsWithDelim) {
             return false;
         }
         String compact = compact(trimmed);
-        return compact.contains("以下") || compact.contains("下列") || compact.contains("包括");
+        return containsAny(compact, lexicon.getIntroPhrases());
     }
 
     private int findProviso(String sentence) {
@@ -502,20 +529,20 @@ public class LeaseSemanticAnalyzer {
         return out;
     }
 
-    private static String subject(String compact) {
-        for (String candidate : List.of("集体企业", "承租人", "公司", "单位")) {
-            if (compact.contains(candidate)) {
+    private String subject(String compact) {
+        for (String candidate : lexicon.getSubjectPhrases()) {
+            if (candidate != null && !candidate.isEmpty() && compact.contains(candidate)) {
                 return candidate;
             }
         }
         return "";
     }
 
-    private static String action(String compact, String modality) {
+    private String action(String compact, String modality) {
         int at = switch (modality) {
-            case PROHIBITION -> indexOfAny(compact, "不得", "禁止", "严禁");
-            case OBLIGATION -> indexOfAny(compact, "应当", "必须", "应报", "应在", "应按");
-            case PERMISSION -> indexOfAny(compact, "可以", "可采取", "方可");
+            case PROHIBITION -> indexOfAny(compact, lexicon.getViolationPhrases());
+            case OBLIGATION -> indexOfAny(compact, lexicon.getObligationPhrases());
+            case PERMISSION -> indexOfAny(compact, lexicon.getPermissionPhrases());
             default -> 0;
         };
         if (at < 0) {
@@ -525,9 +552,10 @@ public class LeaseSemanticAnalyzer {
         return compact.substring(at, end);
     }
 
-    private static int indexOfAny(String text, String... needles) {
+    private static int indexOfAny(String text, List<String> needles) {
         int best = -1;
         for (String needle : needles) {
+            if (needle == null || needle.isEmpty()) continue;
             int at = text.indexOf(needle);
             if (at >= 0 && (best < 0 || at < best)) {
                 best = at;

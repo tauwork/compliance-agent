@@ -232,9 +232,9 @@ public class LeaseDocumentCutter {
             kept.add(chunkKey);
             RoleAssignment role = roles.get(node.nodeKey());
             String roleName = role == null ? "" : role.role();
-            DocumentNode parent = node.parentKey() == null ? null : byKey.get(node.parentKey());
+            String parentText = analyzer.parentContext(node, byKey, ordered);
             String content = ChunkText.content(clause.getClauseNo(), node.marker(),
-                    parent == null ? null : parent.text(), node.text());
+                    parentText.isBlank() ? null : parentText, node.text());
             boolean citable = !LeaseSemanticAnalyzer.NARRATIVE.equals(roleName);
             PolicyChunk chunk = byChunkKey.get(chunkKey);
             if (chunk == null) {

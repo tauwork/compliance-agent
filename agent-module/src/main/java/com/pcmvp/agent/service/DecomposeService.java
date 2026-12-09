@@ -655,6 +655,8 @@ public class DecomposeService {
         sb.append("招租方式、合同变更、延续执行期限分别需要 lease_method/change_type/extension_months；");
         sb.append("字段指南里没有这些字段时请跳过，不要用 pricing_mode/is_renewal/lease_term_months 近似。\n");
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
+        sb.append("命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件")
+                .append("（非公开可能属于法定例外，只看招租方式会误报）。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON 数组。\n条款项：\n");
         for (ClauseItem item : batch) {

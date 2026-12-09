@@ -22,6 +22,9 @@ public class SemanticLexicon {
     private List<RulePattern> rulePatterns = new ArrayList<>();
     private List<RuleTemplate> ruleTemplates = new ArrayList<>();
     private List<PredicateBinding> predicateBindings = new ArrayList<>();
+    private List<String> introPhrases = new ArrayList<>();
+    private String introEndChars = "：:";
+    private List<String> subjectPhrases = new ArrayList<>();
 
     public int getNarrativeMaxChars() {
         return narrativeMaxChars;
@@ -133,6 +136,30 @@ public class SemanticLexicon {
 
     public void setRuleTemplates(List<RuleTemplate> ruleTemplates) {
         this.ruleTemplates = ruleTemplates;
+    }
+
+    public List<String> getIntroPhrases() {
+        return introPhrases;
+    }
+
+    public void setIntroPhrases(List<String> introPhrases) {
+        this.introPhrases = introPhrases;
+    }
+
+    public String getIntroEndChars() {
+        return introEndChars;
+    }
+
+    public void setIntroEndChars(String introEndChars) {
+        this.introEndChars = introEndChars;
+    }
+
+    public List<String> getSubjectPhrases() {
+        return subjectPhrases;
+    }
+
+    public void setSubjectPhrases(List<String> subjectPhrases) {
+        this.subjectPhrases = subjectPhrases;
     }
 
     public List<PredicateBinding> getPredicateBindings() {
