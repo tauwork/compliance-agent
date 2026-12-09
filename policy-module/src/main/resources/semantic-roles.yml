@@ -197,3 +197,441 @@ predicateBindings:
     articleNo: 第十四条
     valueType: ENUM
     branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]}]'
+
+# 规则模板：按条款号 / 项号前缀 / 文本关键词 / 角色 匹配 clause_item，产出规则草稿。
+# 匹配条件全部可选，多个条件同时给出时取 AND。
+# name 支持 {itemNo} 占位符。新政策只改这里，不改 Java。
+ruleTemplates:
+  # ---- 第六条：禁止出租情形 ----
+  - clauseNo: 第六条
+    textContains: 查封
+    name: 已查封物业仍对外出租
+    severity: 红
+    dsl:
+      - {field: property_status, op: eq, value: SEIZED}
+  - clauseNo: 第六条
+    textContains: 危险建筑
+    name: 危险建筑仍对外出租
+    severity: 红
+    dsl:
+      - {field: property_status, op: eq, value: DANGEROUS}
+  - clauseNo: 第六条
+    textContains: 权属
+    name: 权属不明或存在纠纷仍出租
+    severity: 红
+    dsl:
+      - {field: property_status, op: eq, value: DISPUTE}
+  - clauseNo: 第六条
+    textContains: 共有人
+    name: 未取得共有人同意即出租
+    severity: 红
+    dsl:
+      - {field: property_coowned, op: eq, value: true}
+      - {field: coowner_consent, op: eq, value: false}
+  - clauseNo: 第六条
+    textContains: 财政性资金
+    name: 财政资金租入物业再出租
+    severity: 红
+    dsl:
+      - {field: funding_source, op: eq, value: FISCAL_RENTED}
+  - clauseNo: 第六条
+    textContains: 办公用房
+    name: 党政机关办公用房对外出租
+    severity: 红
+    dsl:
+      - {field: property_use, op: eq, value: OFFICE}
+      - {field: entity_type, op: eq, value: GENERAL}
+
+  # ---- 第十一条：公开招租 ----
+  - clauseNo: 第十一条
+    textContains: 评估报告应报财政部门备案
+    name: 评估底价未报财政部门备案
+    severity: 黄
+    dsl:
+      - {field: bid_base_type, op: eq, value: APPRAISAL}
+      - {field: appraisal_filing_no, op: eq, value: ""}
+  - clauseNo: 第十一条
+    textContains: 只有一个符合条件的报名者
+    name: 唯一报名者未公示满3个工作日
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: PUBLIC}
+      - {field: bidder_count, op: eq, value: 1}
+      - {field: public_notice_days, op: lt, value: 3}
+  - clauseNo: 第十一条
+    textContains: 只有一个符合条件的报名者
+    name: 唯一报名者租金低于原招租底价
+    severity: 红
+    dsl:
+      - {field: lease_method, op: eq, value: PUBLIC}
+      - {field: bidder_count, op: eq, value: 1}
+      - {field: monthly_rent, op: lt_field, value: original_base_rent}
+  - clauseNo: 第十一条
+    textContains: 无报名者
+    name: 单次降价幅度超过10%
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: PUBLIC}
+      - {field: price_cut_ratio, op: gt, value: 0.10}
+  - clauseNo: 第十一条
+    textContains: 无报名者
+    name: 累计降价超过30%仍对外出租
+    severity: 红
+    dsl:
+      - {field: lease_method, op: eq, value: PUBLIC}
+      - {field: cumulative_price_cut, op: gt, value: 0.30}
+
+  # ---- 第十二条：非公开招租 ----
+  - clauseNo: 第十二条
+    textContains: 不得低于评估价
+    name: 非公开价格低于评估价且不属于可低价情形
+    severity: 红
+    dsl:
+      - {field: monthly_rent, op: lt_field, value: appraised_rent}
+      - {field: nonpublic_reason, op: in, value: [R4, R5, UNSPECIFIED]}
+  - clauseNo: 第十二条
+    textContains: 不得低于评估价
+    name: 非公开低价缺少书面说明
+    severity: 黄
+    dsl:
+      - {field: monthly_rent, op: lt_field, value: appraised_rent}
+      - {field: nonpublic_reason, op: in, value: [R1, R2, R3, R6]}
+      - {field: price_below_explanation, op: eq, value: false}
+  - clauseNo: 第十二条
+    textContains: 不得低于评估价
+    name: 非公开低价未经党组会/办公会决定
+    severity: 黄
+    dsl:
+      - {field: monthly_rent, op: lt_field, value: appraised_rent}
+      - {field: nonpublic_reason, op: in, value: [R1, R2, R3, R6]}
+      - {field: decision_meeting, op: eq, value: ""}
+  - clauseNo: 第十二条
+    textContains: 不得转租
+    name: 非公开合同未约定不得转租
+    severity: 黄
+    dsl:
+      - {field: sublease_clause, op: eq, value: false}
+  - clauseNo: 第十二条
+    textContains: 不得转租
+    name: 非公开物业已发生转租未解除合同
+    severity: 红
+    dsl:
+      - {field: sublease_occurred, op: eq, value: true}
+  - clauseNo: 第十二条
+    textContains: 公益
+    name: 公益出租未量化公益内容/考核条款
+    severity: 黄
+    dsl:
+      - {field: public_welfare_terms, op: eq, value: false}
+  - clauseNo: 第十二条
+    textContains: 公益
+    name: 公益考核结果未按年度备案
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: NON_PUBLIC}
+      - {field: nonpublic_reason, op: eq, value: R1}
+      - {field: annual_filing_no, op: eq, value: ""}
+
+  # ---- 第二十三条：承租人违约 ----
+  - clauseNo: 第二十三条
+    textContains: 未经出租人同意转租
+    name: 承租人未经同意转租
+    severity: 红
+    dsl:
+      - {field: sublease_occurred, op: eq, value: true}
+
+  # ---- 第二十六条：租赁期限 ----
+  - clauseNo: 第二十六条
+    textContainsAny: ["5年", 五年]
+    name: 租期超过5年但无特殊情况说明
+    severity: 黄
+    dsl:
+      - {field: lease_term_months, op: gt, value: 60}
+      - {field: lease_term_months, op: lte, value: 120}
+      - {field: special_case_note, op: eq, value: false}
+  - clauseNo: 第二十六条
+    textContainsAny: ["10年", 十年]
+    name: 租期超过10年但无市政府批准
+    severity: 红
+    dsl:
+      - {field: lease_term_months, op: gt, value: 120}
+      - {field: city_approval_no, op: eq, value: ""}
+  - clauseNo: 第二十六条
+    textContains: 调整租金
+    name: 租期超过2年但未约定年度调租
+    severity: 黄
+    dsl:
+      - {field: lease_term_months, op: gt, value: 24}
+      - {field: rent_adjust_clause, op: eq, value: false}
+
+  # ---- 第二十七条：到期收回 ----
+  - clauseNo: 第二十七条
+    textContains: 收回
+    name: 合同到期后未按约定收回出租物业
+    severity: 黄
+    dsl:
+      - {field: days_to_expiry, op: lt, value: 1}
+  - clauseNo: 第二十七条
+    textContains: 最长不得超过3个月
+    name: 原合同延续执行期限超过3个月
+    severity: 红
+    dsl:
+      - {field: extension_months, op: gt, value: 3}
+
+  # ---- 第二十九条：租金收缴 ----
+  - clauseNo: 第二十九条
+    textContains: 拖欠租金金额超过其押金
+    name: 拖欠租金超过押金未采取法律手段
+    severity: 红
+    dsl:
+      - {field: deposit_amount, op: lt_field, value: rent_arrears}
+
+  # ---- 第三十四条：违规行为 ----
+  - clauseNo: 第三十四条
+    textContains: 未经审批或备案同意，擅自对外出租
+    name: 未经审批或备案擅自对外出租
+    severity: 红
+    dsl:
+      - {field: supervisor_approval_no, op: eq, value: ""}
+      - {field: fiscal_filing_no, op: eq, value: ""}
+
+  # ---- 第三十五条：特殊主体 ----
+  - clauseNo: 第三十五条
+    textContainsAny: [内部决策, 决策程序]
+    name: 特殊主体出租未履行内部决策
+    severity: 黄
+    dsl:
+      - {field: entity_type, op: in, value: [UNHOOKED, INST_ENTERPRISE]}
+      - {field: internal_decision_no, op: eq, value: ""}
+  - clauseNo: 第三十五条
+    textContainsAny: [出资单位, 管理人审批]
+    name: 特殊主体非公开出租未经出资单位审批
+    severity: 黄
+    dsl:
+      - {field: entity_type, op: in, value: [UNHOOKED, INST_ENTERPRISE]}
+      - {field: lease_method, op: eq, value: NON_PUBLIC}
+      - {field: investor_approval_no, op: eq, value: ""}
+  - clauseNo: 第三十五条
+    textContains: 第三方公共资源交易平台
+    name: 特殊主体公开出租未走第三方平台
+    severity: 黄
+    dsl:
+      - {field: entity_type, op: in, value: [UNHOOKED, INST_ENTERPRISE]}
+      - {field: platform_type, op: neq, value: THIRD_PARTY}
+
+  # ---- 第十五条：申报材料 ----
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 未提交出租方案
+    severity: 黄
+    dsl:
+      - {field: material_plan_submitted, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明拟出租物业地理位置
+    severity: 黄
+    dsl:
+      - {field: material_plan_location, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明产权情况
+    severity: 黄
+    dsl:
+      - {field: material_plan_ownership, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明实物现状
+    severity: 黄
+    dsl:
+      - {field: material_plan_status, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明出租理由
+    severity: 黄
+    dsl:
+      - {field: material_plan_reason, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明招租方式
+    severity: 黄
+    dsl:
+      - {field: material_plan_method, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明出租面积
+    severity: 黄
+    dsl:
+      - {field: material_plan_area, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明出租期限
+    severity: 黄
+    dsl:
+      - {field: material_plan_term, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明月租金评估价或底价
+    severity: 黄
+    dsl:
+      - {field: material_plan_price, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）1"
+    name: 出租方案未载明是否以物业为主体对外委托运营
+    severity: 黄
+    dsl:
+      - {field: material_plan_operation, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）2"
+    name: 未提交政府物业出租申报审批表
+    severity: 黄
+    dsl:
+      - {field: material_form_submitted, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）5"
+    name: 非公开招租未提供意向承租方主体证明
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: NON_PUBLIC}
+      - {field: nonpublic_tenant_proof, op: eq, value: false}
+  - clauseNo: 第十五条
+    itemNoPrefix: "（二）5"
+    name: 非公开招租未提供意向协议
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: NON_PUBLIC}
+      - {field: nonpublic_intent_agreement, op: eq, value: false}
+  - clauseNo: 第十五条
+    textContains: 内部决策
+    name: 出租前未履行内部决策程序
+    severity: 黄
+    dsl:
+      - {field: internal_decision_done, op: eq, value: NOT_DONE}
+  - clauseNo: 第十五条
+    textContains: 底价依据
+    name: 公开招租未提供底价依据
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: PUBLIC}
+      - {field: bid_base_type, op: eq, value: ""}
+  - clauseNo: 第十五条
+    textContains: 底价依据
+    name: 非公开招租未提供经财政部门备案的评估报告
+    severity: 黄
+    dsl:
+      - {field: lease_method, op: eq, value: NON_PUBLIC}
+      - {field: appraisal_filing_no, op: eq, value: ""}
+  - clauseNo: 第十五条
+    textContainsAny: [权属证明, 承诺函]
+    name: 既无权属证明材料也未提供承诺函
+    severity: 黄
+    dsl:
+      - {field: ownership_proof_type, op: eq, value: NONE}
+  - clauseNo: 第十五条
+    textContains: 机关事务
+    name: 事业单位办公用房出租未附机关事务部门意见
+    severity: 黄
+    dsl:
+      - {field: entity_type, op: eq, value: INST_PUBLIC}
+      - {field: property_use, op: eq, value: OFFICE}
+      - {field: office_affairs_opinion_no, op: eq, value: ""}
+  - clauseNo: 第十五条
+    textContains: 资格条件
+    name: 设置承租资格条件但无法制机构意见
+    severity: 黄
+    dsl:
+      - {field: qualification_conditions, op: eq, value: true}
+      - {field: legal_review_no, op: eq, value: ""}
+
+  # ---- 第二十一条：合同必备条款 ----
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（一）"
+    name: "租赁合同缺少必备条款{itemNo}：当事人姓名或者名称及住所"
+    severity: 黄
+    dsl:
+      - {field: contract_term_party, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（二）"
+    name: "租赁合同缺少必备条款{itemNo}：物业坐落、面积、结构、装修、附属设施和设备状况"
+    severity: 黄
+    dsl:
+      - {field: contract_term_property, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（三）"
+    name: "租赁合同缺少必备条款{itemNo}：租赁用途、期限"
+    severity: 黄
+    dsl:
+      - {field: contract_term_use_term, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（四）"
+    name: "租赁合同缺少必备条款{itemNo}：租金标准和调整时间、幅度及支付方式"
+    severity: 黄
+    dsl:
+      - {field: contract_term_rent, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（五）"
+    name: "租赁合同缺少必备条款{itemNo}：物业交付日期"
+    severity: 黄
+    dsl:
+      - {field: contract_term_delivery, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（六）"
+    name: "租赁合同缺少必备条款{itemNo}：物业使用要求和修缮责任"
+    severity: 黄
+    dsl:
+      - {field: contract_term_repair, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（七）"
+    name: "租赁合同缺少必备条款{itemNo}：物业安全管理内容及责任"
+    severity: 黄
+    dsl:
+      - {field: contract_term_safety, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（八）"
+    name: "租赁合同缺少必备条款{itemNo}：物业转租的约定"
+    severity: 黄
+    dsl:
+      - {field: contract_term_sublease, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（九）"
+    name: "租赁合同缺少必备条款{itemNo}：物业返还时状态和增添物的处置"
+    severity: 黄
+    dsl:
+      - {field: contract_term_return_state, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（十）"
+    name: "租赁合同缺少必备条款{itemNo}：变更、解除合同的条件"
+    severity: 黄
+    dsl:
+      - {field: contract_term_change_terminate, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（十一）"
+    name: "租赁合同缺少必备条款{itemNo}：违约责任"
+    severity: 黄
+    dsl:
+      - {field: contract_term_breach, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（十二）"
+    name: "租赁合同缺少必备条款{itemNo}：合同纠纷的解决方式"
+    severity: 黄
+    dsl:
+      - {field: contract_term_dispute, op: eq, value: false}
+  - clauseNo: 第二十一条
+    itemNoPrefix: "（十三）"
+    name: "租赁合同缺少必备条款{itemNo}：合同的法律适用"
+    severity: 黄
+    dsl:
+      - {field: contract_term_law, op: eq, value: false}
+
+  # ---- 非公开招租合法性（原 nonpublicRules） ----
+  - roleMatch: PERMISSION
+    clauseContentContains: 非公开
+    name: 非公开招租不符合法定情形
+    severity: 红
+    dsl:
+      - {field: nonpublic_lawfulness, op: eq, value: UNLAWFUL}
+  - roleMatch: PERMISSION
+    clauseContentContains: 非公开
+    name: 非公开招租理由材料待补
+    severity: 黄
+    dsl:
+      - {field: nonpublic_lawfulness, op: eq, value: UNVERIFIED}

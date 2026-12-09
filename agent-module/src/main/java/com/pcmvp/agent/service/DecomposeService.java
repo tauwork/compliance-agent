@@ -84,6 +84,7 @@ public class DecomposeService {
     private final JdbcTemplate jdbc;
     private final PolicyScenarioDetector scenarioDetector;
     private final RuleDecomposeGate ruleGate;
+    private final com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
@@ -94,7 +95,8 @@ public class DecomposeService {
                             ClauseItemService clauseItems, LegalReferenceService legalRefs,
                             StructureProperties structureProps,
                             JdbcTemplate jdbc, PolicyScenarioDetector scenarioDetector,
-                            RuleDecomposeGate ruleGate) {
+                            RuleDecomposeGate ruleGate,
+                            com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -114,6 +116,7 @@ public class DecomposeService {
         this.jdbc = jdbc;
         this.scenarioDetector = scenarioDetector;
         this.ruleGate = ruleGate;
+        this.ruleTemplateEngine = ruleTemplateEngine;
     }
 
     /** 触发拆解：同步执行五步。 */
@@ -577,10 +580,9 @@ public class DecomposeService {
             byClause.computeIfAbsent(item.getClauseId(), k -> new ArrayList<>()).add(item);
         }
         List<Rule> out = new ArrayList<>();
-        // 模板优先占位：真实法条模板先进入去重表，LLM 只补充模板未覆盖的情形，
+        // 模板优先占位：配置化模板先进入去重表，LLM 只补充模板未覆盖的情形，
         // 避免同一条件被 LLM 先占用、导致规则挂到错误条款项上。
-        out.addAll(leaseTemplateRules(p, clauses, items, domains));
-        out.addAll(nonpublicRules(p, clauses, items, domains));
+        out.addAll(templateRules(p, clauses, items, domains));
         for (Clause c : clauses) {
             String domain = domains.get(c.getId());
             if (domain == null || PolicyScenarioDetector.GENERAL.equals(domain)) continue;
@@ -598,9 +600,9 @@ public class DecomposeService {
         return out;
     }
 
-    /** 真实法条模板：不依赖模型决定“有没有规则”。 */
-    private List<Rule> leaseTemplateRules(Policy p, List<Clause> clauses, List<ClauseItem> items,
-                                           Map<Long, String> domains) {
+    /** 配置化规则模板：semantic-roles.yml 的 ruleTemplates，按条款号/项号/文本/角色匹配 clause_item。 */
+    private List<Rule> templateRules(Policy p, List<Clause> clauses, List<ClauseItem> items,
+                                      Map<Long, String> domains) {
         Map<Long, Clause> clauseMap = new LinkedHashMap<>();
         for (Clause c : clauses) clauseMap.put(c.getId(), c);
         List<Rule> out = new ArrayList<>();
@@ -609,333 +611,26 @@ public class DecomposeService {
             if (c == null) continue;
             String domain = domains.get(c.getId());
             if (domain == null || PolicyScenarioDetector.GENERAL.equals(domain)) continue;
-            String no = c.getClauseNo() == null ? "" : c.getClauseNo();
-            String text = item.getItemText() == null ? "" : item.getItemText().replaceAll("\\s+", "");
-            String itemNo = item.getItemNo() == null ? "" : item.getItemNo().replaceAll("\\s+", "");
-            switch (no) {
-                case "第六条" -> {
-                    if (text.contains("查封")) addTemplate(out, c, item, domain, "已查封物业仍对外出租", "红",
-                            List.of(Map.of("field", "property_status", "op", "eq", "value", "SEIZED")));
-                    else if (text.contains("危险建筑")) addTemplate(out, c, item, domain, "危险建筑仍对外出租", "红",
-                            List.of(Map.of("field", "property_status", "op", "eq", "value", "DANGEROUS")));
-                    else if (text.contains("权属")) addTemplate(out, c, item, domain, "权属不明或存在纠纷仍出租", "红",
-                            List.of(Map.of("field", "property_status", "op", "eq", "value", "DISPUTE")));
-                    else if (text.contains("共有人")) addTemplate(out, c, item, domain, "未取得共有人同意即出租", "红",
-                            List.of(Map.of("field", "property_coowned", "op", "eq", "value", true),
-                                    Map.of("field", "coowner_consent", "op", "eq", "value", false)));
-                    else if (text.contains("财政性资金")) addTemplate(out, c, item, domain, "财政资金租入物业再出租", "红",
-                            List.of(Map.of("field", "funding_source", "op", "eq", "value", "FISCAL_RENTED")));
-                    else if (text.contains("办公用房")) addTemplate(out, c, item, domain, "党政机关办公用房对外出租", "红",
-                            List.of(Map.of("field", "property_use", "op", "eq", "value", "OFFICE"),
-                                    Map.of("field", "entity_type", "op", "eq", "value", "GENERAL")));
-                }
-                case "第十一条" -> {
-                    if (text.contains("评估报告应报财政部门备案")) {
-                        addTemplate(out, c, item, domain, "评估底价未报财政部门备案", "黄",
-                                List.of(Map.of("field", "bid_base_type", "op", "eq", "value", "APPRAISAL"),
-                                        Map.of("field", "appraisal_filing_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("只有一个符合条件的报名者")) {
-                        addTemplate(out, c, item, domain, "唯一报名者未公示满3个工作日", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "PUBLIC"),
-                                        Map.of("field", "bidder_count", "op", "eq", "value", 1),
-                                        Map.of("field", "public_notice_days", "op", "lt", "value", 3)));
-                        addTemplate(out, c, item, domain, "唯一报名者租金低于原招租底价", "红",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "PUBLIC"),
-                                        Map.of("field", "bidder_count", "op", "eq", "value", 1),
-                                        Map.of("field", "monthly_rent", "op", "lt_field", "value", "original_base_rent")));
-                    }
-                    if (text.contains("无报名者")) {
-                        addTemplate(out, c, item, domain, "单次降价幅度超过10%", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "PUBLIC"),
-                                        Map.of("field", "price_cut_ratio", "op", "gt", "value", 0.10)));
-                        addTemplate(out, c, item, domain, "累计降价超过30%仍对外出租", "红",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "PUBLIC"),
-                                        Map.of("field", "cumulative_price_cut", "op", "gt", "value", 0.30)));
-                    }
-                }
-                case "第十二条" -> {
-                    if (text.contains("不得低于评估价")) {
-                        addTemplate(out, c, item, domain, "非公开价格低于评估价且不属于可低价情形", "红",
-                                List.of(Map.of("field", "monthly_rent", "op", "lt_field", "value", "appraised_rent"),
-                                        Map.of("field", "nonpublic_reason", "op", "in",
-                                                "value", List.of("R4", "R5", "UNSPECIFIED"))));
-                        addTemplate(out, c, item, domain, "非公开低价缺少书面说明", "黄",
-                                List.of(Map.of("field", "monthly_rent", "op", "lt_field", "value", "appraised_rent"),
-                                        Map.of("field", "nonpublic_reason", "op", "in",
-                                                "value", List.of("R1", "R2", "R3", "R6")),
-                                        Map.of("field", "price_below_explanation", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "非公开低价未经党组会/办公会决定", "黄",
-                                List.of(Map.of("field", "monthly_rent", "op", "lt_field", "value", "appraised_rent"),
-                                        Map.of("field", "nonpublic_reason", "op", "in",
-                                                "value", List.of("R1", "R2", "R3", "R6")),
-                                        Map.of("field", "decision_meeting", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("不得转租")) {
-                        addTemplate(out, c, item, domain, "非公开合同未约定不得转租", "黄",
-                                List.of(Map.of("field", "sublease_clause", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "非公开物业已发生转租未解除合同", "红",
-                                List.of(Map.of("field", "sublease_occurred", "op", "eq", "value", true)));
-                    }
-                    if (text.contains("公益")) {
-                        addTemplate(out, c, item, domain, "公益出租未量化公益内容/考核条款", "黄",
-                                List.of(Map.of("field", "public_welfare_terms", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "公益考核结果未按年度备案", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "NON_PUBLIC"),
-                                        Map.of("field", "nonpublic_reason", "op", "eq", "value", "R1"),
-                                        Map.of("field", "annual_filing_no", "op", "eq", "value", "")));
-                    }
-                }
-                case "第二十六条" -> {
-                    if (text.contains("5年") || text.contains("五年")) {
-                        addTemplate(out, c, item, domain, "租期超过5年但无特殊情况说明", "黄",
-                                List.of(Map.of("field", "lease_term_months", "op", "gt", "value", 60),
-                                        Map.of("field", "lease_term_months", "op", "lte", "value", 120),
-                                        Map.of("field", "special_case_note", "op", "eq", "value", false)));
-                    }
-                    if (text.contains("10年") || text.contains("十年")) {
-                        addTemplate(out, c, item, domain, "租期超过10年但无市政府批准", "红",
-                                List.of(Map.of("field", "lease_term_months", "op", "gt", "value", 120),
-                                        Map.of("field", "city_approval_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("调整租金")) {
-                        addTemplate(out, c, item, domain, "租期超过2年但未约定年度调租", "黄",
-                                List.of(Map.of("field", "lease_term_months", "op", "gt", "value", 24),
-                                        Map.of("field", "rent_adjust_clause", "op", "eq", "value", false)));
-                    }
-                }
-                case "第二十三条" -> {
-                    if (text.contains("未经出租人同意转租")) {
-                        addTemplate(out, c, item, domain, "承租人未经同意转租", "红",
-                                List.of(Map.of("field", "sublease_occurred", "op", "eq", "value", true)));
-                    }
-                }
-                case "第二十七条" -> {
-                    if (text.contains("收回")) {
-                        addTemplate(out, c, item, domain, "合同到期后未按约定收回出租物业", "黄",
-                                List.of(Map.of("field", "days_to_expiry", "op", "lt", "value", 1)));
-                    }
-                    if (text.contains("最长不得超过3个月")) {
-                        addTemplate(out, c, item, domain, "原合同延续执行期限超过3个月", "红",
-                                List.of(Map.of("field", "extension_months", "op", "gt", "value", 3)));
-                    }
-                }
-                case "第二十九条" -> {
-                    if (text.contains("拖欠租金金额超过其押金")) {
-                        addTemplate(out, c, item, domain, "拖欠租金超过押金未采取法律手段", "红",
-                                List.of(Map.of("field", "deposit_amount", "op", "lt_field", "value", "rent_arrears")));
-                    }
-                }
-                case "第三十四条" -> {
-                    if (text.contains("未经审批或备案同意，擅自对外出租")) {
-                        addTemplate(out, c, item, domain, "未经审批或备案擅自对外出租", "红",
-                                List.of(Map.of("field", "supervisor_approval_no", "op", "eq", "value", ""),
-                                        Map.of("field", "fiscal_filing_no", "op", "eq", "value", "")));
-                    }
-                }
-                case "第三十五条" -> {
-                    if (text.contains("内部决策") || text.contains("决策程序")) {
-                        addTemplate(out, c, item, domain, "特殊主体出租未履行内部决策", "黄",
-                                List.of(Map.of("field", "entity_type", "op", "in",
-                                                "value", List.of("UNHOOKED", "INST_ENTERPRISE")),
-                                        Map.of("field", "internal_decision_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("出资单位") || text.contains("管理人审批")) {
-                        addTemplate(out, c, item, domain, "特殊主体非公开出租未经出资单位审批", "黄",
-                                List.of(Map.of("field", "entity_type", "op", "in",
-                                                "value", List.of("UNHOOKED", "INST_ENTERPRISE")),
-                                        Map.of("field", "lease_method", "op", "eq", "value", "NON_PUBLIC"),
-                                        Map.of("field", "investor_approval_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("第三方公共资源交易平台")) {
-                        addTemplate(out, c, item, domain, "特殊主体公开出租未走第三方平台", "黄",
-                                List.of(Map.of("field", "entity_type", "op", "in",
-                                                "value", List.of("UNHOOKED", "INST_ENTERPRISE")),
-                                        Map.of("field", "platform_type", "op", "neq", "value", "THIRD_PARTY")));
-                    }
-                }
-                case "第十五条" -> {
-                    if (itemNo.startsWith("（二）1")) {
-                        addTemplate(out, c, item, domain, "未提交出租方案", "黄",
-                                List.of(Map.of("field", "material_plan_submitted", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明拟出租物业地理位置", "黄",
-                                List.of(Map.of("field", "material_plan_location", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明产权情况", "黄",
-                                List.of(Map.of("field", "material_plan_ownership", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明实物现状", "黄",
-                                List.of(Map.of("field", "material_plan_status", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明出租理由", "黄",
-                                List.of(Map.of("field", "material_plan_reason", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明招租方式", "黄",
-                                List.of(Map.of("field", "material_plan_method", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明出租面积", "黄",
-                                List.of(Map.of("field", "material_plan_area", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明出租期限", "黄",
-                                List.of(Map.of("field", "material_plan_term", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明月租金评估价或底价", "黄",
-                                List.of(Map.of("field", "material_plan_price", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "出租方案未载明是否以物业为主体对外委托运营", "黄",
-                                List.of(Map.of("field", "material_plan_operation", "op", "eq", "value", false)));
-                    }
-                    if (itemNo.startsWith("（二）2")) {
-                        addTemplate(out, c, item, domain, "未提交政府物业出租申报审批表", "黄",
-                                List.of(Map.of("field", "material_form_submitted", "op", "eq", "value", false)));
-                    }
-                    if (itemNo.startsWith("（二）5")) {
-                        addTemplate(out, c, item, domain, "非公开招租未提供意向承租方主体证明", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "NON_PUBLIC"),
-                                        Map.of("field", "nonpublic_tenant_proof", "op", "eq", "value", false)));
-                        addTemplate(out, c, item, domain, "非公开招租未提供意向协议", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "NON_PUBLIC"),
-                                        Map.of("field", "nonpublic_intent_agreement", "op", "eq", "value", false)));
-                    }
-                    if (text.contains("内部决策")) {
-                        addTemplate(out, c, item, domain, "出租前未履行内部决策程序", "黄",
-                                List.of(Map.of("field", "internal_decision_done", "op", "eq", "value", "NOT_DONE")));
-                    }
-                    if (text.contains("底价依据")) {
-                        addTemplate(out, c, item, domain, "公开招租未提供底价依据", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "PUBLIC"),
-                                        Map.of("field", "bid_base_type", "op", "eq", "value", "")));
-                        addTemplate(out, c, item, domain, "非公开招租未提供经财政部门备案的评估报告", "黄",
-                                List.of(Map.of("field", "lease_method", "op", "eq", "value", "NON_PUBLIC"),
-                                        Map.of("field", "appraisal_filing_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("权属证明") || text.contains("承诺函")) {
-                        addTemplate(out, c, item, domain, "既无权属证明材料也未提供承诺函", "黄",
-                                List.of(Map.of("field", "ownership_proof_type", "op", "eq", "value", "NONE")));
-                    }
-                    if (text.contains("机关事务")) {
-                        addTemplate(out, c, item, domain, "事业单位办公用房出租未附机关事务部门意见", "黄",
-                                List.of(Map.of("field", "entity_type", "op", "eq", "value", "INST_PUBLIC"),
-                                        Map.of("field", "property_use", "op", "eq", "value", "OFFICE"),
-                                        Map.of("field", "office_affairs_opinion_no", "op", "eq", "value", "")));
-                    }
-                    if (text.contains("资格条件")) {
-                        addTemplate(out, c, item, domain, "设置承租资格条件但无法制机构意见", "黄",
-                                List.of(Map.of("field", "qualification_conditions", "op", "eq", "value", true),
-                                        Map.of("field", "legal_review_no", "op", "eq", "value", "")));
-                    }
-                }
-                case "第二十一条" -> {
-                    String term = contractTermField(item.getItemNo());
-                    if (term != null) {
-                        addTemplate(out, c, item, domain, "租赁合同缺少必备条款" + item.getItemNo()
-                                        + "：" + contractTermLabel(term), "黄",
-                                List.of(Map.of("field", term, "op", "eq", "value", false)));
-                    }
-                }
-                default -> {
-                }
+            for (var m : ruleTemplateEngine.match(
+                    c.getClauseNo(), c.getContent(), item.getItemNo(), item.getRole(), item.getItemText())) {
+                Rule r = new Rule();
+                r.setName(m.name());
+                r.setSeverity(m.severity());
+                r.setDsl(m.dslJson());
+                r.setClauseRef(c.getClauseNo());
+                r.setClauseId(c.getId());
+                r.setItemId(item.getId());
+                r.setRuleKind("FACT");
+                r.setDedupeKey(dedupeKey(domain, m.dslJson()));
+                r.setScenario(domain);
+                r.setStatus("draft");
+                r.setEnabled(true);
+                r.setVersion(1L);
+                r.setEvidenceQuote(item.getItemText());
+                out.add(r);
             }
         }
         return out;
-    }
-
-    /** 第二十一条（一）～（十三）→ 合同条款字段；第（十四）项“其他条款”可选，不建规则。 */
-    private static String contractTermField(String itemNo) {
-        if (itemNo == null) return null;
-        String key = itemNo.replaceAll("\\s+", "");
-        if (key.startsWith("（十四）")) return null;
-        for (String[] pair : CONTRACT_TERM_ITEMS) {
-            String prefix = "（" + pair[0] + "）";
-            if (key.equals(prefix)
-                    || (key.length() > prefix.length() && Character.isDigit(key.charAt(prefix.length())))) {
-                return "contract_term_" + pair[1];
-            }
-        }
-        return null;
-    }
-
-    private static String contractTermLabel(String field) {
-        for (String[] pair : CONTRACT_TERM_ITEMS) {
-            if (("contract_term_" + pair[1]).equals(field)) return pair[2];
-        }
-        return field;
-    }
-
-    private static final String[][] CONTRACT_TERM_ITEMS = {
-            {"一", "party", "当事人姓名或者名称及住所"},
-            {"二", "property", "物业坐落、面积、结构、装修、附属设施和设备状况"},
-            {"三", "use_term", "租赁用途、期限"},
-            {"四", "rent", "租金标准和调整时间、幅度及支付方式"},
-            {"五", "delivery", "物业交付日期"},
-            {"六", "repair", "物业使用要求和修缮责任"},
-            {"七", "safety", "物业安全管理内容及责任"},
-            {"八", "sublease", "物业转租的约定"},
-            {"九", "return_state", "物业返还时状态和增添物的处置"},
-            {"十", "change_terminate", "变更、解除合同的条件"},
-            {"十一", "breach", "违约责任"},
-            {"十二", "dispute", "合同纠纷的解决方式"},
-            {"十三", "law", "合同的法律适用"}
-    };
-
-    private void addTemplate(List<Rule> out, Clause c, ClauseItem item, String domain, String name,
-                             String severity, List<Map<String, Object>> conds) {        try {
-            String dsl = om.writeValueAsString(conds);
-            Rule r = new Rule();
-            r.setName(name);
-            r.setSeverity(severity);
-            r.setDsl(dsl);
-            r.setClauseRef(c.getClauseNo());
-            r.setClauseId(c.getId());
-            r.setItemId(item.getId());
-            r.setRuleKind("FACT");
-            r.setDedupeKey(dedupeKey(domain, dsl));
-            r.setScenario(domain);
-            r.setStatus("draft");
-            r.setEnabled(true);
-            r.setVersion(1L);
-            r.setEvidenceQuote(item.getItemText());
-            out.add(r);
-        } catch (Exception e) {
-            log.warn("template rule serialize failed clause={} name={}", c.getClauseNo(), name, e);
-        }
-    }
-
-    /** 第十二条（以及南山第四十二条）的“非公开是否合法”由谓词决定，这里生成确定性规则。 */
-    private List<Rule> nonpublicRules(Policy p, List<Clause> clauses, List<ClauseItem> items,
-                                       Map<Long, String> domains) {
-        Map<Long, Clause> clauseMap = new LinkedHashMap<>();
-        for (Clause c : clauses) clauseMap.put(c.getId(), c);
-        Clause target = null;
-        ClauseItem anchor = null;
-        for (ClauseItem item : items) {
-            if (ClauseItem.PERMISSION.equals(item.getRole())) {
-                Clause c = clauseMap.get(item.getClauseId());
-                if (c != null && c.getContent() != null && c.getContent().contains("非公开")) {
-                    target = c;
-                    anchor = item;
-                    break;
-                }
-            }
-        }
-        if (target == null || anchor == null) return List.of();
-        String domain = domains.get(target.getId());
-        if (domain == null || PolicyScenarioDetector.GENERAL.equals(domain)) return List.of();
-        List<Rule> out = new ArrayList<>();
-        out.add(nonpublicRule(target, anchor, domain, "非公开招租不符合法定情形", "红", "UNLAWFUL"));
-        out.add(nonpublicRule(target, anchor, domain, "非公开招租理由材料待补", "黄", "UNVERIFIED"));
-        return out;
-    }
-
-    private Rule nonpublicRule(Clause clause, ClauseItem item, String domain, String name,
-                               String severity, String lawfulness) {
-        Rule r = new Rule();
-        r.setName(name);
-        r.setSeverity(severity);
-        r.setDsl("[{\"field\":\"nonpublic_lawfulness\",\"op\":\"eq\",\"value\":\"" + lawfulness + "\"}]");
-        r.setClauseRef(clause.getClauseNo());
-        r.setClauseId(clause.getId());
-        r.setItemId(item.getId());
-        r.setRuleKind("FACT");
-        r.setDedupeKey(dedupeKey(domain, r.getDsl()));
-        r.setScenario(domain);
-        r.setStatus("draft");
-        r.setEnabled(true);
-        r.setVersion(1L);
-        r.setEvidenceQuote(item.getItemText());
-        return r;
     }
 
     /** 每批 item 数：同一批内 item 引用不容易漂移。 */

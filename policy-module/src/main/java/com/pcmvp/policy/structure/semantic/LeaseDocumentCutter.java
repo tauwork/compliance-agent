@@ -121,7 +121,7 @@ public class LeaseDocumentCutter {
 
         int items = writeItems(policyId, ops, byKey, roleByKey, clauses);
         int chunks = writeChunks(policyId, ops, parsed.nodes(), byKey, roleByKey, clauses);
-        int rules = writeRules(policyId, semantic, byKey, clauses);
+        int rules = writeRules(policy, semantic, byKey, clauses);
         writePredicates(policyId, semantic);
         return new CutSummary(policyId, profile, parsed.nodes().size(), items, chunks, rules);
     }
@@ -281,7 +281,7 @@ public class LeaseDocumentCutter {
         return written;
     }
 
-    private int writeRules(Long policyId, SemanticResult semantic, Map<String, DocumentNode> byKey,
+    private int writeRules(Policy policy, SemanticResult semantic, Map<String, DocumentNode> byKey,
                            Map<Long, Clause> clauses) {
         int written = 0;
         for (RuleCandidate candidate : semantic.rules()) {
@@ -293,14 +293,14 @@ public class LeaseDocumentCutter {
                 continue;
             }
             Clause clause = clauses.get(node.clauseId());
-            String dedupe = "norm:" + policyId + ":" + candidate.code() + ":" + candidate.nodeKey();
+            String dedupe = "norm:" + policy.getId() + ":" + candidate.code() + ":" + candidate.nodeKey();
             Rule rule = ruleMapper.selectOne(new LambdaQueryWrapper<Rule>()
                     .eq(Rule::getDedupeKey, dedupe)
                     .last("LIMIT 1"));
             boolean created = rule == null;
             if (created) {
                 rule = new Rule();
-                rule.setCode(ruleCode(policyId, candidate.code(), candidate.nodeKey()));
+                rule.setCode(ruleCode(policy.getId(), candidate.code(), candidate.nodeKey()));
                 rule.setStatus("draft");
                 rule.setEnabled(false);
                 rule.setVersion(1L);
@@ -318,7 +318,7 @@ public class LeaseDocumentCutter {
             rule.setDsl(RuleDsl.json(json, terms));
             rule.setClauseRef(clause == null ? null : trim(clause.getClauseNo(), 64));
             rule.setClauseId(node.clauseId());
-            rule.setScenario("lease");
+            rule.setScenario(config.scenarioFor(policy));
             rule.setRuleKind("FACT");
             rule.setDedupeKey(dedupe);
             rule.setUpdatedAt(LocalDateTime.now());

@@ -20,6 +20,7 @@ public class SemanticLexicon {
     private List<String> falseProvisoPhrases = new ArrayList<>();
     private List<String> allowedFields = new ArrayList<>();
     private List<RulePattern> rulePatterns = new ArrayList<>();
+    private List<RuleTemplate> ruleTemplates = new ArrayList<>();
     private List<PredicateBinding> predicateBindings = new ArrayList<>();
 
     public int getNarrativeMaxChars() {
@@ -124,6 +125,14 @@ public class SemanticLexicon {
 
     public void setRulePatterns(List<RulePattern> rulePatterns) {
         this.rulePatterns = rulePatterns;
+    }
+
+    public List<RuleTemplate> getRuleTemplates() {
+        return ruleTemplates;
+    }
+
+    public void setRuleTemplates(List<RuleTemplate> ruleTemplates) {
+        this.ruleTemplates = ruleTemplates;
     }
 
     public List<PredicateBinding> getPredicateBindings() {

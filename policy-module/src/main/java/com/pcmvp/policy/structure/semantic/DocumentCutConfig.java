@@ -19,6 +19,7 @@ import java.util.Map;
 @Component
 public class DocumentCutConfig {
 
+    private final boolean all;
     private final String defaultProfile;
     private final List<String> libraries;
     private final List<Long> includePolicyIds;
@@ -35,6 +36,7 @@ public class DocumentCutConfig {
         }
         try (InputStream in = resource.getInputStream()) {
             File file = new Yaml().loadAs(in, File.class);
+            this.all = file != null && file.isAll();
             this.defaultProfile = file == null || file.getDefaultProfile() == null
                     ? "lease-default" : file.getDefaultProfile();
             this.libraries = file == null || file.getLibraries() == null
@@ -61,6 +63,9 @@ public class DocumentCutConfig {
         if (policy == null || policy.getId() == null) {
             return false;
         }
+        if (all) {
+            return true;
+        }
         if (includePolicyIds.contains(policy.getId())) {
             return true;
         }
@@ -69,6 +74,15 @@ public class DocumentCutConfig {
         }
         PolicyLibrary library = librariesMapper.selectById(policy.getLibraryId());
         return library != null && libraries.contains(library.getName());
+    }
+
+    /** 从 policy_library.scenario 取场景（asset/guarantee/lease），缺省 lease。 */
+    public String scenarioFor(Policy policy) {
+        if (policy == null || policy.getLibraryId() == null) {
+            return "lease";
+        }
+        PolicyLibrary library = librariesMapper.selectById(policy.getLibraryId());
+        return library != null && library.getScenario() != null ? library.getScenario() : "lease";
     }
 
     public String profileFor(Long policyId) {
@@ -80,10 +94,19 @@ public class DocumentCutConfig {
     }
 
     public static class File {
+        private boolean all;
         private String defaultProfile;
         private List<String> libraries = new ArrayList<>();
         private List<Long> includePolicyIds = new ArrayList<>();
         private List<Override> overrides = new ArrayList<>();
+
+        public boolean isAll() {
+            return all;
+        }
+
+        public void setAll(boolean all) {
+            this.all = all;
+        }
 
         public String getDefaultProfile() {
             return defaultProfile;
