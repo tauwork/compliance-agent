@@ -6,8 +6,11 @@ import com.pcmvp.policy.dedup.PolicyDedupService;
 import com.pcmvp.policy.dedup.PolicyDuplicateException;
 import com.pcmvp.policy.ingest.PolicyIngestService;
 import com.pcmvp.policy.security.PolicyAdminGuard;
+import com.pcmvp.policy.service.ClauseItemService;
+import com.pcmvp.policy.service.LegalReferenceService;
 import com.pcmvp.policy.service.PolicyDeletionService;
 import com.pcmvp.policy.service.PolicyService;
+import com.pcmvp.policy.service.RuleCoverageService;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.model.PersistResult;
 import com.pcmvp.policy.structure.model.StructuredDocument;
@@ -38,18 +41,25 @@ public class PolicyController {
     private final PolicyIngestService ingestService;
     private final PolicyDedupService dedupService;
     private final PolicyDeletionService deletionService;
+    private final RuleCoverageService coverage;
+    private final ClauseItemService clauseItems;
+    private final LegalReferenceService legalRefs;
     private final ObjectProvider<PolicyAdminGuard> adminGuard;
 
     public PolicyController(PolicyService service, com.pcmvp.policy.service.PolicyDocService docs,
                             PolicyStructureService structureService, PolicyIngestService ingestService,
                             PolicyDedupService dedupService, PolicyDeletionService deletionService,
-                            ObjectProvider<PolicyAdminGuard> adminGuard) {
+                            RuleCoverageService coverage, ClauseItemService clauseItems,
+                            LegalReferenceService legalRefs, ObjectProvider<PolicyAdminGuard> adminGuard) {
         this.service = service;
         this.docs = docs;
         this.structureService = structureService;
         this.ingestService = ingestService;
         this.dedupService = dedupService;
         this.deletionService = deletionService;
+        this.coverage = coverage;
+        this.clauseItems = clauseItems;
+        this.legalRefs = legalRefs;
         this.adminGuard = adminGuard;
     }
 
@@ -149,7 +159,7 @@ public class PolicyController {
 
     @GetMapping("/{id}/chunks")
     public List<com.pcmvp.policy.domain.PolicyChunk> chunks(@PathVariable Long id) {
-        return docs.chunks(id);
+        return docs.visibleChunks(id);
     }
 
     @PostMapping("/{id}/chunks/rebuild")
@@ -192,6 +202,50 @@ public class PolicyController {
     @GetMapping("/{id}/rules")
     public List<com.pcmvp.rule.domain.Rule> rules(@PathVariable Long id) {
         return service.rulesOf(id);
+    }
+
+    /** 条款级规则生成台账：已生成规则 + 未生成原因/缺失字段，服务政策详情页的"未生成条款"视图。 */
+    @GetMapping("/{id}/rule-coverage")
+    public Map<String, Object> ruleCoverage(@PathVariable Long id) {
+        return coverage.coverage(id);
+    }
+
+    /** 条内分项：款/项/句 + 语义角色。 */
+    @GetMapping("/{id}/clause-items")
+    public List<com.pcmvp.policy.domain.ClauseItem> clauseItemList(@PathVariable Long id) {
+        return clauseItems.list(id);
+    }
+
+    /** 重新分项（会级联清空该项级台账，需随后重新拆解）。 */
+    @PostMapping("/{id}/clause-items/rebuild")
+    public List<com.pcmvp.policy.domain.ClauseItem> rebuildClauseItems(@PathVariable Long id) {
+        return clauseItems.rebuild(id);
+    }
+
+    /** 条款中引用的外部法律/法规，默认只展示，不生成规则。 */
+    @GetMapping("/{id}/legal-references")
+    public List<Map<String, Object>> legalReferences(@PathVariable Long id) {
+        return legalRefs.list(id);
+    }
+
+    /** 预填标注表：条款项 + 建议处置 + 缺失字段，供人工标注/导出。 */
+    @GetMapping("/{id}/lease-annotation")
+    public List<Map<String, Object>> leaseAnnotation(@PathVariable Long id) {
+        return coverage.annotationRows(id);
+    }
+
+    @GetMapping("/{id}/lease-annotation.csv")
+    public ResponseEntity<byte[]> leaseAnnotationCsv(@PathVariable Long id) {
+        byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+        byte[] body = coverage.annotationCsv(id).getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[bom.length + body.length];
+        System.arraycopy(bom, 0, out, 0, bom.length);
+        System.arraycopy(body, 0, out, bom.length, body.length);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename("lease-annotation-" + id + ".csv").build().toString())
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(out);
     }
 
     // ---------------- 结构层（B1a）：预览 / 单政策重建 / 全量回填 ----------------

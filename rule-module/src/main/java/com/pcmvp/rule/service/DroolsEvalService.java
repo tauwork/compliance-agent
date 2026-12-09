@@ -4,18 +4,23 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.domain.RuleVersion;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.mapper.RuleVersionMapper;
 import com.pcmvp.rule.model.RuleHit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 规则评估服务：对规则DSL（JSON条件数组，全部AND）做进程内确定性解释执行。
@@ -35,10 +40,12 @@ public class DroolsEvalService {
     private static final Logger log = LoggerFactory.getLogger(DroolsEvalService.class);
 
     private final RuleMapper ruleMapper;
+    private final RuleVersionMapper versionMapper;
     private final ObjectMapper om = new ObjectMapper();
 
-    public DroolsEvalService(RuleMapper ruleMapper) {
+    public DroolsEvalService(RuleMapper ruleMapper, RuleVersionMapper versionMapper) {
         this.ruleMapper = ruleMapper;
+        this.versionMapper = versionMapper;
     }
 
     /** 兼容既有热更新语义：规则库变更后无需失效缓存（每次评估实时读库+解释执行） */
@@ -79,10 +86,13 @@ public class DroolsEvalService {
             return hits;
         }
         String scenario = rules.get(0).getScenario();
+        Map<Long, List<RuleVersion>> versions = loadVersions(rules);
         for (Rule r : rules) {
             List<Map<String, Object>> conds;
             try {
-                conds = om.readValue(r.getDsl(), new TypeReference<List<Map<String, Object>>>() {});
+                String dsl = RuleVersionSelector.effectiveDsl(
+                        r.getDsl(), versions.getOrDefault(r.getId(), List.of()), LocalDateTime.now());
+                conds = om.readValue(dsl, new TypeReference<List<Map<String, Object>>>() {});
             } catch (Exception e) {
                 log.error("rule dsl parse failed code={} scenario={}", r.getCode(), scenario, e);
                 throw new IllegalStateException("规则 " + r.getCode() + " DSL解析失败: " + e.getMessage());
@@ -96,6 +106,22 @@ public class DroolsEvalService {
         log.debug("rule eval completed scenario={} facts={} rules={} hits={} cost={}ms",
                 scenario, facts.size(), rules.size(), hits.size(), System.currentTimeMillis() - start);
         return hits;
+    }
+
+    private Map<Long, List<RuleVersion>> loadVersions(List<Rule> rules) {
+        List<Long> ids = rules.stream().map(Rule::getId).filter(Objects::nonNull).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            List<RuleVersion> rows = versionMapper.selectList(new LambdaQueryWrapper<RuleVersion>()
+                    .in(RuleVersion::getRuleId, ids)
+                    .eq(RuleVersion::getStatus, "active"));
+            return rows.stream().collect(Collectors.groupingBy(RuleVersion::getRuleId));
+        } catch (Exception e) {
+            log.warn("rule_version unavailable, fallback to rule.dsl", e);
+            return Map.of();
+        }
     }
 
     /** 全部条件AND；任一字段为null则该条件不命中 */

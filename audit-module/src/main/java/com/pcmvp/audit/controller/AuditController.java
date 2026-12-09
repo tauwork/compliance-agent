@@ -91,7 +91,7 @@ public class AuditController {
     public Map<String, Object> submitLease(@RequestBody com.pcmvp.audit.domain.LeaseDeclaration d) {
         Map<String, Object> out = leasePrecheckService.submit(d);
         recordPrecheck(out, "lease", d.getAssetName(),
-                "资产租赁申报。计价方式：" + text(d.getPricingMode()) + "；租期（月）：" + (d.getLeaseTermMonths() == null ? "未填" : d.getLeaseTermMonths()));
+                "资产租赁申报。招租方式：" + text(d.getLeaseMethod()) + "；租期（月）：" + (d.getLeaseTermMonths() == null ? "未填" : d.getLeaseTermMonths()));
         return out;
     }
 

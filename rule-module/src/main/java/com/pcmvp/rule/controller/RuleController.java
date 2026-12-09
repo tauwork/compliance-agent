@@ -1,6 +1,7 @@
 package com.pcmvp.rule.controller;
 
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.service.RuleReviewService;
 import com.pcmvp.rule.service.RuleService;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,9 +13,11 @@ import java.util.Map;
 public class RuleController {
 
     private final RuleService service;
+    private final RuleReviewService reviews;
 
-    public RuleController(RuleService service) {
+    public RuleController(RuleService service, RuleReviewService reviews) {
         this.service = service;
+        this.reviews = reviews;
     }
 
     @GetMapping("/tree")
@@ -91,5 +94,16 @@ public class RuleController {
     @PostMapping("/{id}/transition")
     public Rule transition(@PathVariable Long id, @RequestParam String action) {
         return service.transition(id, action);
+    }
+
+    @GetMapping("/reviews")
+    public List<Map<String, Object>> reviews(@RequestParam(required = false) Long policyId,
+                                             @RequestParam(defaultValue = "pending") String status) {
+        return reviews.list(policyId, status);
+    }
+
+    @PostMapping("/reviews/{id}/resolve")
+    public void resolveReview(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        reviews.resolve(id, body.get("resolution"));
     }
 }

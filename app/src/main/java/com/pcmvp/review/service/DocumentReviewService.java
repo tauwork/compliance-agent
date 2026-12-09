@@ -148,6 +148,26 @@ public class DocumentReviewService implements DocumentReviewSink {
         return fileView(row);
     }
 
+    public List<BizDocumentFile> filesOf(long documentId) {
+        return files.selectList(new LambdaQueryWrapper<BizDocumentFile>()
+                .eq(BizDocumentFile::getDocumentId, documentId)
+                .orderByDesc(BizDocumentFile::getId));
+    }
+
+    /** 读取已存附件原始字节，供附件抽取使用。 */
+    public byte[] bytesOf(BizDocumentFile row) {
+        if (row == null) return null;
+        Path path = root.resolve(row.getStoragePath()).normalize();
+        if (!path.startsWith(root) || !Files.isRegularFile(path)) {
+            return null;
+        }
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     public BizDocumentFile fileOf(long documentId, long fileId) {
         BizDocumentFile row = files.selectById(fileId);
         if (row == null || !row.getDocumentId().equals(documentId)) {

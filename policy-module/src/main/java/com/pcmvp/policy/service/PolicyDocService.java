@@ -19,6 +19,7 @@ import com.pcmvp.policy.search.ChunkIndexer;
 import com.pcmvp.policy.structure.Hashes;
 import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.StructureProperties;
+import com.pcmvp.policy.structure.semantic.LeaseDocumentCutter;
 import com.pcmvp.policy.structure.model.PersistResult;
 import com.pcmvp.policy.structure.model.StructuredDocument;
 import org.slf4j.Logger;
@@ -35,7 +36,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 政策文档的分片与问答。分片按「第X条」切开，没有条款号时按段落切。
+ * 政策文档的分片与问答。租赁政策按条内节点切；其余文档按「第X条」切开，没有条款号时按段落切。
  * 问答从分片标题和正文生成，人工录入的问答在重新生成时保留。
  * <p>分片切完会把每片回贴到原文位置（页码/行号），供详情页与问答溯源；
  * 定位失败只丢锚点，不影响分片本身。
@@ -57,11 +58,13 @@ public class PolicyDocService {
     private final StructureProperties structureProps;
     private final PolicyStructureService structureService;
     private final ChunkIndexer indexer;
+    private final LeaseDocumentCutter cutter;
 
     public PolicyDocService(PolicyMapper policyMapper, PolicyChunkMapper chunkMapper, PolicyQaMapper qaMapper,
                             ClauseMapper clauseMapper, AnchorService anchors, BlockCodec codec,
                             IngestProperties props, StructureProperties structureProps,
-                            PolicyStructureService structureService, ChunkIndexer indexer) {
+                            PolicyStructureService structureService, ChunkIndexer indexer,
+                            LeaseDocumentCutter cutter) {
         this.policyMapper = policyMapper;
         this.chunkMapper = chunkMapper;
         this.qaMapper = qaMapper;
@@ -72,6 +75,7 @@ public class PolicyDocService {
         this.structureProps = structureProps;
         this.structureService = structureService;
         this.indexer = indexer;
+        this.cutter = cutter;
     }
 
     @Transactional
@@ -87,11 +91,15 @@ public class PolicyDocService {
     }
 
     /**
-     * 重建：v2 开关打开时走结构层（clause + chunk 双写、upsert 软失效）；
-     * 关闭时保持旧实现，行为完全不变，便于灰度与回滚。
+     * 重建。document-cut.yml 覆盖的政策按条内节点切。
+     * 其余政策在 v2 打开时走结构层；关闭时按整条重切。
      */
     @Transactional
     public List<PolicyChunk> rebuild(Long policyId) {
+        if (cutter.covers(policyId)) {
+            cutter.cut(policyId);
+            return visibleChunks(policyId);
+        }
         if (!structureProps.isEnabled()) {
             return rebuildLegacy(policyId);
         }
@@ -152,14 +160,6 @@ public class PolicyDocService {
     @Transactional
     public PolicyChunk saveChunk(Long policyId, Long chunkId, String content, Boolean enabled) {
         PolicyChunk chunk = requireChunk(policyId, chunkId);
-        if (content != null) {
-            chunk.setContent(content);
-            chunk.setHeading(headingOf(content));
-            chunk.setCharCount(content.length());
-            chunk.setContentHash(Hashes.sha256(content));
-        }
-        // 只要人动过，重建时就不能静默覆盖内容或重新启用
-        chunk.setRevisedBy("human");
         if (enabled != null) {
             chunk.setEnabled(enabled);
         }
@@ -167,27 +167,7 @@ public class PolicyDocService {
         if (Boolean.TRUE.equals(chunk.getEnabled())) {
             indexer.index(chunk);
         }
-
-        // 只有条款片才同步父条款；表格片即使挂在条款下，也不能把表格文本写回 clause.content
-        boolean clauseChunk = chunk.getUnitType() == null || "clause".equals(chunk.getUnitType());
-        if (content != null && chunk.getClauseId() != null && clauseChunk
-                && (chunk.getPartNo() == null || chunk.getPartNo() == 1)) {
-            // 条款级分片被人工修改：同步 clause，保证“检索内容”和“引用内容”一致
-            Clause c = clauseMapper.selectById(chunk.getClauseId());
-            if (c != null) {
-                c.setContent(content);
-                c.setRevisedBy("human");
-                c.setContentHash(Hashes.sha256(content));
-                clauseMapper.updateById(c);
-            }
-        } else if (content != null && chunk.getClauseId() != null && clauseChunk
-                && chunk.getPartNo() > 1) {
-            // 长条款子片：只改分片，父条款内容不动；B1b 检索命中该片时引用仍指向父条款，可能不完全一致
-            log.warn("part chunk edited without clause sync policyId={} chunkId={} clauseId={} partNo={}",
-                    policyId, chunkId, chunk.getClauseId(), chunk.getPartNo());
-        }
-        log.info("policy chunk saved policyId={} chunkId={} enabled={} revisedBy=human",
-                policyId, chunkId, chunk.getEnabled());
+        log.info("policy chunk citation policyId={} chunkId={} enabled={}", policyId, chunkId, chunk.getEnabled());
         return chunk;
     }
 
@@ -279,7 +259,15 @@ public class PolicyDocService {
         log.info("policy qa deleted policyId={} qaId={}", policyId, qaId);
     }
 
-    /** 详情页默认只看启用中的分片；软失效的分片留库供审计，不在这里展示。 */
+    /** 详情页展示当前节点分片，包含已取消引用的，方便重新打开。 */
+    public List<PolicyChunk> visibleChunks(Long policyId) {
+        requirePolicy(policyId);
+        return chunkMapper.selectList(new LambdaQueryWrapper<PolicyChunk>()
+                .eq(PolicyChunk::getPolicyId, policyId)
+                .and(w -> w.eq(PolicyChunk::getEnabled, true).or().likeRight(PolicyChunk::getChunkKey, "node:"))
+                .orderByAsc(PolicyChunk::getSeq));
+    }
+    /** 问答和检索只看仍在引用的分片。 */
     private List<PolicyChunk> listChunks(Long policyId) {
         return chunkMapper.selectList(new LambdaQueryWrapper<PolicyChunk>()
                 .eq(PolicyChunk::getPolicyId, policyId)

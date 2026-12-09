@@ -9,8 +9,11 @@ import com.pcmvp.audit.domain.RiskEvent;
 import com.pcmvp.audit.mapper.PrecheckOpinionMapper;
 import com.pcmvp.audit.mapper.RiskEventMapper;
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.domain.RuleVersion;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.mapper.RuleVersionMapper;
 import com.pcmvp.rule.model.RuleHit;
+import com.pcmvp.rule.service.RuleVersionSelector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -18,7 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 预审共享内核（三场景复用）：意见单构建落库、带病提交风险事件生成（幂等）、哈希链留痕。
@@ -39,22 +45,24 @@ public class PrecheckSupport {
             Map.entry("G2", "被担保方资质不符合要求，建议终止本次担保或待其评级提升、落实足额反担保后再议。"),
             Map.entry("G3", "请补齐党委会/董事会决议编号及决策文件后再提交。"),
             Map.entry("G4", "非控股子企业担保须落实足额反担保措施，建议补充反担保协议后再提交。"),
-            Map.entry("L1", "资源性资产租赁应通过公开竞价确定承租方，协议定价仅限批准的例外情形，建议转入公开竞价流程。"),
+            Map.entry("L1", "非公开招租仅限《政府物业出租管理办法》第十二条法定情形，请补充理由与证明材料，或转入公开招租流程。"),
             Map.entry("L2", "单次租期超过5年上限，建议调整为不超过60个月，或重新评估后按规定报批。"),
-            Map.entry("L3", "租金低于市场参考租金，建议按市场参考租金定价或委托重新评估。"),
+            Map.entry("L3", "租赁价格低于评估价，建议以财政部门备案的评估结果为基础重新确定。"),
             Map.entry("L4", "到期续签应重新履行评估、竞价与决策程序，不得直接续签，请退回走全流程。"));
 
     private final PrecheckOpinionMapper opinionMapper;
     private final RiskEventMapper riskMapper;
     private final RuleMapper ruleMapper;
+    private final RuleVersionMapper versionMapper;
     private final HashChainService chain;
     private final ObjectMapper om = new ObjectMapper();
 
     public PrecheckSupport(PrecheckOpinionMapper opinionMapper, RiskEventMapper riskMapper,
-                           RuleMapper ruleMapper, HashChainService chain) {
+                           RuleMapper ruleMapper, RuleVersionMapper versionMapper, HashChainService chain) {
         this.opinionMapper = opinionMapper;
         this.riskMapper = riskMapper;
         this.ruleMapper = ruleMapper;
+        this.versionMapper = versionMapper;
         this.chain = chain;
     }
 
@@ -67,9 +75,52 @@ public class PrecheckSupport {
         op.setResult(verdict.result());
         op.setHits(verdict.hitsJson());
         op.setFactSnapshot(verdict.factSnapshot());
+        String versionIds = versionIdsFor(verdict.hits());
+        op.setRuleVersionIds(versionIds);
+        op.setRuleSetVersion(versionIds == null || versionIds.isBlank() ? "rule-dsl-fallback" : "rule_version");
+        if (verdict.policyIds() != null && !verdict.policyIds().isEmpty()) {
+            op.setPolicyIds(verdict.policyIds().stream().map(String::valueOf).collect(Collectors.joining(",")));
+        }
         op.setCreatedAt(LocalDateTime.now());
         opinionMapper.insert(op);
         return op;
+    }
+
+    private String versionIdsFor(List<RuleHit> hits) {
+        if (hits == null || hits.isEmpty()) {
+            return null;
+        }
+        try {
+            List<String> codes = hits.stream().map(RuleHit::getCode).filter(Objects::nonNull).distinct().toList();
+            if (codes.isEmpty()) {
+                return null;
+            }
+            List<Rule> rules = ruleMapper.selectList(new LambdaQueryWrapper<Rule>().in(Rule::getCode, codes));
+            List<Long> ruleIds = rules.stream().map(Rule::getId).filter(Objects::nonNull).toList();
+            if (ruleIds.isEmpty()) {
+                return null;
+            }
+            LocalDateTime now = LocalDateTime.now();
+            List<RuleVersion> versions = versionMapper.selectList(new LambdaQueryWrapper<RuleVersion>()
+                    .in(RuleVersion::getRuleId, ruleIds));
+            Map<Long, List<RuleVersion>> byRule = versions.stream()
+                    .collect(Collectors.groupingBy(RuleVersion::getRuleId));
+            List<String> ids = new java.util.ArrayList<>();
+            for (Rule rule : rules) {
+                List<RuleVersion> rows = byRule.getOrDefault(rule.getId(), List.of());
+                String dsl = RuleVersionSelector.effectiveDsl(rule.getDsl(), rows, now);
+                rows.stream()
+                        .filter(version -> "active".equalsIgnoreCase(version.getStatus()))
+                        .filter(version -> dsl != null && dsl.equals(version.getDsl()) && version.getId() != null)
+                        .max(java.util.Comparator.comparingInt(version ->
+                                version.getVersionNo() == null ? 0 : version.getVersionNo()))
+                        .ifPresent(version -> ids.add(String.valueOf(version.getId())));
+            }
+            return ids.isEmpty() ? null : String.join(",", ids);
+        } catch (Exception e) {
+            log.warn("rule version snapshot skipped", e);
+            return null;
+        }
     }
 
     /** 带病提交→风险事件（幂等）+哈希链留痕。返回本次新写入的条数。 */
@@ -152,3 +203,4 @@ public class PrecheckSupport {
         }
     }
 }
+

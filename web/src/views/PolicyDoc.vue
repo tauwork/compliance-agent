@@ -31,24 +31,23 @@
 
       <el-tab-pane :label="`分片 ${chunks.length}`" name="chunks">
         <div class="bar">
-          <span class="hint">条款与分片由同一份结构生成。人工改过的分片会标记「人工修订」，重新分片时保留内容。禁用后问答立即不再引用该分片（软失效，不删除原文）。</span>
+          <span class="hint">分片只决定问答是否引用这段原文。正文和规则用的是同一条款项，这里不能改字。</span>
           <el-button size="small" :loading="busy" @click="rebuild">重新分片</el-button>
         </div>
         <el-card v-for="c in chunks" :key="c.id" shadow="never" class="block">
           <div class="chunk-h">
             <b>#{{ c.seq }} {{ chunkLabel(c) }}</b>
             <span>
-              <el-tag v-if="c.revisedBy === 'human'" size="small" type="warning" style="margin-right: 6px">人工修订</el-tag>
               <el-tag v-if="c.unitType && c.unitType !== 'clause'" size="small" type="info" style="margin-right: 6px">{{ unitLabel(c.unitType) }}</el-tag>
               <el-tag v-if="c.pageNo" size="small" type="info" style="margin-right: 6px">P{{ c.pageNo }}</el-tag>
               {{ c.charCount }} 字
             </span>
           </div>
           <div v-if="c.path" class="path">{{ c.path }}</div>
-          <el-input v-model="c.content" type="textarea" :rows="4" />
+          <pre class="chunk-text">{{ c.content }}</pre>
           <div class="ops">
-            <el-button size="small" type="primary" @click="save(c)">保存</el-button>
-            <el-button size="small" type="danger" plain @click="disableChunk(c)">禁用（问答不再引用）</el-button>
+            <span class="hint">问答引用</span>
+            <el-switch :model-value="c.enabled !== false" @change="citeChunk(c, $event)" />
           </div>
         </el-card>
       </el-tab-pane>
@@ -73,19 +72,82 @@
         </el-card>
       </el-tab-pane>
 
-      <el-tab-pane :label="`规则 ${rules.length}`" name="rules">
+      <el-tab-pane :label="`规则 ${rules.length} / 条款 ${reviewSource.length}`" name="rules">
         <div class="bar">
-          <span class="hint">规则拆解保持原来的流水线。发布后进入规则集，并参与预审和巡检。</span>
-          <el-button size="small" type="primary" :loading="decomposing" @click="runDecompose">发起拆解</el-button>
+          <span class="hint">按当前条款项逐条看。有规则的，这一行给出判断标准；没有规则的，这一行说明原因。</span>
+          <div>
+            <a class="hint" :href="`/api/policies/${id()}/lease-annotation.csv`" style="margin-right:12px">导出标注表</a>
+            <el-button size="small" type="primary" :loading="decomposing" @click="runDecompose">发起拆解</el-button>
+          </div>
         </div>
-        <el-table :data="rules" stripe empty-text="还没有规则。发起拆解后会出现在这里。">
+        <div v-if="reviewSource.length" class="cov">
+          <el-tag :type="reviewFilter === 'all' ? 'primary' : 'info'" effect="plain" class="cov-tag" @click="reviewFilter = 'all'">全部 {{ reviewSource.length }}</el-tag>
+          <el-tag :type="reviewFilter === 'rule' ? 'primary' : 'success'" effect="plain" class="cov-tag" @click="reviewFilter = 'rule'">已生成规则 {{ reviewRuleCount }}</el-tag>
+          <el-tag :type="reviewFilter === 'gap' ? 'primary' : 'warning'" effect="plain" class="cov-tag" @click="reviewFilter = 'gap'">未生成 {{ reviewGapCount }}</el-tag>
+        </div>
+        <el-table :data="reviewRows" stripe empty-text="还没有条款项。发起拆解后按条款顺序出现在这里。">
+          <el-table-column label="条款" width="130">
+            <template #default="{ row }">{{ row.clause_no }} {{ row.item_no || '' }}</template>
+          </el-table-column>
+          <el-table-column label="原文" min-width="280">
+            <template #default="{ row }">
+              <div class="review-text">{{ row.item_text || row.content }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="结果" width="120">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.linked.length ? 'success' : 'info'" effect="plain">
+                {{ row.linked.length ? '已生成规则' : roleLabel(row.role) }}
+              </el-tag>
+              <el-tag v-if="row.pending" size="small" type="warning" effect="plain" style="margin-left: 6px">待审核</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="判断标准 / 未生成原因" min-width="320">
+            <template #default="{ row }">
+              <div v-if="row.linked.length" class="review-std">
+                <div v-for="rule in row.linked" :key="rule.id || rule.code" class="review-rule">
+                  <b>{{ rule.name }}</b>
+                  <span class="hint">{{ rule.code }} · {{ rule.severity }} · {{ { draft: '草稿', published: '已发布', rejected: '已驳回', trial: '试跑' }[rule.status] || rule.status }}</span>
+                  <div v-if="row.relation && rule.itemId !== row.item_id" class="hint">{{ row.relation }}</div>
+                  <div>判断标准：{{ explainDsl(rule.dsl) || '这条规则没有可展示的判断条件' }}</div>
+                </div>
+                <div v-if="explainReason(row.roleReason)" class="hint">识别依据：{{ explainReason(row.roleReason) }}</div>
+              </div>
+              <div v-else class="review-why">
+                <div>{{ row.why }}</div>
+                <div v-if="explainReason(row.roleReason)" class="hint">识别依据：{{ explainReason(row.roleReason) }}</div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="looseRules.length" class="gap-head">
+          <b>还没挂到当前条款项的规则 {{ looseRules.length }}</b>
+          <span class="hint">这些规则有判断条件，但条款项编号对不上，单独列在这里。</span>
+        </div>
+        <el-table v-if="looseRules.length" :data="looseRules" stripe>
           <el-table-column prop="code" label="编号" width="120" />
           <el-table-column prop="name" label="规则" min-width="180" />
-          <el-table-column prop="severity" label="级别" width="80" />
-          <el-table-column label="状态" width="100">
-            <template #default="{ row }">{{ { draft: '草稿', published: '已发布', rejected: '已驳回', trial: '试跑' }[row.status] || row.status }}</template>
+          <el-table-column prop="clauseRef" label="依据" width="120" />
+          <el-table-column label="判断标准" min-width="280">
+            <template #default="{ row }">{{ explainDsl(row.dsl) }}</template>
           </el-table-column>
-          <el-table-column prop="clauseRef" label="依据" min-width="180" />
+        </el-table>
+
+        <div v-if="legalRefs.length" class="gap-head">
+          <b>外部法律引用 {{ legalRefs.length }}</b>
+          <span class="hint">外部引用默认只做提示，不生成规则；已废止法律会标注替代法。</span>
+        </div>
+        <el-table v-if="legalRefs.length" :data="legalRefs" stripe size="small">
+          <el-table-column prop="law_name" label="法律" min-width="180" />
+          <el-table-column prop="law_article" label="条号" width="120" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'OUTDATED' ? 'danger' : row.status === 'UNRESOLVED' ? 'warning' : 'success'">
+                {{ lawStatus(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="note" label="说明" min-width="220" />
         </el-table>
       </el-tab-pane>
     </el-tabs>
@@ -108,8 +170,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  createQa, deleteChunk, deletePolicy, deleteQa, decompose, downloadPolicySource, generateQas, getChunks,
-  getPolicy, getPolicyRules, getPolicySource, getQas, rebuildChunks, saveChunk, updatePolicy
+  createQa, deletePolicy, deleteQa, decompose, downloadPolicySource, generateQas, getChunks,
+  getClauseItems, getPolicy, getPolicyRules, getPolicySource, getQas, getRuleCoverage, getRuleReviews, getLegalReferences,
+  rebuildChunks, saveChunk, updatePolicy
 } from '../api'
 import { session } from '../session'
 
@@ -125,6 +188,225 @@ const previewUrl = ref('')
 const previewKind = ref('')
 const qas = ref([])
 const rules = ref([])
+const reviews = ref([])
+const clauseItems = ref([])
+const coverage = ref(null)
+const legalRefs = ref([])
+const reviewFilter = ref('all')
+const FIELD_LABEL = {
+  property_status: '物业状态', property_coowned: '是否共有', coowner_consent: '共有人同意',
+  funding_source: '资金来源', lease_method: '招租方式', lease_term_months: '租期（月）',
+  monthly_rent: '月租金', appraised_rent: '评估租金', fiscal_filing_no: '财政备案号',
+  appraisal_filing_no: '评估备案号', bid_base_type: '底价依据', bidder_count: '报名人数',
+  public_notice_days: '公示天数', original_base_rent: '原招租底价', price_cut_ratio: '单次降价幅度',
+  cumulative_price_cut: '累计降价幅度', sublease_clause: '约定不得转租', sublease_occurred: '已发生转租',
+  entity_type: '单位类型', property_use: '物业用途', nonpublic_reason: '非公开理由',
+  nonpublic_lawfulness: '非公开合法性', city_approval_no: '政府同意文号',
+  supervisor_approval_no: '主管部门批复', rent_adjust_clause: '约定年度调租',
+  extension_months: '延续期限（月）', deposit_amount: '押金', rent_arrears: '欠租',
+  days_to_expiry: '距到期天数', internal_decision_done: '内部决策',
+  internal_decision_no: '内部决策文号', platform_type: '交易平台'
+}
+const OP_LABEL = { eq: '等于', neq: '不等于', gt: '大于', gte: '不低于', lt: '小于', lte: '不超过', lt_field: '低于', in: '属于' }
+const VALUE_LABEL = {
+  SEIZED: '已查封', DANGEROUS: '危险建筑', DISPUTE: '权属纠纷', OFFICE: '办公用房',
+  PUBLIC: '公开招租', NON_PUBLIC: '非公开招租', FISCAL_RENTED: '财政资金租入',
+  LAWFUL: '合法', UNLAWFUL: '不合法', UNVERIFIED: '材料待补', APPRAISAL: '评估价',
+  NORMAL: '正常', '': '空'
+}
+function explainValue(op, value) {
+  if (op === 'lt_field') return FIELD_LABEL[value] || value
+  if (Array.isArray(value)) return value.map(v => VALUE_LABEL[v] ?? v).join('、')
+  if (value === true) return '是'
+  if (value === false) return '否'
+  if (value === '') return '空'
+  return VALUE_LABEL[value] ?? value
+}
+function explainReason(reason) {
+  if (!reason) return ''
+  const roleName = code => ROLE_LABEL[code] || code
+  if (reason.startsWith('本节点信号：')) return `正文里识别出「${roleName(reason.slice('本节点信号：'.length))}」`
+  const inherited = reason.match(/的 ([A-Z_]+)$/)
+  if (reason.startsWith('无自身情态，继承同条列举引导') && inherited) {
+    return `这一项自己没有应当、不得、可以，沿用同条开头的「${roleName(inherited[1])}」`
+  }
+  if (reason.startsWith('无自身情态，继承父节点') && inherited) {
+    return `这一项自己没有应当、不得、可以，沿用上一级的「${roleName(inherited[1])}」`
+  }
+  if (reason.includes('不继承')) return '上一级的角色不能沿用，这一项自己也没有规范用语。'
+  if (reason === '短标题，无规范情态') return '这是短标题，没有应当、不得、可以。'
+  if (reason === '无角色信号，不默认成义务') return '没有识别出应当、不得、可以，所以不当成义务。'
+  return reason
+}
+function explainDsl(dsl) {
+  if (!dsl) return ''
+  try {
+    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
+    if (!Array.isArray(conds) || !conds.length) return typeof dsl === 'string' ? dsl : ''
+    return conds.map(c => `${FIELD_LABEL[c.field] || c.field}${OP_LABEL[c.op] || c.op}${explainValue(c.op, c.value)}`).join('，并且')
+  } catch {
+    return typeof dsl === 'string' ? dsl : ''
+  }
+}
+const rulesByItem = computed(() => {
+  const map = new Map()
+  for (const rule of rules.value || []) {
+    if (rule.itemId == null) continue
+    const list = map.get(rule.itemId) || []
+    list.push(rule)
+    map.set(rule.itemId, list)
+  }
+  return map
+})
+const WHY_BY_ROLE = {
+  NARRATIVE: '这是标题或过渡句，没有应当、不得、可以，不生成规则。',
+  DEFINITION: '这是定义或原则，只说明概念，不构成可以判定申报对错的条件。',
+  PROCEDURE: '这是办理程序，当前没有对应的申报事实，不生成命中规则。',
+  PERMISSION: '这是可以或例外情形，不能直接当成一条违规规则。',
+  SCOPE: '这是适用范围，用来判断这份政策是否适用，不单独生成违规规则。',
+  UNRESOLVED: '没有识别出应当、不得、可以，所以没有生成规则。',
+  OPEN_LIST: '这是开放列举，无法穷尽成一条规则。',
+  CONDITION: '这是适用条件，没有单独挂上可执行规则。',
+  VIOLATION: '正文有禁止或不得，但规则目录没有覆盖这一项，所以没有判断标准。',
+  OBLIGATION: '正文有应当或必须，但规则目录没有覆盖这一项，所以没有判断标准。'
+}
+function articleOf(text) {
+  const matched = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条/.exec(text || '')
+  return matched ? matched[0].replace(/\s+/g, '') : ''
+}
+function normNo(value) {
+  return (value || '').replace(/\s+/g, '')
+}
+const coverageByItem = computed(() => {
+  const map = new Map()
+  for (const row of coverage.value?.rows || []) {
+    if (row.item_id != null && !map.has(row.item_id)) map.set(row.item_id, row)
+  }
+  return map
+})
+const clauseNoById = computed(() => {
+  const map = new Map()
+  for (const row of coverage.value?.rows || []) {
+    if (row.clause_id != null && row.clause_no && !map.has(row.clause_id)) map.set(row.clause_id, row.clause_no)
+  }
+  for (const chunk of chunks.value || []) {
+    if (chunk.clauseId == null || map.has(chunk.clauseId)) continue
+    const no = articleOf(chunk.heading) || articleOf(chunk.content)
+    if (no) map.set(chunk.clauseId, no)
+  }
+  return map
+})
+function coverageFor(item) {
+  const direct = coverageByItem.value.get(item.id)
+  if (direct) return direct
+  const no = normNo(item.itemNo)
+  return (coverage.value?.rows || []).find(row => row.clause_id === item.clauseId && normNo(row.item_no) === no) || null
+}
+function dslCanon(dsl) {
+  try {
+    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
+    if (!Array.isArray(conds)) return String(dsl || '')
+    return conds.map(c => `${c.field}|${c.op}|${JSON.stringify(c.value)}`).sort().join('\n')
+  } catch {
+    return String(dsl || '')
+  }
+}
+function reviewFromItem(item) {
+  const cov = coverageFor(item)
+  const publishedCanons = new Set((rules.value || [])
+    .filter(rule => rule.status === 'published' && rule.enabled)
+    .map(rule => dslCanon(rule.dsl)))
+  const linked = []
+  for (const rule of rulesByItem.value.get(item.id) || []) {
+    if (rule.status !== 'published' && publishedCanons.has(dslCanon(rule.dsl))) continue
+    linked.push(rule)
+  }
+  let relation = ''
+  for (const review of reviews.value || []) {
+    if (review.decisionType !== 'add_basis' || review.itemId !== item.id) continue
+    const ruleId = review.publishedRuleId || review.draftRuleId
+    const rule = (rules.value || []).find(itemRule => itemRule.id === ruleId)
+    if (rule && !linked.some(itemRule => itemRule.id === rule.id)) linked.push(rule)
+    relation = rule?.clauseRef ? `与${rule.clauseRef}同一规则` : '与另一条款同一规则'
+  }
+  const pending = (reviews.value || []).some(review => review.status === 'pending' && (
+    review.itemId === item.id || review.otherItemId === item.id
+    || linked.some(rule => rule.id === review.publishedRuleId || rule.id === review.draftRuleId || rule.id === review.otherRuleId)
+  ))
+  return {
+    item_id: item.id,
+    clause_no: clauseNoById.value.get(item.clauseId) || cov?.clause_no || '',
+    item_no: item.itemNo || '',
+    item_text: item.itemText || '',
+    role: item.role,
+    roleReason: item.roleReason || '',
+    linked,
+    relation,
+    pending,
+    why: WHY_BY_ROLE[item.role] || cov?.reason_detail || '这一项没有挂上规则。'
+  }
+}
+function reviewFromCoverage(row) {
+  return {
+    ...row,
+    role: row.role,
+    roleReason: '',
+    item_text: row.item_text || row.content,
+    linked: rulesByItem.value.get(row.item_id) || [],
+    why: row.reason_detail || reasonLabel(row.reason_code)
+  }
+}
+const reviewSource = computed(() => {
+  if (clauseItems.value.length) return clauseItems.value.map(reviewFromItem)
+  return (coverage.value?.rows || []).map(reviewFromCoverage)
+})
+const reviewRuleCount = computed(() => reviewSource.value.filter(row => row.linked.length).length)
+const reviewGapCount = computed(() => reviewSource.value.filter(row => !row.linked.length).length)
+const reviewRows = computed(() => reviewSource.value.filter(row => {
+  if (reviewFilter.value === 'rule') return row.linked.length > 0
+  if (reviewFilter.value === 'gap') return row.linked.length === 0
+  return true
+}))
+const looseRules = computed(() => {
+  const publishedCanons = new Set((rules.value || [])
+    .filter(rule => rule.status === 'published' && rule.enabled)
+    .map(rule => dslCanon(rule.dsl)))
+  const attached = new Set()
+  for (const row of reviewSource.value) {
+    for (const rule of row.linked) attached.add(rule.id)
+  }
+  return (rules.value || []).filter(rule => {
+    if (rule.id == null || attached.has(rule.id)) return false
+    return !(rule.status !== 'published' && publishedCanons.has(dslCanon(rule.dsl)))
+  })
+})
+const REASON_LABEL = {
+  definitional: '定义性', procedure: '程序性', aggregate: '需聚合',
+  missing_field: '缺字段', invalid_dsl: '条件被拦', evidence_mismatch: '依据不符',
+  permission_not_covered: '合法情形', permission_covered: '例外覆盖',
+  open_list: '开放列举', duplicate_rule: '重复', checklist: '核查清单',
+  manual: '人工判断', not_applicable: '不适用', pending_annotation: '待标注',
+  gate: '适用性判断', unsupported: '未映射', system_error: '系统失败'
+}
+const ROLE_LABEL = {
+  PERMISSION: '合法情形', VIOLATION: '违规', OBLIGATION: '义务', CONDITION: '条件',
+  PROCEDURE: '程序', DEFINITION: '定义', OPEN_LIST: '开放列举',
+  NARRATIVE: '标题', SCOPE: '适用范围', UNRESOLVED: '未识别'
+}
+const DISPOSITION_LABEL = {
+  RULE: '规则', PREDICATE: '例外覆盖', CHECKLIST: '核查清单', MANUAL: '人工判断',
+  GATE: '适用性', NOT_APPLICABLE: '不适用', PENDING_ANNOTATION: '待标注', UNSUPPORTED: '未映射'
+}
+const TYPE_LABEL = { duty: '义务', forbid: '禁止', procedure: '程序', authorize: '授权' }
+const reasonLabel = (k) => REASON_LABEL[k] || k || '—'
+const typeLabel = (k) => TYPE_LABEL[k] || k || '—'
+const roleLabel = (k) => ROLE_LABEL[k] || k || '—'
+const dispositionLabel = (k) => DISPOSITION_LABEL[k] || k || 'UNSUPPORTED'
+const dispTag = (k) => k === 'UNSUPPORTED' ? 'danger'
+  : k === 'PENDING_ANNOTATION' ? 'warning'
+  : k === 'CHECKLIST' || k === 'NOT_APPLICABLE' || k === 'GATE' ? 'info'
+  : k === 'MANUAL' ? 'warning' : 'success'
+const lawStatus = (s) => ({ OUTDATED: '已废止', UNRESOLVED: '未入库', RESOLVED: '有效' }[s] || s)
 const busy = ref(false)
 const decomposing = ref(false)
 const qaDlg = ref(false)
@@ -137,18 +419,24 @@ const UNIT_LABEL = { chapter: '章', section: '节', table: '表格', preamble: 
 function unitLabel(t) {
   return UNIT_LABEL[t] || t
 }
-// 分片头：条款片显示“第X条 · 第n部分”；章节/表格等非条款片显示类型
+const ROLE_CODE = /\s+(PERMISSION|VIOLATION|OBLIGATION|CONDITION|PROCEDURE|DEFINITION|OPEN_LIST|SCOPE|NARRATIVE|UNRESOLVED)\s*$/
+
+function visibleHeading(heading) {
+  return (heading || '').replace(ROLE_CODE, '').trim()
+}
+
+// 整条被拆成多段时才显示“第n部分”。条内项只显示条号和项号。
 function chunkLabel(c) {
+  const heading = visibleHeading(c.heading)
   if (c.unitType && c.unitType !== 'clause') {
-    return `${unitLabel(c.unitType)} · ${c.heading || ''}`
+    return heading ? `${unitLabel(c.unitType)} · ${heading}` : unitLabel(c.unitType)
   }
-  if (c.partNo) {
-    const m = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条/.exec(c.heading || '')
-    const t = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条\s*[（(]([^）)]+)[）)]/.exec(c.heading || '')
-    const no = m ? m[0] : (c.heading || '条款')
-    return t ? `${no} · 第${c.partNo}部分 · ${t[1]}` : `${no} · 第${c.partNo}部分`
+  const article = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条/.exec(heading)
+  if (article && c.partNo) {
+    const theme = /第\s*[一二三四五六七八九十百零〇两\d０-９]+\s*条\s*[（(]([^）)]+)[）)]/.exec(heading)
+    return theme ? `${article[0]} · 第${c.partNo}部分 · ${theme[1]}` : `${article[0]} · 第${c.partNo}部分`
   }
-  return c.heading
+  return heading || '分片'
 }
 
 const SOURCE_LABEL = { paste: '粘贴全文', pdf: 'PDF', docx: 'Word', doc: 'Word 97-2003', rtf: 'RTF', md: 'Markdown', txt: '文本', image: '图片', ocr: 'OCR' }
@@ -221,6 +509,10 @@ async function load() {
   chunks.value = await getChunks(id())
   qas.value = await getQas(id())
   rules.value = await getPolicyRules(id())
+  reviews.value = await getRuleReviews(id(), 'all')
+  clauseItems.value = await getClauseItems(id())
+  coverage.value = await getRuleCoverage(id())
+  legalRefs.value = await getLegalReferences(id())
   await loadSource()
 }
 async function saveExpire() {
@@ -255,35 +547,18 @@ async function removePolicy() {
 }
 async function rebuild() {
   try {
-    await ElMessageBox.confirm('重新分片会按原文重算结构：人工修订的分片内容保留，其余分片按新结构更新，已失效的分片不再展示。', '重新分片')
+    await ElMessageBox.confirm('重新分片会按原文重算结构，分片文字与条款项保持一致。', '重新分片')
   } catch { return }
   busy.value = true
   try {
     chunks.value = await rebuildChunks(id())
-    const kept = chunks.value.filter(x => x.revisedBy === 'human').length
-    ElMessage.success(kept
-      ? `已分成 ${chunks.value.length} 片，保留 ${kept} 处人工修订`
-      : `已分成 ${chunks.value.length} 片`)
+    ElMessage.success(`已分成 ${chunks.value.length} 片`)
   } finally { busy.value = false }
 }
-async function save(c) {
-  const saved = await saveChunk(id(), c.id, { content: c.content })
+async function citeChunk(c, cited) {
+  const saved = await saveChunk(id(), c.id, { enabled: cited })
   Object.assign(c, saved)
-  ElMessage.success('分片已保存')
-}
-async function disableChunk(c) {
-  try {
-    await ElMessageBox.confirm(
-      '禁用后该分片不再参与问答检索，问答侧不会引用它；原文不会被删除。条款、规则等联动处理后续另行确定。',
-      '禁用分片',
-      { confirmButtonText: '禁用', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch {
-    return
-  }
-  await deleteChunk(id(), c.id)
-  chunks.value = chunks.value.filter(x => x.id !== c.id)
-  ElMessage.success('分片已禁用，问答不再引用')
+  ElMessage.success(cited ? '问答会引用这段' : '问答不再引用这段')
 }
 async function generate(replace) {
   busy.value = true
@@ -307,12 +582,16 @@ async function runDecompose() {
   decomposing.value = true
   try {
     const r = await decompose(id())
-    rules.value = await getPolicyRules(id())
+  rules.value = await getPolicyRules(id())
+  reviews.value = await getRuleReviews(id(), 'all')
+  coverage.value = await getRuleCoverage(id())
+    legalRefs.value = await getLegalReferences(id())
     policy.value = await getPolicy(id())
     if (r.clauses === 0) {
       ElMessage.warning(r.message || '未识别到条款，请检查编号体例')
     } else {
-      ElMessage.success(`拆解完成（${r.mode === 'deepseek' ? 'DeepSeek' : '降级模式'}）：规则草稿 ${r.ruleDrafts} 条`)
+      const mode = r.mode === 'deepseek' ? 'DeepSeek' : '降级模式'
+      ElMessage.success(`${mode}拆解完成：规则 ${r.ruleDrafts} 条，未生成 ${r.gaps ?? 0} 条（${r.message || ''}）`)
     }
     tab.value = 'rules'
   } catch (e) {
@@ -337,4 +616,15 @@ async function runDecompose() {
 .ops { margin-top: 8px; }
 .q { font-weight: 700; margin-bottom: 6px; }
 .a { color: #3d4d63; line-height: 1.7; white-space: pre-wrap; }
+.cov { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.cov-tag { cursor: pointer; }
+.review-text { color: #3d4d63; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.review-rule { margin-bottom: 8px; }
+.review-rule b { display: block; }
+.chunk-text { white-space: pre-wrap; line-height: 1.7; color: #2b3547; background: #fafbfd;
+  border: 1px solid #eef1f6; border-radius: 6px; padding: 10px 12px; margin: 0 0 8px; }
+.gap-head { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 10px; }
+.gap-detail { padding: 8px 14px; }
+.gap-content { color: #3d4d63; line-height: 1.8; white-space: pre-wrap; }
+.gap-dsl { margin-top: 6px; color: #b26a00; font-family: Consolas, monospace; font-size: 12px; }
 </style>

@@ -12,7 +12,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication(scanBasePackages = "com.pcmvp")
 @EnableScheduling
 @MapperScan({"com.pcmvp.rule.mapper", "com.pcmvp.audit.mapper", "com.pcmvp.remediation.mapper",
-        "com.pcmvp.policy.mapper", "com.pcmvp.agent.mapper", "com.pcmvp.llm", "com.pcmvp.system.mapper",
+        "com.pcmvp.policy.mapper", "com.pcmvp.policy.structure.parser.persist",
+        "com.pcmvp.policy.structure.semantic.persist",
+        "com.pcmvp.agent.mapper", "com.pcmvp.llm", "com.pcmvp.system.mapper",
         "com.pcmvp.review.mapper", "com.pcmvp.ontology.mapper"})
 public class PolicyComplianceApplication {
 

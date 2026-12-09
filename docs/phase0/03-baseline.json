@@ -1,0 +1,248 @@
+{
+  "phase": "phase0",
+  "gold_version": "phase0-v0.1",
+  "generated_at": "2026-12-08T22:15:01",
+  "source": "pcm PostgreSQL (docker pcm-postgres)",
+  "definitions": {
+    "exact_boundary": "gold (char_start,char_end) exactly equals current mapped span",
+    "overlap_boundary": "greedy one-to-one character overlap; P=overlap/current_chars, R=overlap/gold_chars",
+    "fragment_item": "matches known fragment patterns or length <= 2",
+    "unmapped_item": "current item text cannot be located in clause.content after whitespace removal",
+    "marker_mismatch": "among overlap-matched pairs with a gold marker, current item_no does not contain/equal the marker",
+    "reference_resolution": "current parser has no document_edge, so baseline is N/A"
+  },
+  "policies": {
+    "16": {
+      "clauses": 38,
+      "gold_nodes": 125,
+      "current_items": 137,
+      "empty_items": 0,
+      "fragment_items": 0,
+      "unmapped_items": 0,
+      "exact_matches": 103,
+      "overlap_sum": 5599,
+      "gold_chars": 6094,
+      "current_chars": 6098,
+      "marker_mismatches": 0,
+      "marker_checked": 66,
+      "gold_edges": 10,
+      "current_edges": 0,
+      "clauses_zero_items": 0,
+      "exact_precision": 0.7518,
+      "exact_recall": 0.824,
+      "exact_f1": 0.7863,
+      "overlap_precision": 0.9182,
+      "overlap_recall": 0.9188,
+      "overlap_f1": 0.9185,
+      "fragment_rate": 0.0,
+      "unmapped_rate": 0.0,
+      "marker_mismatch_rate": 0.0,
+      "reference_resolution": "N/A (current parser has no document_edge)"
+    },
+    "17": {
+      "clauses": 25,
+      "gold_nodes": 72,
+      "current_items": 82,
+      "empty_items": 0,
+      "fragment_items": 5,
+      "unmapped_items": 0,
+      "exact_matches": 56,
+      "overlap_sum": 2610,
+      "gold_chars": 3027,
+      "current_chars": 3017,
+      "marker_mismatches": 6,
+      "marker_checked": 33,
+      "gold_edges": 17,
+      "current_edges": 0,
+      "clauses_zero_items": 0,
+      "exact_precision": 0.6829,
+      "exact_recall": 0.7778,
+      "exact_f1": 0.7273,
+      "overlap_precision": 0.8651,
+      "overlap_recall": 0.8622,
+      "overlap_f1": 0.8637,
+      "fragment_rate": 0.061,
+      "unmapped_rate": 0.0,
+      "marker_mismatch_rate": 0.1818,
+      "reference_resolution": "N/A (current parser has no document_edge)"
+    },
+    "20": {
+      "clauses": 28,
+      "gold_nodes": 77,
+      "current_items": 85,
+      "empty_items": 0,
+      "fragment_items": 2,
+      "unmapped_items": 0,
+      "exact_matches": 63,
+      "overlap_sum": 3469,
+      "gold_chars": 3873,
+      "current_chars": 3872,
+      "marker_mismatches": 1,
+      "marker_checked": 34,
+      "gold_edges": 17,
+      "current_edges": 0,
+      "clauses_zero_items": 0,
+      "exact_precision": 0.7412,
+      "exact_recall": 0.8182,
+      "exact_f1": 0.7778,
+      "overlap_precision": 0.8959,
+      "overlap_recall": 0.8957,
+      "overlap_f1": 0.8958,
+      "fragment_rate": 0.0235,
+      "unmapped_rate": 0.0,
+      "marker_mismatch_rate": 0.0294,
+      "reference_resolution": "N/A (current parser has no document_edge)"
+    }
+  },
+  "fragments": [
+    {
+      "policy_id": 17,
+      "clause_id": 354,
+      "clause_no": "第十四条",
+      "item_no": "（四）",
+      "text": "项、第"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 354,
+      "clause_no": "第十四条",
+      "item_no": "（五）",
+      "text": "项、第"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 354,
+      "clause_no": "第十四条",
+      "item_no": "（六）",
+      "text": "项方式应当结合适用。 本条款第"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 354,
+      "clause_no": "第十四条",
+      "item_no": "（七）",
+      "text": "项、第"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 354,
+      "clause_no": "第十四条",
+      "item_no": "（八）",
+      "text": "项可以单独适用；不属于本实施细则第六条规定情形的，不得直接采用单一来源谈判方式。"
+    },
+    {
+      "policy_id": 20,
+      "clause_id": 390,
+      "clause_no": "第十五条",
+      "item_no": "（三）",
+      "text": "项的情形处理；"
+    },
+    {
+      "policy_id": 20,
+      "clause_id": 390,
+      "clause_no": "第十五条",
+      "item_no": "（五）",
+      "text": "项的情形处理；"
+    }
+  ],
+  "unmapped": [],
+  "marker_examples": [
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（四）",
+      "current_item_no": "（三）",
+      "gold_text": "招租底价和租金收取方式；",
+      "current_text": "招租底价和租金收取方式；"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（二）",
+      "current_item_no": "（一）",
+      "gold_text": "承租人的资格条件；",
+      "current_text": "承租人的资格条件；"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（六）",
+      "current_item_no": "（五）",
+      "gold_text": "租赁履约保证金；",
+      "current_text": "租赁履约保证金；"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（七）",
+      "current_item_no": "（六）",
+      "gold_text": "交易方式；",
+      "current_text": "交易方式；"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（五）",
+      "current_item_no": "（四）",
+      "gold_text": "租赁期限；",
+      "current_text": "租赁期限；"
+    },
+    {
+      "policy_id": 17,
+      "clause_id": 347,
+      "clause_no": "第七条",
+      "gold_marker": "（三）",
+      "current_item_no": "（二）",
+      "gold_text": "交易条件；",
+      "current_text": "交易条件；"
+    },
+    {
+      "policy_id": 20,
+      "clause_id": 390,
+      "clause_no": "第十五条",
+      "gold_marker": "（二）",
+      "current_item_no": "（四）",
+      "gold_text": "产生2个符合条件的意向承租人的，可以采用竞价或者竞争性谈判方式；不足2个的，可以重新招租，也可\n以按照本款第（三）项的情",
+      "current_text": "产生2个符合条件的意向承租人的，可以采用竞价或者竞争性谈判方式；不足2个的，可以重新招租，也可 以按照本款第"
+    }
+  ],
+  "retrieval_data": {
+    "chunks": 130,
+    "enabled_chunks": 117,
+    "no_clause_chunks": 19,
+    "embeddings": 0,
+    "qa": 0
+  },
+  "overall": {
+    "clauses": 91,
+    "gold_nodes": 274,
+    "current_items": 304,
+    "empty_items": 0,
+    "fragment_items": 7,
+    "unmapped_items": 0,
+    "exact_matches": 222,
+    "overlap_sum": 11678,
+    "gold_chars": 12994,
+    "current_chars": 12987,
+    "marker_mismatches": 7,
+    "marker_checked": 133,
+    "gold_edges": 44,
+    "current_edges": 0,
+    "clauses_zero_items": 0,
+    "exact_precision": 0.7303,
+    "exact_recall": 0.8102,
+    "exact_f1": 0.7682,
+    "overlap_precision": 0.8992,
+    "overlap_recall": 0.8987,
+    "overlap_f1": 0.899,
+    "fragment_rate": 0.023,
+    "unmapped_rate": 0.0,
+    "marker_mismatch_rate": 0.0526,
+    "reference_resolution": "N/A (current parser has no document_edge)"
+  }
+}

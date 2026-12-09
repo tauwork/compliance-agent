@@ -31,5 +31,14 @@ public class PrecheckOpinion {
     /** 判定当时的事实快照。巡检重放这份快照。 */
     private String factSnapshot;
 
+    /** 本次意见适用的政策 id，逗号分隔。没有则空。 */
+    private String policyIds;
+
+    /** 本次命中所读到的 rule_version id，逗号分隔。没有 active 版本时为空。 */
+    private String ruleVersionIds;
+
+    /** rule_version 或 rule-dsl-fallback。 */
+    private String ruleSetVersion;
+
     private LocalDateTime createdAt;
 }

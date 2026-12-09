@@ -23,7 +23,48 @@
 
     <div class="main">
       <h2 class="pt">规则集</h2>
-      <p class="pdesc">{{ currentLabel }}。预审和巡检按每条规则自己的场景判定，分类和规则集用来整理这些规则。内置规则已发布即可生效；政策拆解产出的草稿以 D- 编号入库，发布后才参与判定。</p>
+      <p class="pdesc">{{ currentLabel }}。预审和巡检按每条规则自己的场景判定。需要人决定的差异在下面的待办里处理，通过后才进入预审。</p>
+
+      <el-card v-if="pendingReviews.length" shadow="never" class="review-board">
+        <div class="bar">
+          <b>规则审核 {{ pendingReviews.length }}</b>
+          <el-button v-if="reviewCount('new_rule')" size="small" type="primary" plain @click="approveNewRules">批量通过新规则</el-button>
+          <el-radio-group v-model="reviewType" size="small">
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="conflict">冲突 {{ reviewCount('conflict') }}</el-radio-button>
+            <el-radio-button value="update">建议更新 {{ reviewCount('update') }}</el-radio-button>
+            <el-radio-button value="new_rule">新规则 {{ reviewCount('new_rule') }}</el-radio-button>
+            <el-radio-button value="add_basis">补充依据 {{ reviewCount('add_basis') }}</el-radio-button>
+            <el-radio-button value="coverage">覆盖范围 {{ reviewCount('coverage') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div v-for="item in shownReviews" :key="item.id" class="review-card">
+          <div class="review-top">
+            <b>{{ reviewTitle(item.decisionType) }}</b>
+            <span class="hint">{{ item.scopeLabel || '未限定适用范围' }} · {{ item.clauseNo || '条款' }}</span>
+          </div>
+          <div class="hint">{{ item.detail }}</div>
+          <div v-if="item.itemText" class="review-text">{{ item.itemText }}</div>
+          <div class="review-cols">
+            <div>
+              <div class="hint">现行</div>
+              <div v-if="item.left">{{ item.left.name }}（{{ item.left.severity }}）</div>
+              <div v-if="item.left">{{ explainDsl(item.left.dsl) }}</div>
+              <div v-else class="hint">还没有已发布规则</div>
+            </div>
+            <div>
+              <div class="hint">这次拆出</div>
+              <div v-if="item.decisionType === 'update'">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
+              <div v-else-if="item.right">{{ item.right.name }}（{{ item.right.severity }}）</div>
+              <div>{{ item.decisionType === 'update' ? explainDsl(item.proposedDsl) : explainDsl(item.right && item.right.dsl) }}</div>
+            </div>
+          </div>
+          <div class="ops">
+            <el-button v-for="action in reviewActions(item.decisionType)" :key="action.resolution" size="small"
+                       :type="action.type" @click="resolveReview(item, action)">{{ action.label }}</el-button>
+          </div>
+        </div>
+      </el-card>
 
       <el-row :gutter="12">
         <el-col :span="6" v-for="c in cards" :key="c.label">
@@ -44,6 +85,32 @@
             <el-option label="已发布" value="published" />
             <el-option label="已驳回" value="rejected" />
           </el-select>
+        </div>
+        <div class="filters">
+          <el-input v-model="keyword" placeholder="编号 / 规则名" clearable style="width: 200px" />
+          <el-select v-model="clauseRef" filterable style="width: 220px">
+            <el-option label="全部依据" value="all" />
+            <el-option v-for="o in clauseOptions" :key="o.value" :label="`${o.value}（${o.count}）`" :value="o.value" />
+          </el-select>
+          <el-select v-model="severity" style="width: 120px">
+            <el-option label="全部级别" value="all" />
+            <el-option label="红" value="红" />
+            <el-option label="黄" value="黄" />
+            <el-option label="蓝" value="蓝" />
+          </el-select>
+          <el-select v-model="scenario" style="width: 140px">
+            <el-option label="全部场景" value="all" />
+            <el-option label="资产租赁" value="lease" />
+            <el-option label="资产处置" value="asset" />
+            <el-option label="对外担保" value="guarantee" />
+          </el-select>
+          <el-select v-model="enabled" style="width: 120px">
+            <el-option label="全部启停" value="all" />
+            <el-option label="已启用" value="on" />
+            <el-option label="已停用" value="off" />
+          </el-select>
+          <el-button @click="resetFilters">重置</el-button>
+          <span class="hint">共 {{ shown.length }} / {{ inSet.length }} 条</span>
         </div>
         <el-table :data="shown" stripe style="margin-top: 12px" @row-click="openRow" empty-text="这个规则集下没有符合条件的规则">
           <el-table-column prop="code" label="编号" width="120" />
@@ -94,7 +161,14 @@
               <template v-if="s.pageNo"> · 第 {{ s.pageNo }} 页</template>
               <template v-if="s.generationMode"> · {{ s.generationMode === 'llm' ? 'LLM 生成' : '规则生成' }}</template>
             </div>
-            <blockquote v-if="s.quote">{{ s.quote }}</blockquote>
+            <blockquote v-if="s.evidenceQuote" class="evidence-quote">
+              <div class="evidence-head">
+                模型引用
+                <el-tag v-if="s.evidenceMatched === false" type="danger" size="small">与条款不一致</el-tag>
+              </div>
+              {{ s.evidenceQuote }}
+            </blockquote>
+            <blockquote v-if="s.quote"><span class="src-label">条款原文</span>{{ s.quote }}</blockquote>
           </div>
         </div>
         <el-form label-width="90px">
@@ -152,7 +226,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getRuleSource, getRuleTree, getRules, renameRuleCategory, ruleTransition, toggleRule } from '../api'
+import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 
 const tree = ref([])
@@ -162,6 +236,11 @@ const categoryName = ref('')
 const setName = ref('')
 const source = ref('all')
 const status = ref('all')
+const keyword = ref('')
+const severity = ref('all')
+const scenario = ref('all')
+const enabled = ref('all')
+const clauseRef = ref('all')
 const open = ref(false)
 const active = ref(null)
 const sources = ref([])
@@ -175,6 +254,16 @@ const setForm = ref({ categoryId: null, name: '', description: '' })
 
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${setName.value || '规则集'}`)
 const inSet = computed(() => rules.value.filter(r => r.setId === setId.value))
+const clauseOptions = computed(() => {
+  const counts = new Map()
+  for (const r of inSet.value) {
+    const key = r.clauseRef || '未填依据'
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0], 'zh'))
+    .map(([value, count]) => ({ value, count }))
+})
 const cards = computed(() => [
   { label: '规则', value: inSet.value.length },
   { label: '已发布', value: inSet.value.filter(r => r.status === 'published' && r.enabled).length },
@@ -185,8 +274,27 @@ const shown = computed(() => inSet.value.filter(r => {
   if (source.value === 'ai' && !isAi(r)) return false
   if (source.value === 'builtin' && isAi(r)) return false
   if (status.value !== 'all' && r.status !== status.value) return false
+  if (severity.value !== 'all' && r.severity !== severity.value) return false
+  if (scenario.value !== 'all' && r.scenario !== scenario.value) return false
+  if (enabled.value === 'on' && !r.enabled) return false
+  if (enabled.value === 'off' && r.enabled) return false
+  if (clauseRef.value !== 'all' && (r.clauseRef || '未填依据') !== clauseRef.value) return false
+  const q = keyword.value.trim().toLowerCase()
+  if (q) {
+    const text = `${r.code || ''} ${r.name || ''} ${r.clauseRef || ''}`.toLowerCase()
+    if (!text.includes(q)) return false
+  }
   return true
 }))
+function resetFilters() {
+  keyword.value = ''
+  severity.value = 'all'
+  scenario.value = 'all'
+  enabled.value = 'all'
+  clauseRef.value = 'all'
+  source.value = 'all'
+  status.value = 'all'
+}
 const conditions = computed(() => {
   if (!active.value?.dsl) return []
   try {
@@ -206,21 +314,67 @@ function statusText(s) {
 function opText(op) {
   return { eq: '等于', neq: '不等于', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', in: '属于', lt_field: '低于' }[op] || op
 }
+const pendingReviews = ref([])
+const reviewType = ref('all')
+const shownReviews = computed(() => reviewType.value === 'all'
+  ? pendingReviews.value
+  : pendingReviews.value.filter(item => item.decisionType === reviewType.value))
+function reviewCount(type) {
+  return pendingReviews.value.filter(item => item.decisionType === type).length
+}
+function reviewTitle(type) {
+  return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
+}
+function reviewActions(type) {
+  if (type === 'conflict') return [{ resolution: 'pick_left', label: '采用左边', type: 'primary' }, { resolution: 'pick_right', label: '采用右边', type: '' }]
+  if (type === 'update') return [{ resolution: 'keep_published', label: '保留现行', type: '' }, { resolution: 'replace', label: '替换为新标准', type: 'primary' }]
+  if (type === 'new_rule') return [{ resolution: 'approve', label: '通过', type: 'primary' }, { resolution: 'reject', label: '驳回', type: 'danger' }]
+  if (type === 'add_basis') return [{ resolution: 'add_basis', label: '补上依据', type: 'primary' }, { resolution: 'skip_basis', label: '不补', type: '' }]
+  return [{ resolution: 'keep_both', label: '两条都进入预审', type: 'primary' }, { resolution: 'keep_wider', label: '只留更宽的一条', type: '' }]
+}
+function explainDsl(dsl) {
+  if (!dsl) return ''
+  try {
+    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
+    if (!Array.isArray(conds)) return String(dsl)
+    return conds.map(c => `${c.field}${opText(c.op)}${Array.isArray(c.value) ? c.value.join('、') : c.value === '' ? '空' : c.value}`).join('，并且')
+  } catch {
+    return String(dsl)
+  }
+}
+async function loadReviews() {
+  pendingReviews.value = await getRuleReviews(null, 'pending')
+}
+async function resolveReview(item, action) {
+  await resolveRuleReview(item.id, action.resolution)
+  ElMessage.success('已处理')
+  await Promise.all([loadReviews(), load()])
+}
+async function approveNewRules() {
+  const rows = pendingReviews.value.filter(item => item.decisionType === 'new_rule')
+  for (const item of rows) await resolveRuleReview(item.id, 'approve')
+  ElMessage.success(`已通过 ${rows.length} 条新规则`)
+  await Promise.all([loadReviews(), load()])
+}
 
 async function load() {
-  const [nextTree, nextRules] = await Promise.all([getRuleTree(), getRules()])
+  const [nextTree, nextRules] = await Promise.all([getRuleTree(), getRules(), loadReviews()])
   tree.value = nextTree
   rules.value = nextRules
   const flat = tree.value.flatMap(c => (c.sets || []).map(set => ({ c, set })))
   const current = flat.find(x => x.set.id === setId.value)
   if (current) pick(current.c, current.set)
-  else if (flat[0]) pick(flat[0].c, flat[0].set)
+  else {
+    const preferred = flat.find(x => x.set.scenario === 'lease') || flat[0]
+    if (preferred) pick(preferred.c, preferred.set)
+  }
 }
 function pick(category, set) {
   setId.value = set.id
   categoryName.value = category.name
   setName.value = set.name
   setForm.value.categoryId = category.id
+  clauseRef.value = 'all'
 }
 async function openRow(row) {
   active.value = row
@@ -344,10 +498,16 @@ onMounted(load)
 .lib:hover { background: #f2f6fb; }
 .lib.on { background: #eaf2fc; color: #1e4e8c; font-weight: 700; }
 .lib em { font-style: normal; color: #8b99ad; }
-.main { flex: 1; min-width: 0; }
+.review-board { margin: 14px 0; }
+.review-card { border-top: 1px solid #eef1f6; padding: 12px 0; }
+.review-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.review-text { color: #3d4d63; line-height: 1.6; margin: 6px 0; }
+.review-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+.ops { display: flex; gap: 8px; }
 .kpi .k { color: #7b8aa0; font-size: 12px; }
 .kpi .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .bar { display: flex; align-items: center; gap: 12px; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .cond { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f3f8; font-size: 13px; }
 .cond span { color: #7b8aa0; }
@@ -356,4 +516,7 @@ onMounted(load)
 .source-row { padding: 6px 0; border-top: 1px dashed #e1e9f5; font-size: 13px; }
 .source-row:first-of-type { border-top: none; }
 .source-row blockquote { margin: 6px 0 0; padding: 6px 10px; background: #fff; border-left: 3px solid #a9c3e8; color: #46566d; white-space: pre-wrap; }
+.evidence-quote { border-left-color: #e6a23c !important; background: #fffaf2 !important; }
+.evidence-head { font-size: 12px; color: #8a6d3b; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+.src-label { display: block; font-size: 12px; color: #8a94a6; margin-bottom: 2px; }
 </style>

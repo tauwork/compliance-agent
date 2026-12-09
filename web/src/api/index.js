@@ -69,7 +69,14 @@ export const generateQas = (id, replace) => http.post(`/policies/${id}/qas/gener
 export const createQa = (id, body) => http.post(`/policies/${id}/qas`, body).then(r => r.data)
 export const deleteQa = (id, qaId) => http.delete(`/policies/${id}/qas/${qaId}`).then(r => r.data)
 export const getPolicyRules = (id) => http.get(`/policies/${id}/rules`).then(r => r.data)
-export const decompose = (id) => http.post(`/agent/decompose/${id}`).then(r => r.data)
+export const getRuleCoverage = (id) => http.get(`/policies/${id}/rule-coverage`).then(r => r.data)
+export const getLegalReferences = (id) => http.get(`/policies/${id}/legal-references`).then(r => r.data)
+export const getClauseItems = (id) => http.get(`/policies/${id}/clause-items`).then(r => r.data)
+export const getRuleReviews = (policyId, status = 'pending') =>
+  http.get('/rules/reviews', { params: { ...(policyId ? { policyId } : {}), status } }).then(r => r.data)
+export const resolveRuleReview = (id, resolution) =>
+  http.post(`/rules/reviews/${id}/resolve`, { resolution })
+export const decompose = (id) => http.post(`/agent/decompose/${id}`, null, { timeout: 180000 }).then(r => r.data)
 
 // 政策多格式摄取：fileId 是草稿，确认后才生成 policy。FormData 不要手设 Content-Type
 export const ingestPolicy = (formData) => http.post('/policies/ingest', formData).then(r => r.data)
@@ -105,6 +112,11 @@ export const testModel = (b) => http.post('/system/models/test', b).then(r => r.
 export const submitPrecheck = (payload) => http.post('/precheck', payload).then(r => r.data)
 export const submitGuarantee = (payload) => http.post('/precheck/guarantee', payload).then(r => r.data)
 export const submitLease = (payload) => http.post('/precheck/lease', payload).then(r => r.data)
+export const extractLeaseAttachments = (files) => {
+  const fd = new FormData()
+  files.forEach(f => fd.append('files', f))
+  return http.post('/precheck/lease/extract', fd, { timeout: 120000 }).then(r => r.data)
+}
 export const getDeclarations = () => http.get('/declarations').then(r => r.data)
 export const getGuaranteeDeclarations = () => http.get('/guarantee-declarations').then(r => r.data)
 export const getLeaseDeclarations = () => http.get('/lease-declarations').then(r => r.data)

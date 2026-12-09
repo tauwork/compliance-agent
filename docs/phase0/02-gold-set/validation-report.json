@@ -1,0 +1,12 @@
+{
+  "files": [
+    "annotations-16-gold.jsonl",
+    "annotations-17-gold.jsonl",
+    "annotations-20-gold.jsonl",
+    "annotations-18-holdout.jsonl",
+    "annotations-19-reference.jsonl"
+  ],
+  "rows": 340,
+  "errors": [],
+  "ok": true
+}

@@ -11,7 +11,8 @@ public record AuditVerdict(
         List<RuleHit> hits,
         String factSnapshot,
         List<String> gaps,
-        List<String> coverage) {
+        List<String> coverage,
+        List<Long> policyIds) {
 
     public boolean red() {
         return "RED".equals(result);

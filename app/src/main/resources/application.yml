@@ -35,6 +35,12 @@ app:
       # 结构层开关（B1a）：默认关闭 = 只加表，行为与旧实现一致。
       # 回填完成并验证通过后再打开，新政策走 clause + policy_chunk 双写。
       enabled: ${STRUCTURE_V2_ENABLED:false}
+    parser:
+      # Phase 1 shadow 只读接口开关；不写 clause_item，不影响生产预审。
+      shadow-enabled: ${STRUCTURE_PARSER_SHADOW_ENABLED:true}
+      # 编号体例外置：新增体例只改 parser-profiles.yml，不改 Java。
+      profiles-file: ${STRUCTURE_PARSER_PROFILES:classpath:parser-profiles.yml}
+      default-profile: ${STRUCTURE_PARSER_PROFILE:lease-default}
   chat:
     # auto: 有可用 chunk 用 chunk，否则回退 clause；chunk/clause 可强制
     retrieval: ${CHAT_RETRIEVAL:auto}

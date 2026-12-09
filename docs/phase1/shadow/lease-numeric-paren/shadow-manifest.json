@@ -1,0 +1,45 @@
+{
+  "parser_version" : "lease-structure-2",
+  "profile" : "lease-numeric-paren",
+  "policies" : [ {
+    "policy_id" : 16,
+    "clauses" : 38,
+    "nodes" : 125,
+    "edges" : 10,
+    "fragments" : 0,
+    "numbering_errors" : 0,
+    "file" : "annotations-16-shadow.jsonl"
+  }, {
+    "policy_id" : 17,
+    "clauses" : 25,
+    "nodes" : 72,
+    "edges" : 17,
+    "fragments" : 0,
+    "numbering_errors" : 0,
+    "file" : "annotations-17-shadow.jsonl"
+  }, {
+    "policy_id" : 18,
+    "clauses" : 5,
+    "nodes" : 43,
+    "edges" : 2,
+    "fragments" : 3,
+    "numbering_errors" : 0,
+    "file" : "annotations-18-shadow.jsonl"
+  }, {
+    "policy_id" : 19,
+    "clauses" : 5,
+    "nodes" : 24,
+    "edges" : 0,
+    "fragments" : 1,
+    "numbering_errors" : 0,
+    "file" : "annotations-19-shadow.jsonl"
+  }, {
+    "policy_id" : 20,
+    "clauses" : 28,
+    "nodes" : 77,
+    "edges" : 17,
+    "fragments" : 0,
+    "numbering_errors" : 0,
+    "file" : "annotations-20-shadow.jsonl"
+  } ]
+}

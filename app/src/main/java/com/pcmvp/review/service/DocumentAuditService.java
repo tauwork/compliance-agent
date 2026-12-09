@@ -4,14 +4,18 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.audit.review.ReviewScope;
 import com.pcmvp.review.domain.BizDocument;
+import com.pcmvp.review.domain.BizDocumentFile;
 import com.pcmvp.review.domain.DocumentLibrary;
 import com.pcmvp.review.domain.ReviewRecord;
 import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.service.DroolsEvalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +39,8 @@ import java.util.regex.Pattern;
 @Service
 public class DocumentAuditService {
 
+    private static final Logger log = LoggerFactory.getLogger(DocumentAuditService.class);
+
     private final BizDocumentMapper documents;
     private final ReviewRecordMapper records;
     private final ReviewScenarioService scenarios;
@@ -42,11 +48,14 @@ public class DocumentAuditService {
     private final DroolsEvalService rules;
     private final AuditEngine engine;
     private final JdbcTemplate jdbc;
+    private final DocumentReviewService reviews;
+    private final AttachmentExtractionService attachments;
     private final ObjectMapper om = new ObjectMapper();
 
     public DocumentAuditService(BizDocumentMapper documents, ReviewRecordMapper records,
                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
-                                DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc) {
+                                DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
+                                DocumentReviewService reviews, AttachmentExtractionService attachments) {
         this.documents = documents;
         this.records = records;
         this.scenarios = scenarios;
@@ -54,6 +63,8 @@ public class DocumentAuditService {
         this.rules = rules;
         this.engine = engine;
         this.jdbc = jdbc;
+        this.reviews = reviews;
+        this.attachments = attachments;
     }
 
     @Transactional
@@ -92,6 +103,9 @@ public class DocumentAuditService {
             fields.addAll(rules.missingFields(rule, Map.of()));
         }
         Map<String, Object> fact = extract(text, fields);
+        if ("lease".equals(business)) {
+            attachmentFacts(doc).forEach(fact::putIfAbsent);
+        }
         derive(fact);
         AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
         String summary = scenarioName + "：" + label(verdict.result());
@@ -155,6 +169,16 @@ public class DocumentAuditService {
             wanted.add("deal_price");
             wanted.add("listing_price");
         }
+        if (wanted.contains("nonpublic_lawfulness")) {
+            wanted.add("lease_method");
+            wanted.add("nonpublic_reason");
+            wanted.add("nonpublic_support");
+            wanted.add("lease_term_months");
+            wanted.add("city_approval_no");
+        }
+        if (wanted.contains("days_to_expiry")) {
+            wanted.add("contract_end_date");
+        }
         for (String field : wanted) {
             Object value = pull(text, field);
             if (value != null) fact.put(field, value);
@@ -163,6 +187,22 @@ public class DocumentAuditService {
     }
 
     private void derive(Map<String, Object> fact) {
+        if (!fact.containsKey("contract_terms_complete")) {
+            boolean any = false;
+            boolean all = true;
+            boolean missing = false;
+            for (String key : AttachmentExtractionService.CONTRACT_TERMS.keySet()) {
+                Object v = fact.get("contract_term_" + key);
+                if (v == null) {
+                    all = false;
+                } else {
+                    any = true;
+                    if (Boolean.FALSE.equals(v)) missing = true;
+                }
+            }
+            if (missing) fact.put("contract_terms_complete", false);
+            else if (all && any) fact.put("contract_terms_complete", true);
+        }
         if (fact.get("assessment_date") instanceof String date && !date.isBlank()) {
             fact.put("days_since_assessment", ChronoUnit.DAYS.between(LocalDate.parse(date), LocalDate.now()));
         }
@@ -170,6 +210,23 @@ public class DocumentAuditService {
                 && listing.doubleValue() > 0) {
             fact.put("deal_discount", deal.doubleValue() / listing.doubleValue());
         }
+        if (fact.get("nonpublic_lawfulness") == null) {
+            String lawfulness = NonpublicLawfulness.evaluate(
+                    str(fact.get("lease_method")),
+                    str(fact.get("nonpublic_reason")),
+                    fact.get("lease_term_months") instanceof Number n ? n.intValue() : null,
+                    str(fact.get("nonpublic_support")),
+                    str(fact.get("city_approval_no")));
+            if (lawfulness != null) fact.put("nonpublic_lawfulness", lawfulness);
+        }
+        if (fact.get("days_to_expiry") == null && fact.get("contract_end_date") instanceof String date
+                && !date.isBlank()) {
+            fact.put("days_to_expiry", (double) ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(date)));
+        }
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
     }
 
     private Object pull(String text, String field) {
@@ -183,6 +240,53 @@ public class DocumentAuditService {
             case "balance_ratio" -> ratioAfter(text, "余额占净资产", "担保余额");
             case "guarantee_amount" -> numberAfter(text, "担保金额");
             case "lease_term_months" -> numberAfter(text, "租期");
+            case "extension_months" -> numberAfter(text, "延续期限", "顺延期限");
+            case "lease_method" -> mapLeaseMethod(textAfter(text, "招租方式", "出租方式", "交易方式"));
+            case "nonpublic_reason" -> mapReason(textAfter(text, "非公开理由", "非公开情形", "出租理由"));
+            case "nonpublic_support" -> support(textAfter(text, "证明材料", "说明材料", "证明文件"));
+            case "entity_type" -> mapEntityType(textAfter(text, "单位性质", "主体类型", "单位类型"));
+            case "appraised_rent" -> numberAfter(text, "评估价", "评估租金");
+            case "lease_area_sqm" -> numberAfter(text, "建筑面积", "面积");
+            case "annual_rent" -> numberAfter(text, "年租金");
+            case "rent_adjust_clause" -> flag(text, "调整租金", "未约定", "约定", "调租");
+            case "sublease_clause" -> flag(text, "转租", "未约定", "不得转租", "不得");
+            case "supervisor_approval_no" -> blank(textAfter(text, "主管部门批复", "批复文号", "审批文号"));
+            case "fiscal_filing_no" -> blank(textAfter(text, "财政备案号", "备案号", "备案文号"));
+            case "investor_approval_no" -> blank(textAfter(text, "出资单位审批", "管理人审批"));
+            case "city_approval_no" -> blank(textAfter(text, "市政府同意", "区政府同意", "政府同意"));
+            case "property_status" -> mapPropertyStatus(textAfter(text, "物业状态", "房屋状态", "权属状态"));
+            case "funding_source" -> mapFundingSource(textAfter(text, "资金来源", "取得方式"));
+            case "coowner_consent" -> flag(text, "共有人", "不同意", "同意", "同意");
+            case "property_use" -> mapPropertyUse(textAfter(text, "物业用途", "房屋用途"));
+            case "platform_type" -> mapPlatform(textAfter(text, "交易平台", "招租平台", "进场方式"));
+            case "trade_record_no" -> blank(textAfter(text, "交易编号", "挂牌编号"));
+            case "bid_base_type" -> mapBidBase(textAfter(text, "底价依据", "定价依据"));
+            case "appraisal_filing_no" -> blank(textAfter(text, "评估备案号", "评估报告备案"));
+            case "plan_filing_no" -> blank(textAfter(text, "方案备案号", "出租方案备案"));
+            case "bidder_count" -> numberAfter(text, "报名人数", "意向承租方数量");
+            case "public_notice_days" -> numberAfter(text, "公示天数", "公示");
+            case "original_base_rent" -> numberAfter(text, "原招租底价", "原底价");
+            case "price_cut_ratio" -> ratioAfter(text, "降价幅度", "下调幅度");
+            case "cumulative_price_cut" -> ratioAfter(text, "累计降价");
+            case "price_below_explanation" -> flag(text, "书面说明", "无", "有", "说明");
+            case "decision_meeting" -> mapDecisionMeeting(textAfter(text, "研究决策", "会议"));
+            case "sublease_occurred" -> flag(text, "转租", "未转租", "转租", "已转租");
+            case "public_welfare_terms" -> flag(text, "公益考核", "无", "有", "考核");
+            case "annual_filing_no" -> blank(textAfter(text, "年度备案号", "年度备案"));
+            case "change_type" -> mapChangeType(textAfter(text, "变更类型", "变更内容"));
+            case "reapproval_no" -> blank(textAfter(text, "变更批复", "重新审批"));
+            case "contract_end_date" -> dateAfter(text, "到期日");
+            case "internal_decision_no" -> blank(textAfter(text, "内部决策", "会议纪要"));
+            case "special_case_note" -> flag(text, "特殊情况", "无", "有", "说明");
+            case "force_majeure_clause" -> flag(text, "不可抗力", "无", "有", "终止");
+            case "approval_date" -> dateAfter(text, "批复日期");
+            case "contract_signed_date" -> dateAfter(text, "签订日期");
+            case "upload_date" -> dateAfter(text, "上传日期");
+            case "contract_type" -> mapContractType(textAfter(text, "合同类型", "行为类型"));
+            case "property_type" -> mapPropertyType(textAfter(text, "物业类型", "房屋类型"));
+            case "tenant_type" -> mapTenantType(textAfter(text, "承租人类型", "承租对象"));
+            case "is_supporting_commercial" -> flag(text, "配建商业", "无", "有", "配套");
+            case "welfare_assessment_result" -> mapWelfareResult(textAfter(text, "考核结果"));
             case "monthly_rent" -> numberAfter(text, "租金");
             case "market_rent_ref" -> numberAfter(text, "市场参考租金", "市场参考");
             case "deposit_amount" -> numberAfter(text, "押金", "履约保证金", "保证金");
@@ -196,6 +300,26 @@ public class DocumentAuditService {
             case "is_renewal" -> flag(text, "续签", "否", "是", "是");
             default -> null;
         };
+    }
+
+    /** 附件事实：只在有上传附件时触发；附件缺失不影响纯文本审核。 */
+    private Map<String, Object> attachmentFacts(BizDocument doc) {
+        try {
+            List<BizDocumentFile> files = reviews.filesOf(doc.getId());
+            if (files.isEmpty()) return Map.of();
+            List<AttachmentExtractionService.Source> sources = new ArrayList<>();
+            for (BizDocumentFile file : files) {
+                byte[] bytes = reviews.bytesOf(file);
+                if (bytes != null && bytes.length > 0) {
+                    sources.add(new AttachmentExtractionService.Source(file.getFileName(), bytes));
+                }
+            }
+            if (sources.isEmpty()) return Map.of();
+            return attachments.extract(sources).facts();
+        } catch (Exception e) {
+            log.warn("attachment fact extraction failed documentId={}", doc.getId(), e);
+            return Map.of();
+        }
     }
 
     private String businessOf(BizDocument doc) {
@@ -249,6 +373,132 @@ public class DocumentAuditService {
         if (raw == null) return null;
         if (raw.equals("无") || raw.equals("未填") || raw.equals("—") || raw.equals("-")) return "";
         return raw;
+    }
+
+    private static String mapLeaseMethod(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("非公开") || raw.contains("协议") || raw.contains("定向")) return "NON_PUBLIC";
+        if (raw.contains("公开") || raw.contains("竞价") || raw.contains("平台")) return "PUBLIC";
+        return null;
+    }
+
+    private static String mapReason(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("公益") || raw.contains("国计民生")) return "R1";
+        if (raw.contains("同层级")) return "R2";
+        if (raw.contains("下属")) return "R3";
+        if (raw.contains("6个月") || raw.contains("六个月")) return "R4";
+        if (raw.contains("涉密") || raw.contains("侦查")) return "R5";
+        if (raw.contains("政府同意")) return "R6";
+        return null;
+    }
+
+    private static String mapEntityType(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("未脱钩")) return "UNHOOKED";
+        if (raw.contains("出资") || raw.contains("企业")) return "INST_ENTERPRISE";
+        if (raw.contains("行政事业") || raw.contains("机关")) return "GENERAL";
+        return null;
+    }
+
+    private static String support(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("齐全") || raw.contains("已提供") || raw.contains("有")) return "COMPLETE";
+        if (raw.contains("缺失") || raw.contains("未提供") || raw.contains("无")) return "MISSING";
+        return null;
+    }
+
+    private static String mapPropertyStatus(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("查封")) return "SEIZED";
+        if (raw.contains("危房") || raw.contains("危险建筑")) return "DANGEROUS";
+        if (raw.contains("权属") || raw.contains("纠纷")) return "DISPUTE";
+        if (raw.contains("共有人")) return "COOWNER_REFUSED";
+        if (raw.contains("办公")) return "OFFICE";
+        return null;
+    }
+
+    private static String mapFundingSource(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("融资租入")) return "FINANCE_LEASE";
+        if (raw.contains("财政") && raw.contains("租")) return "FISCAL_RENTED";
+        if (raw.contains("自有")) return "OWN";
+        return null;
+    }
+
+    private static String mapPropertyUse(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("办公")) return "OFFICE";
+        if (raw.contains("商业") || raw.contains("商铺")) return "COMMERCIAL";
+        if (raw.contains("住宅") || raw.contains("住房")) return "RESIDENTIAL";
+        return null;
+    }
+
+    private static String mapPlatform(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("深圳市公共资源交易平台") || raw.contains("深圳公共资源")) return "SZ_PUBLIC";
+        if (raw.contains("第三方")) return "THIRD_PARTY";
+        if (raw.contains("未") || raw.contains("无")) return "NONE";
+        return null;
+    }
+
+    private static String mapBidBase(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("指导价")) return "GUIDE";
+        if (raw.contains("评估")) return "APPRAISAL";
+        if (raw.contains("上一轮") || raw.contains("原合同")) return "LAST_CONTRACT";
+        return null;
+    }
+
+    private static String mapDecisionMeeting(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("党组")) return "PARTY_GROUP";
+        if (raw.contains("办公会")) return "OFFICE_MEETING";
+        return null;
+    }
+
+    private static String mapChangeType(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("面积")) return "AREA";
+        if (raw.contains("价格") || raw.contains("租金")) return "PRICE";
+        if (raw.contains("期限") || raw.contains("租期")) return "TERM";
+        return null;
+    }
+
+    private static String mapContractType(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("租赁") || raw.contains("出租")) return "LEASE";
+        if (raw.contains("出借")) return "LEND";
+        if (raw.contains("委托经营")) return "ENTRUST";
+        if (raw.contains("承包")) return "CONTRACT";
+        if (raw.contains("联营")) return "JOINT";
+        return null;
+    }
+
+    private static String mapPropertyType(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("公有住房")) return "PUBLIC_HOUSING";
+        if (raw.contains("保障房") || raw.contains("保障性住房")) return "AFFORDABLE";
+        if (raw.contains("人才")) return "TALENT_HOUSING";
+        if (raw.contains("创新型产业")) return "INNOVATION_INDUSTRY";
+        if (raw.contains("厂房")) return "FACTORY";
+        if (raw.contains("商业") || raw.contains("商铺")) return "COMMERCIAL";
+        return null;
+    }
+
+    private static String mapTenantType(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("职工")) return "STAFF";
+        if (raw.contains("个人")) return "QUALIFIED_INDIVIDUAL";
+        if (raw.contains("企业")) return "QUALIFIED_ENTERPRISE";
+        return null;
+    }
+
+    private static String mapWelfareResult(String raw) {
+        if (raw == null) return null;
+        if (raw.contains("达标") || raw.contains("合格")) return "PASS";
+        if (raw.contains("不达标") || raw.contains("不合格")) return "FAIL";
+        return null;
     }
 
     private static String label(String result) {

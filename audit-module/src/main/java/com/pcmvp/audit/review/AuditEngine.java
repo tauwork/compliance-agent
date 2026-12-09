@@ -1,6 +1,7 @@
 package com.pcmvp.audit.review;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pcmvp.policy.structure.semantic.LeaseRuleScope;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
@@ -18,13 +19,15 @@ public class AuditEngine {
     private final DroolsEvalService eval;
     private final OpinionComposer composer;
     private final ObjectProvider<ReviewScopeResolver> scopes;
+    private final LeaseRuleScope ruleScope;
     private final ObjectMapper om = new ObjectMapper();
 
     public AuditEngine(DroolsEvalService eval, OpinionComposer composer,
-                       ObjectProvider<ReviewScopeResolver> scopes) {
+                       ObjectProvider<ReviewScopeResolver> scopes, LeaseRuleScope ruleScope) {
         this.eval = eval;
         this.composer = composer;
         this.scopes = scopes;
+        this.ruleScope = ruleScope;
     }
 
     public AuditVerdict judgeForm(String businessScenario, Map<String, Object> fact) {
@@ -40,7 +43,8 @@ public class AuditEngine {
     private AuditVerdict judge(String businessScenario, Map<String, Object> fact, ReviewScope scope,
                                boolean requireFields, List<String> coverage) {
         List<Long> setIds = scope != null && scope.usesRuleSets() ? scope.ruleSetIds() : null;
-        List<Rule> rules = eval.selectRules(businessScenario, setIds);
+        LeaseRuleScope.Decision decision = ruleScope.apply(eval.selectRules(businessScenario, setIds), fact);
+        List<Rule> rules = decision.rules();
         List<Rule> runnable = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
         if (requireFields) {
@@ -59,7 +63,7 @@ public class AuditEngine {
         List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
         String result = verdict(rules.isEmpty(), hits, gaps);
         String hitsJson = composer.render(hits, fact, scope, gaps, coverage);
-        return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage);
+        return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage, decision.policyIds());
     }
 
     private ReviewScope resolve(String businessScenario) {

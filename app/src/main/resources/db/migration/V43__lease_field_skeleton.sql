@@ -1,0 +1,61 @@
+-- 租赁事实字段骨架：按真实法条补齐（表单/抽取后续接入）
+ALTER TABLE lease_declaration
+  ADD COLUMN IF NOT EXISTS property_status VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS funding_source VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS coowner_consent BOOLEAN,
+  ADD COLUMN IF NOT EXISTS property_use VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS platform_type VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS trade_record_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS bid_base_type VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS appraisal_filing_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS plan_filing_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS bidder_count INT,
+  ADD COLUMN IF NOT EXISTS public_notice_days INT,
+  ADD COLUMN IF NOT EXISTS original_base_rent NUMERIC(14,2),
+  ADD COLUMN IF NOT EXISTS price_cut_ratio NUMERIC(6,4),
+  ADD COLUMN IF NOT EXISTS cumulative_price_cut NUMERIC(6,4),
+  ADD COLUMN IF NOT EXISTS price_below_explanation BOOLEAN,
+  ADD COLUMN IF NOT EXISTS decision_meeting VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS sublease_occurred BOOLEAN,
+  ADD COLUMN IF NOT EXISTS public_welfare_terms BOOLEAN,
+  ADD COLUMN IF NOT EXISTS annual_filing_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS change_type VARCHAR(32),
+  ADD COLUMN IF NOT EXISTS reapproval_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS contract_end_date DATE,
+  ADD COLUMN IF NOT EXISTS days_to_expiry INT,
+  ADD COLUMN IF NOT EXISTS internal_decision_no VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS special_case_note BOOLEAN,
+  ADD COLUMN IF NOT EXISTS force_majeure_clause BOOLEAN;
+
+INSERT INTO rule_field (scenario, name, label, type, unit, enum_values, extract_labels, form_field, fact_source, required)
+VALUES
+ ('lease','property_status','物业状态','enum',NULL,'["NORMAL","SEIZED","DANGEROUS","DISPUTE","COOWNER_REFUSED","OFFICE"]','["查封","危房","权属","共有","办公用房"]','propertyStatus','form',false),
+ ('lease','funding_source','资金来源','enum',NULL,'["FISCAL_RENTED","FINANCE_LEASE","OWN","OTHER"]','["财政资金","融资租入"]','fundingSource','form',false),
+ ('lease','coowner_consent','共有人同意','bool',NULL,NULL,'["共有人同意"]','coownerConsent','form',false),
+ ('lease','property_use','物业用途','enum',NULL,'["OFFICE","COMMERCIAL","RESIDENTIAL","OTHER"]','["办公用房","商业","住宅"]','propertyUse','form',false),
+ ('lease','platform_type','交易平台','enum',NULL,'["SZ_PUBLIC","THIRD_PARTY","NONE"]','["公共资源交易平台","交易平台"]','platformType','form',false),
+ ('lease','trade_record_no','交易编号','string',NULL,NULL,'["交易编号","挂牌编号"]','tradeRecordNo','form',false),
+ ('lease','bid_base_type','底价依据','enum',NULL,'["GUIDE","APPRAISAL","LAST_CONTRACT"]','["底价依据","指导价","评估底价"]','bidBaseType','form',false),
+ ('lease','appraisal_filing_no','评估报告备案号','string',NULL,NULL,'["评估备案","评估报告备案"]','appraisalFilingNo','form',false),
+ ('lease','plan_filing_no','出租方案备案号','string',NULL,NULL,'["方案备案","出租方案备案"]','planFilingNo','form',false),
+ ('lease','bidder_count','报名人数','number',NULL,NULL,'["报名人数","意向承租方"]','bidderCount','form',false),
+ ('lease','public_notice_days','公示天数','number','天',NULL,'["公示天数","公示"]','publicNoticeDays','form',false),
+ ('lease','original_base_rent','原招租底价（万元/月）','number','万元/月',NULL,'["原招租底价","原底价"]','originalBaseRent','form',false),
+ ('lease','price_cut_ratio','单次降价幅度','number',NULL,NULL,'["降价幅度","下调"]','priceCutRatio','form',false),
+ ('lease','cumulative_price_cut','累计降价幅度','number',NULL,NULL,'["累计降价"]','cumulativePriceCut','form',false),
+ ('lease','price_below_explanation','低价书面说明','bool',NULL,NULL,'["书面说明"]','priceBelowExplanation','form',false),
+ ('lease','decision_meeting','研究决策会议','enum',NULL,'["PARTY_GROUP","OFFICE_MEETING","OTHER"]','["党组会","办公会"]','decisionMeeting','form',false),
+ ('lease','sublease_occurred','实际转租','bool',NULL,NULL,'["转租"]','subleaseOccurred','form',false),
+ ('lease','public_welfare_terms','公益考核条款','bool',NULL,NULL,'["公益内容","考核"]','publicWelfareTerms','form',false),
+ ('lease','annual_filing_no','年度备案号','string',NULL,NULL,'["年度备案"]','annualFilingNo','form',false),
+ ('lease','change_type','变更类型','enum',NULL,'["AREA","PRICE","TERM","OTHER"]','["变更面积","变更价格","变更期限"]','changeType','form',false),
+ ('lease','reapproval_no','变更重新审批号','string',NULL,NULL,'["变更批复","重新审批"]','reapprovalNo','form',false),
+ ('lease','contract_end_date','合同到期日','date',NULL,NULL,'["到期日","终止日期"]','contractEndDate','form',false),
+ ('lease','days_to_expiry','距到期天数','number','天',NULL,NULL,NULL,'derived',false),
+ ('lease','internal_decision_no','内部决策文号','string',NULL,NULL,'["内部决策","会议纪要"]','internalDecisionNo','form',false),
+ ('lease','special_case_note','特殊情况说明','bool',NULL,NULL,'["特殊情况说明"]','specialCaseNote','form',false),
+ ('lease','force_majeure_clause','不可抗力/终止条款','bool',NULL,NULL,'["不可抗力","终止情形"]','forceMajeureClause','form',false)
+ON CONFLICT (scenario, name) DO NOTHING;
+
+-- 移除演示/自造规则字段
+DELETE FROM rule_field WHERE scenario = 'lease' AND name IN ('pricing_mode');

@@ -32,6 +32,10 @@ public class RuleSource {
     private Integer charStart;
     private Integer charEnd;
     private String quote;
+    /** 模型给出的原文依据片段（与 quote 不同：quote 是条款全文）。 */
+    private String evidenceQuote;
+    /** 依据片段是否命中所引条款；false 表示引用可能错位。 */
+    private Boolean evidenceMatched;
     private Long sourceFileId;
     private String contentHash;
     private String generationMode;

@@ -41,11 +41,101 @@ public class OpinionComposer {
             Map.entry("guaranteeee_rating", "被担保方评级"),
             Map.entry("is_holding_sub", "是否本集团控股子企业"),
             Map.entry("counter_guarantee", "是否落实反担保"),
-            Map.entry("pricing_mode", "定价方式"),
             Map.entry("lease_term_months", "租期（月）"),
             Map.entry("monthly_rent", "租金（万元/月）"),
-            Map.entry("market_rent_ref", "市场参考租金（万元/月）"),
-            Map.entry("is_renewal", "是否到期续签"));
+            Map.entry("lease_method", "招租方式"),
+            Map.entry("nonpublic_reason", "非公开理由"),
+            Map.entry("nonpublic_support", "非公开材料"),
+            Map.entry("nonpublic_lawfulness", "非公开合法性"),
+            Map.entry("entity_type", "单位类型"),
+            Map.entry("appraised_rent", "评估租金（万元/月）"),
+            Map.entry("extension_months", "延续执行（月）"),
+            Map.entry("rent_adjust_clause", "约定年度调租"),
+            Map.entry("sublease_clause", "约定不得转租"),
+            Map.entry("supervisor_approval_no", "主管部门批复"),
+            Map.entry("fiscal_filing_no", "财政备案号"),
+            Map.entry("investor_approval_no", "出资单位审批"),
+            Map.entry("city_approval_no", "政府同意文号"),
+            Map.entry("deposit_amount", "押金（万元）"),
+            Map.entry("rent_arrears", "欠租（万元）"),
+            Map.entry("lease_area_sqm", "面积（㎡）"),
+            Map.entry("annual_rent", "年租金（万元）"),
+            Map.entry("property_status", "物业状态"),
+            Map.entry("funding_source", "资金来源"),
+            Map.entry("coowner_consent", "共有人同意"),
+            Map.entry("property_use", "物业用途"),
+            Map.entry("platform_type", "交易平台"),
+            Map.entry("trade_record_no", "交易编号"),
+            Map.entry("bid_base_type", "底价依据"),
+            Map.entry("appraisal_filing_no", "评估报告备案号"),
+            Map.entry("plan_filing_no", "出租方案备案号"),
+            Map.entry("bidder_count", "报名人数"),
+            Map.entry("public_notice_days", "公示天数"),
+            Map.entry("original_base_rent", "原招租底价（万元/月）"),
+            Map.entry("price_cut_ratio", "单次降价幅度"),
+            Map.entry("cumulative_price_cut", "累计降价幅度"),
+            Map.entry("price_below_explanation", "低价书面说明"),
+            Map.entry("decision_meeting", "研究决策会议"),
+            Map.entry("sublease_occurred", "实际转租"),
+            Map.entry("public_welfare_terms", "公益考核条款"),
+            Map.entry("annual_filing_no", "年度备案号"),
+            Map.entry("change_type", "变更类型"),
+            Map.entry("reapproval_no", "变更重新审批号"),
+            Map.entry("contract_end_date", "合同到期日"),
+            Map.entry("days_to_expiry", "距到期天数"),
+            Map.entry("internal_decision_no", "内部决策文号"),
+            Map.entry("special_case_note", "特殊情况说明"),
+            Map.entry("force_majeure_clause", "不可抗力/终止条款"),
+            Map.entry("internal_decision_done", "内部决策履行"),
+            Map.entry("ownership_proof_type", "权属证明材料"),
+            Map.entry("office_affairs_opinion_no", "机关事务部门意见"),
+            Map.entry("qualification_conditions", "是否设置承租资格条件"),
+            Map.entry("legal_review_no", "法制机构意见"),
+            Map.entry("contract_terms_complete", "合同必备条款完整"),
+            Map.entry("contract_terms_missing", "合同缺失条款"),
+            Map.entry("contract_term_party", "合同条款-当事人及住所"),
+            Map.entry("contract_term_property", "合同条款-物业基本情况"),
+            Map.entry("contract_term_use_term", "合同条款-用途和期限"),
+            Map.entry("contract_term_rent", "合同条款-租金及调整支付"),
+            Map.entry("contract_term_delivery", "合同条款-交付日期"),
+            Map.entry("contract_term_repair", "合同条款-使用要求和修缮责任"),
+            Map.entry("contract_term_safety", "合同条款-安全管理责任"),
+            Map.entry("contract_term_sublease", "合同条款-转租约定"),
+            Map.entry("contract_term_return_state", "合同条款-返还状态和增添物"),
+            Map.entry("contract_term_change_terminate", "合同条款-变更解除条件"),
+            Map.entry("contract_term_breach", "合同条款-违约责任"),
+            Map.entry("contract_term_dispute", "合同条款-纠纷解决方式"),
+            Map.entry("contract_term_law", "合同条款-法律适用"),
+            Map.entry("material_plan_submitted", "是否提交出租方案"),
+            Map.entry("material_plan_location", "出租方案-地理位置"),
+            Map.entry("material_plan_ownership", "出租方案-产权情况"),
+            Map.entry("material_plan_status", "出租方案-实物现状"),
+            Map.entry("material_plan_reason", "出租方案-出租理由"),
+            Map.entry("material_plan_method", "出租方案-招租方式"),
+            Map.entry("material_plan_area", "出租方案-出租面积"),
+            Map.entry("material_plan_term", "出租方案-出租期限"),
+            Map.entry("material_plan_price", "出租方案-月租金评估价或底价"),
+            Map.entry("material_plan_operation", "出租方案-是否委托运营"),
+            Map.entry("material_form_submitted", "是否提交申报审批表"),
+            Map.entry("property_coowned", "物业是否共有产权"),
+            Map.entry("nonpublic_tenant_proof", "非公开-承租方主体证明"),
+            Map.entry("nonpublic_intent_agreement", "非公开-意向协议"));
+
+    /** 合同缺失条款 JSON 里的 key → 中文名，用于意见单补全缺失清单。 */
+    private static final Map<String, String> TERM_LABEL = Map.ofEntries(
+            Map.entry("party", "当事人及住所"),
+            Map.entry("property", "物业基本情况"),
+            Map.entry("use_term", "用途和期限"),
+            Map.entry("rent", "租金及调整支付"),
+            Map.entry("delivery", "交付日期"),
+            Map.entry("repair", "使用要求和修缮责任"),
+            Map.entry("safety", "安全管理责任"),
+            Map.entry("sublease", "转租约定"),
+            Map.entry("return_state", "返还状态和增添物"),
+            Map.entry("change_terminate", "变更解除条件"),
+            Map.entry("breach", "违约责任"),
+            Map.entry("dispute", "纠纷解决方式"),
+            Map.entry("law", "法律适用"));
 
     private static final Map<String, String> OP_LABEL = Map.of(
             "eq", "等于",
@@ -114,10 +204,29 @@ public class OpinionComposer {
 
     private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope) {
         String reason = explain(rule, fact);
+        String missing = missingTerms(fact);
+        if (!missing.isBlank()) {
+            reason = reason + "合同缺少必备条款：" + missing + "。";
+        }
         Citation citation = cite(rule, scope);
         node.put("clauseRef", citation.label);
         node.put("quote", citation.quote);
         node.put("advice", reason);
+    }
+
+    /** contract_terms_complete=false 时，把 contract_terms_missing 的 key 翻成中文清单。 */
+    private static String missingTerms(Map<String, Object> fact) {
+        if (!Boolean.FALSE.equals(fact.get("contract_terms_complete"))) return "";
+        Object raw = fact.get("contract_terms_missing");
+        if (raw == null || String.valueOf(raw).isBlank()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String key : String.valueOf(raw).split("[,，、]")) {
+            String k = key.trim();
+            if (k.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append("、");
+            sb.append(TERM_LABEL.getOrDefault(k, k));
+        }
+        return sb.toString();
     }
 
     private String explain(Rule rule, Map<String, Object> fact) {

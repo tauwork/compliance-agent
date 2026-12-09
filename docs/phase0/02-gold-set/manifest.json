@@ -1,0 +1,91 @@
+{
+  "version": "phase0-v0.2",
+  "created_at": "2026-12-08",
+  "revised_at": "2026-12-08",
+  "revision": "修正数字子项（1. 2. 3.）在第一个子项之后被误标为 ITEM 的类型错误；坐标与文本不变。",
+  "source": "pcm PostgreSQL (docker pcm-postgres)",
+  "coordinate": "normalized clause.content, half-open [char_start,char_end)",
+  "normalization": "CRLF/CR -> LF; no trim before offset; text == content[start:end]",
+  "gold_policies": [
+    16,
+    17,
+    20
+  ],
+  "holdout_policies": [
+    18
+  ],
+  "reference_policies": [
+    19
+  ],
+  "policies": [
+    {
+      "policy_id": 16,
+      "title": "深圳市财政局关于修改《深圳市本级行政事业单位政府物业出租管理办法》的通知-2024",
+      "doc_no": "〔2024〕21号",
+      "effect_date": null,
+      "expire_date": null,
+      "file_hash": "1eb83007203788ae1f27694f5b8c789e72dfcc2842be1bb3aafbdbe632b4e056",
+      "original_name": "深圳市财政局关于修改《深圳市本级行政事业单位政府物业出租管理办法》的通知-2024.pdf"
+    },
+    {
+      "policy_id": 17,
+      "title": "南山区股份合作公司集体资产租赁 监督管理实施细则",
+      "doc_no": null,
+      "effect_date": null,
+      "expire_date": null,
+      "file_hash": "5308b645723e5c7b4663e13edb5a0214f63d098d2a25471e3d412e1cd7343800",
+      "original_name": "南山区股份合作公司集体资产租赁 监督管理实施细则.doc"
+    },
+    {
+      "policy_id": 18,
+      "title": "深圳市众冠股份有限公司物业租赁管理制度",
+      "doc_no": null,
+      "effect_date": null,
+      "expire_date": null,
+      "file_hash": "6a45decd50ea9cc75aaa9f8531d040c44c2a2f97579aadcca48170f736fb2323",
+      "original_name": "深圳市众冠股份有限公司物业租赁管理制度.pdf"
+    },
+    {
+      "policy_id": 19,
+      "title": "深圳市股份合作公司资产评估工作指导意见",
+      "doc_no": null,
+      "effect_date": null,
+      "expire_date": null,
+      "file_hash": "4f3c25e183dc9325754e19e8b24457e3a9cf09d5a3432fb72cf3a42320cba9d2",
+      "original_name": "深圳市股份合作公司资产评估工作指导意见.pdf"
+    },
+    {
+      "policy_id": 20,
+      "title": "深圳市集体资产管理办公室关于印发《深圳市集体企业财产租赁操作指引（试行）》的通知-规范性文件-深圳市人...",
+      "doc_no": "〔2024〕3号",
+      "effect_date": null,
+      "expire_date": null,
+      "file_hash": "335ccdd6a426d27246b53edbd2c3d4fc1244030344a0c1c3c0311e1a12a0b220",
+      "original_name": "深圳市集体资产管理办公室关于印发《深圳市集体企业财产租赁操作指引（试行）》的通知-规范性文件-深圳市人....pdf"
+    }
+  ],
+  "annotation_fields": [
+    "policy_id",
+    "clause_id",
+    "clause_key",
+    "clause_no",
+    "node_key",
+    "parent_key",
+    "node_type",
+    "level",
+    "marker",
+    "marker_seq",
+    "seq",
+    "char_start",
+    "char_end",
+    "text",
+    "edges"
+  ],
+  "notes": [
+    "机器辅助金标草稿，关键条款需人工抽检后再冻结。",
+    "v0.2 修正数字子项类型错误；16 第十一/十二/十五条第 2/4/6 个数字子项不再是 ITEM。",
+    "不包含 role / norm / rule。",
+    "REFERENCE / PROVISO 只作为 edge，不作为 node。",
+    "18 为 holdout，19 为 reference，均不进 Phase 1 门禁。"
+  ]
+}

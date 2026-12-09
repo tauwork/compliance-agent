@@ -1,6 +1,7 @@
 package com.pcmvp.rule.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
@@ -35,6 +36,12 @@ public class Rule {
 
     private Long clauseId;        // 关联条款ID（拆解链路发布时回填，M2）
 
+    private Long itemId;           // 关联条款项ID（条内分项）
+
+    private String ruleKind;       // FACT/PREDICATE/AGGREGATE/PROCEDURE/MANUAL
+
+    private String dedupeKey;      // scenario + normalized dsl，用于重复规则识别
+
     private String status;        // draft/trial/published/rejected
 
     private Boolean enabled;
@@ -44,6 +51,10 @@ public class Rule {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    /** 生成时的原文依据片段，仅用于落 rule_source，不落 rule 表。 */
+    @TableField(exist = false)
+    private String evidenceQuote;
 
     public void touch() {
         this.updatedAt = LocalDateTime.now();

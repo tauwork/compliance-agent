@@ -1,0 +1,17 @@
+# 租赁文档怎么切。新文档只改这里，不改 Java。
+#
+# libraries：这些子库里的政策用默认 profile。
+# includePolicyIds：库名对不上、但仍要按租赁体例切的政策。
+# overrides：某篇的编号体例不同时，指定 parser-profiles.yml 里的 profile。
+
+defaultProfile: lease-default
+
+libraries:
+  - 资产租赁
+
+includePolicyIds:
+  - 17
+
+overrides:
+  - policyId: 18
+    profile: lease-numeric-paren

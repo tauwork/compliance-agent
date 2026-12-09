@@ -1,0 +1,199 @@
+# Phase 2 角色 / norm / 规则候选信号。
+# SnakeYAML 直接绑 JavaBean，字段名用 camelCase，不要用 kebab-case。
+# 这里的短语决定角色；金标不从本文件生成。
+
+narrativeMaxChars: 12
+
+definitionPhrases:
+  - 本办法所称
+  - 本实施细则所称
+  - 本指引所称
+  - 是指
+
+scopePhrases:
+  - 适用于
+  - 不适用
+
+conditionPhrases:
+  - 应当包括
+  - 应包括
+  - 应当具备
+  - 须同时满足
+  - 主要内容包括
+
+openListPhrases:
+  - 其他情形
+  - 其他条款
+  - 包括但不限于
+
+violationPhrases:
+  - 不得
+  - 禁止
+  - 严禁
+
+obligationPhrases:
+  - 应当
+  - 必须
+  - 应报
+  - 应及时
+  - 应在
+  - 应解除
+  - 应按
+  - 应重新
+  - 应明确
+  - 须报
+
+permissionPhrases:
+  - 可以
+  - 可采取
+  - 可低于
+  - 方可
+
+procedurePhrases:
+  - 报批
+  - 备案
+  - 审批
+  - 公示
+  - 征询
+
+inheritRoles:
+  - PERMISSION
+  - VIOLATION
+  - OBLIGATION
+  - CONDITION
+  - PROCEDURE
+  - OPEN_LIST
+
+falseProvisoPhrases:
+  - 包括但不限于
+  - 协商一致但
+  - 但未能
+
+# 只允许 rule_field 里已经存在的字段。不在表中的名字会被丢掉，不会变成规则。
+allowedFields:
+  - property_status
+  - property_coowned
+  - coowner_consent
+  - funding_source
+  - fiscal_filing_no
+  - monthly_rent
+  - appraised_rent
+  - lease_term_months
+  - lease_method
+  - sublease_clause
+  - nonpublic_reason
+  - nonpublic_lawfulness
+  - city_approval_no
+
+rulePatterns:
+  - code: seized-no-lease
+    modality: PROHIBITION
+    textContains: 查封
+    field: property_status
+    op: eq
+    value: SEIZED
+    kind: FACT
+    name: 已查封物业仍对外出租
+    severity: 红
+  - code: dangerous-building
+    modality: PROHIBITION
+    textContains: 危险建筑
+    field: property_status
+    op: eq
+    value: DANGEROUS
+    kind: FACT
+    name: 危险建筑仍对外出租
+    severity: 红
+  - code: title-dispute
+    modality: PROHIBITION
+    textContains: 权属
+    field: property_status
+    op: eq
+    value: DISPUTE
+    kind: FACT
+    name: 权属不明或存在纠纷仍出租
+    severity: 红
+  - code: office-property
+    modality: PROHIBITION
+    textContains: 办公用房
+    field: property_status
+    op: eq
+    value: OFFICE
+    kind: FACT
+    name: 办公用房对外出租
+    severity: 红
+  - code: coowner-consent
+    modality: PROHIBITION
+    textContains: 共有人同意
+    kind: FACT
+    name: 未取得共有人同意即出租
+    severity: 红
+    conditions:
+      - field: property_coowned
+        op: eq
+        value: "true"
+      - field: coowner_consent
+        op: eq
+        value: "false"
+  - code: fiscal-rented
+    modality: PROHIBITION
+    textContains: 财政性资金
+    field: funding_source
+    op: eq
+    value: FISCAL_RENTED
+    kind: FACT
+    name: 财政资金租入物业再出租
+    severity: 红
+  - code: appraisal-filing
+    modality: OBLIGATION
+    textContains: 应报财政部门备案
+    field: fiscal_filing_no
+    op: eq
+    value: ""
+    kind: FACT
+    name: 应报财政部门备案而未备案
+    severity: 黄
+  - code: sublease-forbidden
+    modality: OBLIGATION
+    textContains: 不得转租
+    field: sublease_clause
+    op: eq
+    value: "false"
+    kind: FACT
+    name: 合同未约定不得转租
+    severity: 黄
+  - code: rent-below-appraisal
+    modality: PROHIBITION
+    textContains: 不得低于评估价
+    field: monthly_rent
+    op: lt_field
+    value: appraised_rent
+    kind: FACT
+    name: 出租价格低于评估价
+    severity: 红
+  - code: term-cap
+    modality: PROHIBITION
+    textRegex: '不得超过\s*(\d+)\s*年'
+    field: lease_term_months
+    op: gt
+    valueGroup: 1
+    valueScale: 12
+    kind: FACT
+    name: 租期超过上限
+    severity: 红
+
+predicateBindings:
+  - textContains: 非公开
+    code: NONPUBLIC_LAWFUL
+  - textContains: 协议租赁
+    code: DIRECT_AGREEMENT_LAWFUL
+    name: 协议租赁合法情形
+    articleNo: 第十一条
+    valueType: ENUM
+    branches: '[{"branch":"SOLE_BIDDER","dsl":[{"field":"lease_method","op":"eq","value":"PUBLIC"},{"field":"bidder_count","op":"eq","value":1}]}]'
+  - textContains: 单一来源
+    code: SINGLE_SOURCE_LAWFUL
+    name: 单一来源合法情形
+    articleNo: 第十四条
+    valueType: ENUM
+    branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]}]'

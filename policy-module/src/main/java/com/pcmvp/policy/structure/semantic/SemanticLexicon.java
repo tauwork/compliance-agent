@@ -1,0 +1,136 @@
+package com.pcmvp.policy.structure.semantic;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** semantic-roles.yml 的根对象。字段名保持 camelCase。 */
+public class SemanticLexicon {
+
+    private int narrativeMaxChars = 12;
+
+    private List<String> definitionPhrases = new ArrayList<>();
+    private List<String> scopePhrases = new ArrayList<>();
+    private List<String> conditionPhrases = new ArrayList<>();
+    private List<String> openListPhrases = new ArrayList<>();
+    private List<String> violationPhrases = new ArrayList<>();
+    private List<String> obligationPhrases = new ArrayList<>();
+    private List<String> permissionPhrases = new ArrayList<>();
+    private List<String> procedurePhrases = new ArrayList<>();
+    private List<String> inheritRoles = new ArrayList<>();
+    private List<String> falseProvisoPhrases = new ArrayList<>();
+    private List<String> allowedFields = new ArrayList<>();
+    private List<RulePattern> rulePatterns = new ArrayList<>();
+    private List<PredicateBinding> predicateBindings = new ArrayList<>();
+
+    public int getNarrativeMaxChars() {
+        return narrativeMaxChars;
+    }
+
+    public void setNarrativeMaxChars(int narrativeMaxChars) {
+        this.narrativeMaxChars = narrativeMaxChars;
+    }
+
+    public List<String> getDefinitionPhrases() {
+        return definitionPhrases;
+    }
+
+    public void setDefinitionPhrases(List<String> definitionPhrases) {
+        this.definitionPhrases = definitionPhrases;
+    }
+
+    public List<String> getScopePhrases() {
+        return scopePhrases;
+    }
+
+    public void setScopePhrases(List<String> scopePhrases) {
+        this.scopePhrases = scopePhrases;
+    }
+
+    public List<String> getConditionPhrases() {
+        return conditionPhrases;
+    }
+
+    public void setConditionPhrases(List<String> conditionPhrases) {
+        this.conditionPhrases = conditionPhrases;
+    }
+
+    public List<String> getOpenListPhrases() {
+        return openListPhrases;
+    }
+
+    public void setOpenListPhrases(List<String> openListPhrases) {
+        this.openListPhrases = openListPhrases;
+    }
+
+    public List<String> getViolationPhrases() {
+        return violationPhrases;
+    }
+
+    public void setViolationPhrases(List<String> violationPhrases) {
+        this.violationPhrases = violationPhrases;
+    }
+
+    public List<String> getObligationPhrases() {
+        return obligationPhrases;
+    }
+
+    public void setObligationPhrases(List<String> obligationPhrases) {
+        this.obligationPhrases = obligationPhrases;
+    }
+
+    public List<String> getPermissionPhrases() {
+        return permissionPhrases;
+    }
+
+    public void setPermissionPhrases(List<String> permissionPhrases) {
+        this.permissionPhrases = permissionPhrases;
+    }
+
+    public List<String> getProcedurePhrases() {
+        return procedurePhrases;
+    }
+
+    public void setProcedurePhrases(List<String> procedurePhrases) {
+        this.procedurePhrases = procedurePhrases;
+    }
+
+    public List<String> getInheritRoles() {
+        return inheritRoles;
+    }
+
+    public void setInheritRoles(List<String> inheritRoles) {
+        this.inheritRoles = inheritRoles;
+    }
+
+    public List<String> getFalseProvisoPhrases() {
+        return falseProvisoPhrases;
+    }
+
+    public void setFalseProvisoPhrases(List<String> falseProvisoPhrases) {
+        this.falseProvisoPhrases = falseProvisoPhrases;
+    }
+
+    public List<String> getAllowedFields() {
+        return allowedFields;
+    }
+
+    public void setAllowedFields(List<String> allowedFields) {
+        this.allowedFields = allowedFields;
+    }
+
+    public List<RulePattern> getRulePatterns() {
+        return rulePatterns;
+    }
+
+    public void setRulePatterns(List<RulePattern> rulePatterns) {
+        this.rulePatterns = rulePatterns;
+    }
+
+    public List<PredicateBinding> getPredicateBindings() {
+        return predicateBindings;
+    }
+
+    public void setPredicateBindings(List<PredicateBinding> predicateBindings) {
+        this.predicateBindings = predicateBindings;
+    }
+}

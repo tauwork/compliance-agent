@@ -11,9 +11,24 @@ export const FIELDS = {
     ['isHoldingSub', '是否本集团控股子企业'], ['counterGuarantee', '是否落实反担保'], ['resolutionNo', '决策决议编号']
   ],
   lease: [
-    ['assetName', '租赁资产名称'], ['assetType', '资产类型'], ['pricingMode', '定价方式'],
-    ['leaseTermMonths', '租期（月）'], ['monthlyRent', '租金（万元/月）'], ['marketRentRef', '市场参考租金（万元/月）'],
-    ['isRenewal', '是否到期续签'], ['resolutionNo', '决策决议编号']
+    ['assetName', '租赁资产名称'], ['assetType', '资产类型'],
+    ['leaseTermMonths', '租期（月）'], ['monthlyRent', '租金（万元/月）'],
+    ['leaseMethod', '招租方式'], ['nonpublicReason', '非公开理由'], ['nonpublicSupport', '非公开材料'],
+    ['entityType', '单位类型'], ['appraisedRent', '评估租金（万元/月）'], ['depositAmount', '押金（万元）'],
+    ['rentArrears', '欠租（万元）'], ['extensionMonths', '延续执行（月）'], ['rentAdjustClause', '约定年度调租'],
+    ['subleaseClause', '约定不得转租'], ['supervisorApprovalNo', '主管部门批复'], ['fiscalFilingNo', '财政备案号'],
+    ['investorApprovalNo', '出资单位审批'], ['cityApprovalNo', '政府同意文号'],
+    ['leaseAreaSqm', '面积（㎡）'], ['annualRent', '年租金（万元）'],
+    ['internalDecisionDone', '内部决策履行'], ['ownershipProofType', '权属证明材料'],
+    ['officeAffairsOpinionNo', '机关事务部门意见'], ['qualificationConditions', '是否设置承租资格条件'],
+    ['legalReviewNo', '法制机构意见'],
+    ['materialPlanSubmitted', '是否提交出租方案'], ['materialPlanLocation', '出租方案-地理位置'],
+    ['materialPlanOwnership', '出租方案-产权情况'], ['materialPlanStatus', '出租方案-实物现状'],
+    ['materialPlanReason', '出租方案-出租理由'], ['materialPlanMethod', '出租方案-招租方式'],
+    ['materialPlanArea', '出租方案-出租面积'], ['materialPlanTerm', '出租方案-出租期限'],
+    ['materialPlanPrice', '出租方案-月租金评估价或底价'], ['materialPlanOperation', '出租方案-是否委托运营'],
+    ['materialFormSubmitted', '是否提交申报审批表'], ['propertyCoowned', '物业是否共有产权'],
+    ['nonpublicTenantProof', '非公开承租方主体证明'], ['nonpublicIntentAgreement', '非公开意向协议']
   ]
 }
 
@@ -67,13 +82,33 @@ export function reviseForm(scenario, form, hitList) {
     const auction = picked(h => h.code === 'L1' || (h.name || '').includes('竞价'))
     const term = picked(h => h.code === 'L2' || (h.name || '').includes('租期'))
     const rent = picked(h => h.code === 'L3' || (h.name || '').includes('租金'))
-    const renewal = picked(h => h.code === 'L4' || (h.name || '').includes('续签'))
-    if (auction.length) mark('pricingMode', '公开竞价', hitWhy(auction))
+    if (auction.length) mark('leaseMethod', 'PUBLIC', hitWhy(auction))
     if (term.length) mark('leaseTermMonths', 60, hitWhy(term))
-    if (rent.length) mark('monthlyRent', Number(next.marketRentRef || 0), hitWhy(rent))
-    if (renewal.length) {
-      mark('isRenewal', false, hitWhy(renewal))
-      if (!String(next.resolutionNo || '').trim()) mark('resolutionNo', '待补-重新履行决策决议', hitWhy(renewal))
+    if (rent.length) mark('monthlyRent', Number(next.appraisedRent || 0), hitWhy(rent))
+
+    const nonpublic = picked(h => (h.name || '').includes('非公开') && (h.name || '').includes('法定情形'))
+    const support = picked(h => (h.name || '').includes('理由材料'))
+    const overTen = picked(h => (h.name || '').includes('超过10年'))
+    const extension = picked(h => (h.name || '').includes('延续执行'))
+    const approval = picked(h => (h.name || '').includes('未经审批') || (h.name || '').includes('未备案'))
+
+    if (nonpublic.length) {
+      if (!next.nonpublicReason || next.nonpublicReason === 'UNSPECIFIED') {
+        mark('nonpublicReason', 'R1', '需按实际情况选择 R1–R6；示例先按 R1 处理：' + hitWhy(nonpublic))
+      }
+      mark('nonpublicSupport', 'COMPLETE', '补充非公开理由证明材料：' + hitWhy(nonpublic))
+    }
+    if (support.length) mark('nonpublicSupport', 'COMPLETE', hitWhy(support))
+    if (overTen.length) {
+      mark('leaseTermMonths', 120, hitWhy(overTen))
+      if (!String(next.cityApprovalNo || '').trim()) {
+        mark('cityApprovalNo', '待补-市政府批准文件', hitWhy(overTen))
+      }
+    }
+    if (extension.length) mark('extensionMonths', 3, hitWhy(extension))
+    if (approval.length) {
+      if (!String(next.supervisorApprovalNo || '').trim()) mark('supervisorApprovalNo', '待补-主管部门批复', hitWhy(approval))
+      if (!String(next.fiscalFilingNo || '').trim()) mark('fiscalFilingNo', '待补-财政备案', hitWhy(approval))
     }
   }
   return { next, reasons }
@@ -82,8 +117,25 @@ export function reviseForm(scenario, form, hitList) {
 export function showValue(key, value) {
   if (value === null || value === undefined || value === '') return '未填'
   if (key === 'exemption') return value ? '符合国家规定非公开协议情形' : '无'
-  if (key === 'isHoldingSub' || key === 'isRenewal') return value ? '是' : '否'
+  if (key === 'isHoldingSub') return value ? '是' : '否'
+  if (key === 'rentAdjustClause' || key === 'subleaseClause' || key === 'qualificationConditions'
+    || key === 'materialPlanSubmitted' || key === 'materialFormSubmitted' || key === 'propertyCoowned'
+    || key === 'nonpublicTenantProof' || key === 'nonpublicIntentAgreement'
+    || key === 'materialPlanLocation' || key === 'materialPlanOwnership' || key === 'materialPlanStatus'
+    || key === 'materialPlanReason' || key === 'materialPlanMethod' || key === 'materialPlanArea'
+    || key === 'materialPlanTerm' || key === 'materialPlanPrice' || key === 'materialPlanOperation') return value ? '是' : '否'
+  if (key === 'leaseMethod') return { PUBLIC: '公开招租', NON_PUBLIC: '非公开招租' }[value] || value
+  if (key === 'nonpublicReason') return {
+    R1: 'R1 公益/国计民生', R2: 'R2 同层级单位', R3: 'R3 下属单位',
+    R4: 'R4 六个月以内', R5: 'R5 涉密/侦查', R6: 'R6 政府同意', UNSPECIFIED: '未说明'
+  }[value] || value
+  if (key === 'nonpublicSupport') return { COMPLETE: '齐全', MISSING: '缺失' }[value] || value
+  if (key === 'entityType') return {
+    GENERAL: '普通行政事业单位', UNHOOKED: '未脱钩经营实体', INST_ENTERPRISE: '事业单位出资企业'
+  }[value] || value
   if (key === 'counterGuarantee') return value ? '已落实' : '未落实'
+  if (key === 'internalDecisionDone') return { DONE: '已履行', NOT_DONE: '未履行', UNKNOWN: '未说明' }[value] || value
+  if (key === 'ownershipProofType') return { CERT: '权属证书', COMMITMENT: '权属承诺函', NONE: '无' }[value] || value
   if (key === 'balanceRatio') return `${Number(value).toFixed(2)}（${Math.round(Number(value) * 100)}%）`
   if (typeof value === 'number') return String(value)
   return String(value)

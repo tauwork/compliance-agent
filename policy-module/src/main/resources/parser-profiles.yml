@@ -1,0 +1,155 @@
+# 条内结构解析 profile（Phase 1）
+#
+# 新增一种文档编号体例：只在这里加 profile，不改 Java。
+# 选择 profile：app.structure.parser.default-profile，或接口 ?profile=xxx。
+#
+# 注意：本文件由 SnakeYAML 直接绑定 JavaBean，字段名用 camelCase，
+# 不用 kebab-case（SnakeYAML 不做 Spring 的 relaxed binding）。
+#
+# regex 约定：
+#   group 1        = 原文编号文本（如 （一）、1.、①、第一项）
+#   group num      = 编号数字（如 一、1、①）
+# 引用 regex：
+#   group 1        = 完整引用文本
+#   group num      = 引用编号
+
+defaultProfile: lease-default
+
+profiles:
+  - code: lease-default
+    name: 租赁政策默认（中文括号项 + 数字目）
+    family: lease
+    version: "1"
+    itemRules:
+      - type: ITEM
+        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        numGroup: num
+        markerStyle: literal
+    subItemRules:
+      - type: SUBITEM
+        regex: '^\s*((?<num>\d{1,2})[.、](?!\d))\s*'
+        numGroup: num
+        markerStyle: arabic
+    itemReferenceRegexes:
+      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
+    articleReferenceRegexes:
+      - '第([一二三四五六七八九十百零]{1,8})条'
+    provisoRegexes:
+      - '(但是?|除[^。；;]{0,40}外)'
+    sentenceEndChars: '。；;！？'
+
+  - code: lease-numeric-paren
+    name: 租赁政策数字括号项（（1）（2）…）
+    family: lease
+    version: "1"
+    itemRules:
+      - type: ITEM
+        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        numGroup: num
+        markerStyle: literal
+      - type: ITEM
+        regex: '^\s*(（(?<num>\d{1,2})）)\s*'
+        numGroup: num
+        markerStyle: literal
+    subItemRules:
+      - type: SUBITEM
+        regex: '^\s*((?<num>\d{1,2})[.、](?!\d))\s*'
+        numGroup: num
+        markerStyle: arabic
+    itemReferenceRegexes:
+      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
+      - '(（(?<num>\d{1,2})）)'
+    articleReferenceRegexes:
+      - '第([一二三四五六七八九十百零]{1,8})条'
+    provisoRegexes:
+      - '(但是?|除[^。；;]{0,40}外)'
+    sentenceEndChars: '。；;！？'
+
+  - code: lease-circled
+    name: 租赁政策圆圈数字目（①②…）
+    family: lease
+    version: "1"
+    itemRules:
+      - type: ITEM
+        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        numGroup: num
+        markerStyle: literal
+    subItemRules:
+      - type: SUBITEM
+        regex: '^\s*((?<num>\d{1,2})[.、](?!\d))\s*'
+        numGroup: num
+        markerStyle: arabic
+      - type: SUBITEM
+        regex: '^\s*((?<num>[①-⑳]))\s*'
+        numGroup: num
+        markerStyle: literal
+    itemReferenceRegexes:
+      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
+    articleReferenceRegexes:
+      - '第([一二三四五六七八九十百零]{1,8})条'
+    provisoRegexes:
+      - '(但是?|除[^。；;]{0,40}外)'
+    sentenceEndChars: '。；;！？'
+
+  - code: lease-article-item
+    name: 租赁政策第X项
+    family: lease
+    version: "1"
+    itemRules:
+      - type: ITEM
+        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        numGroup: num
+        markerStyle: literal
+      - type: ITEM
+        regex: '^\s*(第(?<num>[一二三四五六七八九十]{1,3})项)\s*'
+        numGroup: num
+        markerStyle: literal
+    subItemRules:
+      - type: SUBITEM
+        regex: '^\s*((?<num>\d{1,2})[.、](?!\d))\s*'
+        numGroup: num
+        markerStyle: arabic
+    itemReferenceRegexes:
+      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
+      - '(第(?<num>[一二三四五六七八九十]{1,3})项)'
+    articleReferenceRegexes:
+      - '第([一二三四五六七八九十百零]{1,8})条'
+    provisoRegexes:
+      - '(但是?|除[^。；;]{0,40}外)'
+    sentenceEndChars: '。；;！？'
+
+  - code: lease-combined
+    name: 租赁政策组合体例
+    family: lease
+    version: "1"
+    itemRules:
+      - type: ITEM
+        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        numGroup: num
+        markerStyle: literal
+      - type: ITEM
+        regex: '^\s*(（(?<num>\d{1,2})）)\s*'
+        numGroup: num
+        markerStyle: literal
+      - type: ITEM
+        regex: '^\s*(第(?<num>[一二三四五六七八九十]{1,3})项)\s*'
+        numGroup: num
+        markerStyle: literal
+    subItemRules:
+      - type: SUBITEM
+        regex: '^\s*((?<num>\d{1,2})[.、](?!\d))\s*'
+        numGroup: num
+        markerStyle: arabic
+      - type: SUBITEM
+        regex: '^\s*((?<num>[①-⑳]))\s*'
+        numGroup: num
+        markerStyle: literal
+    itemReferenceRegexes:
+      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
+      - '(（(?<num>\d{1,2})）)'
+      - '(第(?<num>[一二三四五六七八九十]{1,3})项)'
+    articleReferenceRegexes:
+      - '第([一二三四五六七八九十百零]{1,8})条'
+    provisoRegexes:
+      - '(但是?|除[^。；;]{0,40}外)'
+    sentenceEndChars: '。；;！？'

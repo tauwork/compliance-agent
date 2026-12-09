@@ -192,20 +192,341 @@
                       <el-select v-model="leaseForm.assetType"><el-option label="商铺" value="商铺"/><el-option label="仓库" value="仓库"/><el-option label="土地" value="土地"/><el-option label="广告位" value="广告位"/><el-option label="车位" value="车位"/></el-select>
                     </el-form-item>
                   </el-col>
-                  <el-col :span="12">
-                    <el-form-item label="定价方式">
-                      <el-select v-model="leaseForm.pricingMode"><el-option label="公开竞价" value="公开竞价"/><el-option label="协议定价" value="协议定价"/></el-select>
-                    </el-form-item>
-                  </el-col>
                   <el-col :span="12"><el-form-item label="租期（月）"><el-input-number v-model="leaseForm.leaseTermMonths" :min="0" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="租金（万元/月）"><el-input-number v-model="leaseForm.monthlyRent" :min="0" :precision="2" /></el-form-item></el-col>
-                  <el-col :span="12"><el-form-item label="市场参考租金"><el-input-number v-model="leaseForm.marketRentRef" :min="0" :precision="2" /></el-form-item></el-col>
+                </el-row>
+
+                <el-divider content-position="left">合规要件（非公开 / 审批 / 价格）</el-divider>
+                <el-row :gutter="12">
                   <el-col :span="12">
-                    <el-form-item label="是否到期续签">
-                      <el-select v-model="leaseForm.isRenewal"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    <el-form-item label="招租方式">
+                      <el-select v-model="leaseForm.leaseMethod"><el-option label="公开招租" value="PUBLIC"/><el-option label="非公开招租" value="NON_PUBLIC"/></el-select>
                     </el-form-item>
                   </el-col>
-                  <el-col :span="12"><el-form-item label="决策决议编号"><el-input v-model="leaseForm.resolutionNo" placeholder="董事会决议编号" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="非公开理由">
+                      <el-select v-model="leaseForm.nonpublicReason" clearable>
+                        <el-option label="R1 公益/国计民生" value="R1"/><el-option label="R2 同层级单位" value="R2"/>
+                        <el-option label="R3 下属单位" value="R3"/><el-option label="R4 六个月以内" value="R4"/>
+                        <el-option label="R5 涉密/侦查" value="R5"/><el-option label="R6 政府同意" value="R6"/>
+                        <el-option label="未说明" value="UNSPECIFIED"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="非公开材料">
+                      <el-select v-model="leaseForm.nonpublicSupport" clearable><el-option label="齐全" value="COMPLETE"/><el-option label="缺失" value="MISSING"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="单位类型">
+                      <el-select v-model="leaseForm.entityType" clearable>
+                        <el-option label="普通行政事业单位" value="GENERAL"/><el-option label="未脱钩经营实体" value="UNHOOKED"/><el-option label="事业单位出资企业" value="INST_ENTERPRISE"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="评估租金（万元/月）"><el-input-number v-model="leaseForm.appraisedRent" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="押金（万元）"><el-input-number v-model="leaseForm.depositAmount" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="欠租（万元）"><el-input-number v-model="leaseForm.rentArrears" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="延续执行（月）"><el-input-number v-model="leaseForm.extensionMonths" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="约定年度调租">
+                      <el-select v-model="leaseForm.rentAdjustClause"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="约定不得转租">
+                      <el-select v-model="leaseForm.subleaseClause"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="主管部门批复"><el-input v-model="leaseForm.supervisorApprovalNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="财政备案号"><el-input v-model="leaseForm.fiscalFilingNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="出资单位审批"><el-input v-model="leaseForm.investorApprovalNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="政府同意文号"><el-input v-model="leaseForm.cityApprovalNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="面积（㎡）"><el-input-number v-model="leaseForm.leaseAreaSqm" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="年租金（万元）"><el-input-number v-model="leaseForm.annualRent" :min="0" :precision="2" /></el-form-item></el-col>
+                </el-row>
+
+                <el-divider content-position="left">申报材料与合同条款（附件读取）</el-divider>
+                <el-row :gutter="12">
+                  <el-col :span="24">
+                    <el-form-item label="读取附件">
+                      <input ref="leaseFileInput" type="file" multiple accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg" style="display:none" @change="onLeaseFiles" />
+                      <el-button size="small" :loading="extractBusy" @click="pickLeaseFiles">选择附件并读取</el-button>
+                      <span class="extract-hint">支持合同、批复、备案、权属证明；读取结果只作预填，请逐项核对。</span>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="内部决策履行">
+                      <el-select v-model="leaseForm.internalDecisionDone" clearable>
+                        <el-option label="已履行" value="DONE"/><el-option label="未履行" value="NOT_DONE"/><el-option label="未说明" value="UNKNOWN"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="权属证明材料">
+                      <el-select v-model="leaseForm.ownershipProofType" clearable>
+                        <el-option label="权属证书" value="CERT"/><el-option label="权属承诺函" value="COMMITMENT"/><el-option label="无" value="NONE"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="机关事务部门意见"><el-input v-model="leaseForm.officeAffairsOpinionNo" placeholder="意见文号" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="设置承租资格条件">
+                      <el-select v-model="leaseForm.qualificationConditions" clearable><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="法制机构意见"><el-input v-model="leaseForm.legalReviewNo" placeholder="意见文号" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="是否提交出租方案">
+                      <el-select v-model="leaseForm.materialPlanSubmitted" clearable>
+                        <el-option :value="true" label="已提交"/><el-option :value="false" label="确认未提交"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="是否提交申报审批表">
+                      <el-select v-model="leaseForm.materialFormSubmitted" clearable>
+                        <el-option :value="true" label="已提交"/><el-option :value="false" label="确认未提交"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="物业是否共有产权">
+                      <el-select v-model="leaseForm.propertyCoowned" clearable>
+                        <el-option :value="true" label="是"/><el-option :value="false" label="否"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="非公开承租方主体证明">
+                      <el-select v-model="leaseForm.nonpublicTenantProof" clearable>
+                        <el-option :value="true" label="已提供"/><el-option :value="false" label="未提供"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="非公开意向协议">
+                      <el-select v-model="leaseForm.nonpublicIntentAgreement" clearable>
+                        <el-option :value="true" label="已提供"/><el-option :value="false" label="未提供"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+
+                <el-divider content-position="left">出租方案内容（9 项）</el-divider>
+                <el-row :gutter="12">
+                  <el-col :span="8">
+                    <el-form-item label="拟出租物业地理位置">
+                      <el-select v-model="leaseForm.materialPlanLocation" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="产权情况">
+                      <el-select v-model="leaseForm.materialPlanOwnership" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="实物现状">
+                      <el-select v-model="leaseForm.materialPlanStatus" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="出租理由">
+                      <el-select v-model="leaseForm.materialPlanReason" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="招租方式">
+                      <el-select v-model="leaseForm.materialPlanMethod" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="出租面积">
+                      <el-select v-model="leaseForm.materialPlanArea" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="出租期限">
+                      <el-select v-model="leaseForm.materialPlanTerm" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="月租金评估价或底价">
+                      <el-select v-model="leaseForm.materialPlanPrice" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="是否委托运营">
+                      <el-select v-model="leaseForm.materialPlanOperation" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+
+                <div v-if="extractResult" class="extract-panel">
+                  <div class="extract-head">
+                    <b>附件读取结果</b>
+                    <el-tag size="small" :type="extractResult.source === 'LLM' ? 'success' : 'info'">
+                      {{ extractSourceText }}
+                    </el-tag>
+                    <span v-if="extractNote" class="extract-note">{{ extractNote }}</span>
+                    <el-button link type="primary" size="small" @click="extractResult = null">收起</el-button>
+                  </div>
+                  <div v-if="extractResult.contractTermsComplete === false" class="extract-warn">
+                    合同缺少必备条款：{{ extractResult.contractTermsMissing }}
+                  </div>
+                  <div class="extract-grid">
+                    <div>
+                      <div class="extract-sub">第二十一条 合同必备条款</div>
+                      <div v-for="(v, k) in extractResult.contractTerms" :key="k" class="extract-line">
+                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
+                        <span>{{ termName(k) }}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="extract-sub">第十五条 申报材料</div>
+                      <div v-for="(v, k) in extractResult.materials" :key="k" class="extract-line">
+                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
+                        <span>{{ materialName(k) }}</span>
+                      </div>
+                    </div>
+                    <div v-if="extractResult.planItems">
+                      <div class="extract-sub">出租方案内容（9 项）</div>
+                      <div v-for="(v, k) in extractResult.planItems" :key="k" class="extract-line">
+                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
+                        <span>{{ planName(k) }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <el-divider content-position="left">高级要件（按法条）</el-divider>
+                <el-row :gutter="12">
+                  <el-col :span="12">
+                    <el-form-item label="物业状态">
+                      <el-select v-model="leaseForm.propertyStatus">
+                        <el-option label="正常" value="NORMAL"/><el-option label="已查封" value="SEIZED"/>
+                        <el-option label="危险建筑" value="DANGEROUS"/><el-option label="权属纠纷" value="DISPUTE"/>
+                        <el-option label="共有人未同意" value="COOWNER_REFUSED"/><el-option label="党政机关办公用房" value="OFFICE"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="资金来源">
+                      <el-select v-model="leaseForm.fundingSource">
+                        <el-option label="财政资金租入" value="FISCAL_RENTED"/><el-option label="融资租入" value="FINANCE_LEASE"/>
+                        <el-option label="自有" value="OWN"/><el-option label="其他" value="OTHER"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="共有人同意">
+                      <el-select v-model="leaseForm.coownerConsent"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="物业用途">
+                      <el-select v-model="leaseForm.propertyUse">
+                        <el-option label="办公" value="OFFICE"/><el-option label="商业" value="COMMERCIAL"/>
+                        <el-option label="住宅" value="RESIDENTIAL"/><el-option label="其他" value="OTHER"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="交易平台">
+                      <el-select v-model="leaseForm.platformType">
+                        <el-option label="深圳市公共资源交易平台" value="SZ_PUBLIC"/>
+                        <el-option label="第三方平台" value="THIRD_PARTY"/><el-option label="未通过平台" value="NONE"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="底价依据">
+                      <el-select v-model="leaseForm.bidBaseType">
+                        <el-option label="指导价" value="GUIDE"/><el-option label="评估底价" value="APPRAISAL"/>
+                        <el-option label="上一轮合同" value="LAST_CONTRACT"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="评估报告备案号"><el-input v-model="leaseForm.appraisalFilingNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="报名人数"><el-input-number v-model="leaseForm.bidderCount" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="公示天数"><el-input-number v-model="leaseForm.publicNoticeDays" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="原招租底价（万元/月）"><el-input-number v-model="leaseForm.originalBaseRent" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="单次降价幅度"><el-input-number v-model="leaseForm.priceCutRatio" :min="0" :max="1" :step="0.01" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="累计降价幅度"><el-input-number v-model="leaseForm.cumulativePriceCut" :min="0" :max="1" :step="0.01" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="低价书面说明">
+                      <el-select v-model="leaseForm.priceBelowExplanation"><el-option :value="true" label="有"/><el-option :value="false" label="无"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="研究决策会议">
+                      <el-select v-model="leaseForm.decisionMeeting"><el-option label="党组会" value="PARTY_GROUP"/><el-option label="办公会" value="OFFICE_MEETING"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="实际转租">
+                      <el-select v-model="leaseForm.subleaseOccurred"><el-option :value="false" label="否"/><el-option :value="true" label="是"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="公益考核条款">
+                      <el-select v-model="leaseForm.publicWelfareTerms"><el-option :value="true" label="有"/><el-option :value="false" label="无"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="年度备案号"><el-input v-model="leaseForm.annualFilingNo" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="合同到期日"><el-date-picker v-model="leaseForm.contractEndDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="超5年特殊情况说明">
+                      <el-select v-model="leaseForm.specialCaseNote"><el-option :value="true" label="有"/><el-option :value="false" label="无"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="内部决策文号"><el-input v-model="leaseForm.internalDecisionNo" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="合同类型">
+                      <el-select v-model="leaseForm.contractType">
+                        <el-option label="租赁" value="LEASE"/><el-option label="出借" value="LEND"/>
+                        <el-option label="委托经营" value="ENTRUST"/><el-option label="承包经营" value="CONTRACT"/>
+                        <el-option label="联营" value="JOINT"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="承担经营风险">
+                      <el-select v-model="leaseForm.bearsOperatingRisk"><el-option :value="false" label="否"/><el-option :value="true" label="是"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="收益方式">
+                      <el-select v-model="leaseForm.revenueMode"><el-option label="固定收益" value="FIXED"/><el-option label="分成" value="SHARE"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="物业类型">
+                      <el-select v-model="leaseForm.propertyType">
+                        <el-option label="商业" value="COMMERCIAL"/><el-option label="存量公有住房" value="PUBLIC_HOUSING"/>
+                        <el-option label="政策性保障住房" value="AFFORDABLE"/><el-option label="人才安居" value="TALENT_HOUSING"/>
+                        <el-option label="政策性创新型产业用房" value="INNOVATION_INDUSTRY"/><el-option label="普通厂房" value="FACTORY"/>
+                        <el-option label="其他" value="OTHER"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="承租人类型">
+                      <el-select v-model="leaseForm.tenantType">
+                        <el-option label="本单位职工" value="STAFF"/><el-option label="符合条件个人" value="QUALIFIED_INDIVIDUAL"/>
+                        <el-option label="符合条件企业" value="QUALIFIED_ENTERPRISE"/><el-option label="其他" value="OTHER"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="配建商业/配套">
+                      <el-select v-model="leaseForm.isSupportingCommercial"><el-option :value="false" label="否"/><el-option :value="true" label="是"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="批复日期"><el-date-picker v-model="leaseForm.approvalDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="合同签订日期"><el-date-picker v-model="leaseForm.contractSignedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="合同上传日期"><el-date-picker v-model="leaseForm.uploadDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
                 </el-row>
               </el-form>
               <div class="draft-ops">
@@ -229,7 +550,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { chat, deleteConversation, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
+import { chat, deleteConversation, extractLeaseAttachments, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
 import { session } from '../session'
 import { reviseForm, revisionRows, scenarioName } from '../revise'
 
@@ -241,11 +562,13 @@ const activeId = ref(null)
 const question = ref('')
 const loading = ref(false)
 const precheckBusy = ref(false)
+const extractBusy = ref(false)
+const extractNote = ref('')
+const extractResult = ref(null)
+const leaseFileInput = ref(null)
 const chatBox = ref(null)
 const scene = ref('')
 const scenes = [
-  { id: 'asset', name: '资产处置' },
-  { id: 'guarantee', name: '对外担保' },
   { id: 'lease', name: '资产租赁' }
 ]
 const assetForm = ref({
@@ -259,8 +582,32 @@ const guaForm = ref({
   counterGuarantee: false, resolutionNo: ''
 })
 const leaseForm = ref({
-  assetName: '南山某临街商铺（演示）', assetType: '商铺', pricingMode: '协议定价',
-  leaseTermMonths: 84, monthlyRent: 2.8, marketRentRef: 4.2, isRenewal: true, resolutionNo: ''
+  assetName: '南山某临街商铺（演示）', assetType: '商铺',
+  leaseTermMonths: 84, monthlyRent: 2.8,
+  leaseMethod: 'NON_PUBLIC', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
+  entityType: 'GENERAL', appraisedRent: 4.2, depositAmount: 5, rentArrears: 0,
+  extensionMonths: 0, rentAdjustClause: true, subleaseClause: true,
+  supervisorApprovalNo: 'P-2026-001', fiscalFilingNo: 'F-2026-001',
+  investorApprovalNo: 'I-2026-001', cityApprovalNo: 'C-2026-001',
+  leaseAreaSqm: 100, annualRent: 33.6,
+  propertyStatus: 'NORMAL', fundingSource: 'OWN', coownerConsent: true, propertyUse: 'COMMERCIAL',
+  platformType: 'NONE', bidBaseType: 'APPRAISAL', appraisalFilingNo: 'AP-2026-001',
+  bidderCount: 2, publicNoticeDays: 3, originalBaseRent: 4.2, priceCutRatio: 0, cumulativePriceCut: 0,
+  priceBelowExplanation: true, decisionMeeting: 'PARTY_GROUP', subleaseOccurred: false,
+  publicWelfareTerms: true, annualFilingNo: 'W-2026-001', contractEndDate: '2027-12-31',
+  specialCaseNote: true, internalDecisionNo: 'ID-2026-001',
+  contractType: 'LEASE', bearsOperatingRisk: false, revenueMode: 'FIXED',
+  propertyType: 'COMMERCIAL', tenantType: 'OTHER', isSupportingCommercial: false,
+  approvalDate: '2026-06-01', contractSignedDate: '2026-07-01', uploadDate: '2026-07-05',
+  internalDecisionDone: 'DONE', ownershipProofType: 'CERT', officeAffairsOpinionNo: '',
+  qualificationConditions: false, legalReviewNo: '',
+  materialPlanSubmitted: true, materialFormSubmitted: true, propertyCoowned: false,
+  nonpublicTenantProof: null, nonpublicIntentAgreement: null,
+  materialPlanLocation: null, materialPlanOwnership: null, materialPlanStatus: null,
+  materialPlanReason: null, materialPlanMethod: null, materialPlanArea: null,
+  materialPlanTerm: null, materialPlanPrice: null, materialPlanOperation: null,
+  materialPlanJson: '',
+  contractTermsJson: '', materialChecklistJson: '', extractionSource: '', extractionNote: ''
 })
 const sceneLabel = computed(() => `${scenarioName(scene.value)}预审`)
 // 会话加载序号：新建对话/切换会话后，丢弃迟到的旧请求结果，避免 activeId 被写回
@@ -411,6 +758,81 @@ function currentForm() {
 function subjectOf(id, form) {
   if (id === 'guarantee') return form.guaranteeee
   return form.assetName
+}
+
+const TERM_NAME = {
+  party: '当事人及住所', property: '物业基本情况', use_term: '用途和期限',
+  rent: '租金及调整支付', delivery: '交付日期', repair: '使用要求和修缮责任',
+  safety: '安全管理责任', sublease: '转租约定', return_state: '返还状态和增添物',
+  change_terminate: '变更解除条件', breach: '违约责任', dispute: '纠纷解决方式', law: '法律适用'
+}
+const MATERIAL_NAME = {
+  material_plan: '出租方案', material_form: '出租申报审批表',
+  material_base_proof: '招租底价依据/评估报告备案', material_ownership: '房屋所有权证/土地使用权证/权属承诺函',
+  material_coowner: '共有人同意/意向承租方主体证明/意向协议',
+  material_office_affairs: '机关事务管理部门意见', material_qualification: '承租资格条件说明及法制机构意见'
+}
+const PLAN_NAME = {
+  location: '拟出租物业地理位置', ownership: '产权情况', status: '实物现状', reason: '出租理由',
+  method: '招租方式', area: '出租面积', term: '出租期限', price: '月租金评估价或底价',
+  operation: '是否以物业为主体对外委托运营'
+}
+const extractSourceText = computed(() => {
+  const s = extractResult.value?.source
+  if (s === 'LLM') return '模型抽取'
+  if (s === 'RULE') return '关键词抽取'
+  return '未抽取'
+})
+
+function termName(k) { return TERM_NAME[k] || k }
+function materialName(k) { return MATERIAL_NAME[k] || k }
+function planName(k) { return PLAN_NAME[k] || k }
+function statusText(s) { return s === 'FOUND' ? '已找到' : s === 'MISSING' ? '缺失' : '未检出' }
+function statusTag(s) { return s === 'FOUND' ? 'success' : s === 'MISSING' ? 'danger' : 'info' }
+
+function pickLeaseFiles() {
+  leaseFileInput.value?.click()
+}
+
+async function onLeaseFiles(e) {
+  const files = Array.from(e.target.files || [])
+  e.target.value = ''
+  if (!files.length) return
+  extractBusy.value = true
+  extractNote.value = ''
+  try {
+    const r = await extractLeaseAttachments(files)
+    applyExtraction(r)
+    ElMessage.success('附件读取完成，请核对预填结果')
+  } catch (err) {
+    ElMessage.error('附件读取失败：' + (err.response?.data?.message || err.message))
+  } finally {
+    extractBusy.value = false
+  }
+}
+
+function applyExtraction(r) {
+  extractResult.value = r
+  extractNote.value = r.note || ''
+  if (r.form) {
+    for (const [k, v] of Object.entries(r.form)) {
+      if (v !== null && v !== undefined && v !== '') leaseForm.value[k] = v
+    }
+  }
+  if (r.contractTerms) leaseForm.value.contractTermsJson = JSON.stringify(r.contractTerms)
+  if (r.materials) leaseForm.value.materialChecklistJson = JSON.stringify(r.materials)
+  if (r.planItems) {
+    leaseForm.value.materialPlanJson = JSON.stringify(r.planItems)
+    const camel = { location: 'materialPlanLocation', ownership: 'materialPlanOwnership', status: 'materialPlanStatus', reason: 'materialPlanReason', method: 'materialPlanMethod', area: 'materialPlanArea', term: 'materialPlanTerm', price: 'materialPlanPrice', operation: 'materialPlanOperation' }
+    for (const [k, v] of Object.entries(r.planItems)) {
+      if (!camel[k]) continue
+      if (v === 'FOUND') leaseForm.value[camel[k]] = true
+      else if (v === 'MISSING') leaseForm.value[camel[k]] = false
+      else leaseForm.value[camel[k]] = null
+    }
+  }
+  leaseForm.value.extractionSource = r.source || ''
+  leaseForm.value.extractionNote = r.note || ''
 }
 
 function resultText(result) {
@@ -690,4 +1112,18 @@ watch(() => session.user?.id, () => {
 .inputbox :deep(.el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0; }
 .inputbox :deep(.el-input__inner) { height: 34px; font-size: 13.5px; }
 .send { min-width: 76px; height: 34px; }
+
+/* 附件读取结果 */
+.extract-hint { margin-left: 10px; font-size: 12px; color: #8b97a8; }
+.extract-panel { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #e4e9f1; border-radius: 10px;
+  background: #f8fbfe; }
+.extract-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.extract-note { flex: 1; min-width: 0; font-size: 12px; color: #8b97a8; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.extract-warn { margin-bottom: 8px; padding: 6px 10px; border-radius: 6px; background: #fdf1f0;
+  color: #c0392b; font-size: 12.5px; }
+.extract-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.extract-sub { font-size: 12.5px; font-weight: 600; color: #3e4e63; margin-bottom: 6px; }
+.extract-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #5d6f88;
+  padding: 2px 0; }
 </style>
