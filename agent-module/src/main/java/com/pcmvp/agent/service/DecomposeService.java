@@ -85,6 +85,7 @@ public class DecomposeService {
     private final PolicyScenarioDetector scenarioDetector;
     private final RuleDecomposeGate ruleGate;
     private final com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine;
+    private final com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
@@ -96,7 +97,8 @@ public class DecomposeService {
                             StructureProperties structureProps,
                             JdbcTemplate jdbc, PolicyScenarioDetector scenarioDetector,
                             RuleDecomposeGate ruleGate,
-                            com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine) {
+                            com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine,
+                            com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -117,6 +119,7 @@ public class DecomposeService {
         this.scenarioDetector = scenarioDetector;
         this.ruleGate = ruleGate;
         this.ruleTemplateEngine = ruleTemplateEngine;
+        this.lexiconRegistry = lexiconRegistry;
     }
 
     /** 触发拆解：同步执行五步。 */
@@ -1205,7 +1208,7 @@ public class DecomposeService {
     String dslRejectReason(JsonNode dsl, String scenario, String ruleName, Clause clause) {
         if (dsl == null || !dsl.isArray() || dsl.isEmpty()) return "条件为空";
         String clauseText = clause == null || clause.getContent() == null ? "" : clause.getContent();
-        if (containsAny(clauseText, "本办法所称", "是指", "包括但不限于")) {
+        if (containsAny(clauseText, lexiconRegistry.lexicon().getDefinitionPhrases().toArray(new String[0]))) {
             return "所引条款是定义性条款，不能作为违规判定依据";
         }
         Set<String> fields = fieldsFor(scenario);
@@ -1324,17 +1327,6 @@ public class DecomposeService {
             if (ruleName.contains("变更") && hasField(dsl, "change_type")
                     && !hasField(dsl, "reapproval_no") && !hasField(dsl, "supervisor_approval_no")) {
                 return "变更规则需要审批/备案条件，不能只判断变更类型";
-            }
-            if (clause != null && "第六条".equals(clause.getClauseNo())) {
-                boolean propertyFact = hasField(dsl, "property_status") || hasField(dsl, "funding_source")
-                        || hasField(dsl, "coowner_consent") || hasField(dsl, "property_use");
-                if (!propertyFact) {
-                    return "第六条需要物业状态/资金来源/共有人/用途字段，不能用招租方式代替";
-                }
-            }
-            if (clause != null && Set.of("第八条", "第十三条", "第三十一条", "第三十二条", "第三十三条")
-                    .contains(clause.getClauseNo())) {
-                return "监督/职责条款不适合生成事实规则";
             }
             if (hasValueText(dsl, "property_status", "COOWNER_REFUSED")) {
                 return "共有人未同意请使用 coowner_consent 字段";

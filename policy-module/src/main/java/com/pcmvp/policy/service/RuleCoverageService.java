@@ -3,6 +3,7 @@ package com.pcmvp.policy.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ClauseItem;
+import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,6 +29,9 @@ import java.util.Set;
 public class RuleCoverageService {
 
     private static final Logger log = LoggerFactory.getLogger(RuleCoverageService.class);
+
+    private static final String SCOPE = "SCOPE";
+    private static final String NARRATIVE = "NARRATIVE";
 
     /** 一次未生成规则的判定结果。 */
     public record GapInfo(String reasonCode, String detail, List<String> missingFields, String attemptedDsl) {
@@ -75,10 +79,12 @@ public class RuleCoverageService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper om;
+    private final SemanticLexiconRegistry lexiconRegistry;
 
-    public RuleCoverageService(JdbcTemplate jdbc, ObjectMapper om) {
+    public RuleCoverageService(JdbcTemplate jdbc, ObjectMapper om, SemanticLexiconRegistry lexiconRegistry) {
         this.jdbc = jdbc;
         this.om = om;
+        this.lexiconRegistry = lexiconRegistry;
     }
 
     /** 重新拆解前清空该政策的台账（人工处置结论也一并重置，避免指向已失效条款）。 */
@@ -146,7 +152,7 @@ public class RuleCoverageService {
             }
             GapInfo gapInfo = explicitGaps == null ? null : explicitGaps.get(item.getId());
             if (gapInfo == null) {
-                gapInfo = gapFor(disposition, item, clause);
+                gapInfo = gapFor(disposition, item);
             } else if (!"NOT_APPLICABLE".equals(disposition) && !"MANUAL".equals(disposition)
                     && !"GATE".equals(disposition)) {
                 disposition = "CHECKLIST";
@@ -186,80 +192,53 @@ public class RuleCoverageService {
                 outcome, reasonCode, detail, missingFields, attemptedDsl, promptVersion);
     }
 
-    public static final Set<String> GATE_CLAUSES = Set.of(
-            "第四条", "第五条", "第七条", "第三十六条");
-    public static final Set<String> NA_CLAUSES = Set.of(
-            "第一条", "第二条", "第三条", "第九条", "第十条", "第三十七条", "第三十八条");
-    public static final Set<String> CHECKLIST_CLAUSES = Set.of(
-            "第十三条", "第十五条", "第十六条", "第十八条", "第十九条", "第二十条", "第二十一条",
-            "第二十五条", "第二十八条", "第三十条");
-    public static final Set<String> MANUAL_CLAUSES = Set.of(
-            "第八条", "第二十二条", "第二十三条", "第二十四条", "第三十一条", "第三十二条", "第三十三条",
-            "第三十四条");
-    public static final Set<String> RULE_CLAUSES = Set.of(
-            "第六条", "第十一条", "第十二条", "第十四条", "第十七条", "第二十六条",
-            "第二十七条", "第二十九条", "第三十五条");
-
-    /** P0 处置：每个条款项只允许一种去向，未映射才算 UNSUPPORTED。 */
+    /**
+     * 每个条款项只允许一种去向。只看是否生成规则、角色和原文用语，
+     * 不按政策或条号区分：任何政策里同一类条款的处置都相同。
+     */
     public String dispositionFor(ClauseItem item, Clause clause, boolean hasRule) {
         if (hasRule) return "RULE";
         String role = item.getRole() == null ? "" : item.getRole();
-        String article = clause == null || clause.getClauseNo() == null ? "" : clause.getClauseNo();
-        if (ClauseItem.DEFINITION.equals(role) || "0".equals(item.getItemNo())) return "NOT_APPLICABLE";
-        if (GATE_CLAUSES.contains(article)) return "GATE";
-        if (ClauseItem.PERMISSION.equals(role)) {
-            return "第十二条".equals(article) ? "PREDICATE" : "NOT_APPLICABLE";
+        if (ClauseItem.DEFINITION.equals(role) || NARRATIVE.equals(role) || "0".equals(item.getItemNo())) {
+            return "NOT_APPLICABLE";
         }
-        if ("第二十一条".equals(article)) {
-            String no = item.getItemNo() == null ? "" : item.getItemNo().replaceAll("\\s+", "");
-            // 第（十四）项“其他条款”为可选，不计入合同必备条款完整性。
-            if (no.startsWith("（十四）")) return "NOT_APPLICABLE";
-            return "CHECKLIST";
-        }
-        if (NA_CLAUSES.contains(article)) return "NOT_APPLICABLE";
-        if (MANUAL_CLAUSES.contains(article)) {
-            if ("第二十三条".equals(article)) {
-                String text = item.getItemText() == null ? "" : item.getItemText();
-                if (text.contains("转租") || text.contains("逾期不支付租金")) return "CHECKLIST";
-            }
-            return "MANUAL";
-        }
-        if (CHECKLIST_CLAUSES.contains(article)) return "CHECKLIST";
-        if (RULE_CLAUSES.contains(article)) return "CHECKLIST";
+        if (isApplicability(item, role)) return "GATE";
+        if (ClauseItem.PERMISSION.equals(role)) return "NOT_APPLICABLE";
         if (ClauseItem.PROCEDURE.equals(role)) return "CHECKLIST";
         return "MANUAL";
     }
 
-    private GapInfo gapFor(String disposition, ClauseItem item, Clause clause) {
+    /** 适用范围类：角色是范围，或原文带「不适用本办法」「参照本办法执行」等范围用语（scopePhrases）。 */
+    private boolean isApplicability(ClauseItem item, String role) {
+        if (SCOPE.equals(role)) return true;
+        String text = item.getItemText() == null ? "" : item.getItemText();
+        List<String> phrases = lexiconRegistry.lexicon().getScopePhrases();
+        return phrases != null && containsAny(text, phrases.toArray(new String[0]));
+    }
+
+    private GapInfo gapFor(String disposition, ClauseItem item) {
         String no = item == null || item.getItemNo() == null ? "" : item.getItemNo().replaceAll("\\s+", "");
-        String article = clause == null || clause.getClauseNo() == null ? "" : clause.getClauseNo();
+        String role = item == null || item.getRole() == null ? "" : item.getRole();
         if ("NOT_APPLICABLE".equals(disposition)) {
             if ("0".equals(no)) {
                 return new GapInfo("parent_item", "父项/条款标题，不单独判定", List.of(), null);
             }
-            if ("第二十一条".equals(article) && no.startsWith("（十四）")) {
-                return new GapInfo("optional_clause",
-                        "第（十四）项“其他条款”为可选，不计入合同必备条款完整性", List.of(), null);
+            if (ClauseItem.PERMISSION.equals(role)) {
+                return new GapInfo("permission_not_covered",
+                        "合法情形/例外项：不能生成命中规则，需由谓词或分支要件覆盖", List.of(), null);
             }
+            return new GapInfo("not_applicable", "定义或标题，不生成规则", List.of(), null);
         }
-        if ("CHECKLIST".equals(disposition) && "第十五条".equals(article)) {
-            return new GapInfo("checklist",
-                    "申报材料/程序项暂无可判定字段，转人工核查清单", List.of(), null);
+        if ("GATE".equals(disposition)) {
+            return new GapInfo("gate", "适用范围判断，先于违规规则执行", List.of(), null);
         }
-        return switch (disposition) {
-            case "GATE" -> new GapInfo("gate",
-                    "适用范围/交易方式判断，先于违规规则执行", List.of(), null);
-            case "PREDICATE" -> new GapInfo("permission_covered",
-                    "合法情形/例外项，由 NONPUBLIC_LAWFUL 谓词覆盖", List.of(), null);
-            case "CHECKLIST" -> new GapInfo("checklist",
-                    "流程/材料/合同条款/待规则化项，转人工核查清单", List.of(), null);
-            case "MANUAL" -> new GapInfo("manual",
-                    "罚则/监督/履约行为，需人工核查", List.of(), null);
-            case "NOT_APPLICABLE" -> new GapInfo("not_applicable",
-                    "定义/范围/职责/附则，不生成规则", List.of(), null);
-            default -> new GapInfo("unsupported",
-                    "未映射处置，需补充规则目录", List.of(), null);
-        };
+        if ("CHECKLIST".equals(disposition)) {
+            return new GapInfo("checklist", "流程/材料类条款项，转人工核查清单", List.of(), null);
+        }
+        if (ClauseItem.OPEN_LIST.equals(role)) {
+            return new GapInfo("open_list", "开放列举（包括但不限于/其他），无法穷尽，转人工核查", List.of(), null);
+        }
+        return new GapInfo("manual", "未生成可判定规则，需人工核查", List.of(), null);
     }
 
     private GapInfo classifyItem(ClauseItem item) {
@@ -333,7 +312,8 @@ public class RuleCoverageService {
                 "会议", "申请", "办理", "程序", "签订之日起")) {
             return new GapInfo("procedure", "程序性条款：当前规则引擎没有对应的流程事实，建议转核查清单", List.of(), null);
         }
-        if (containsAny(content, "本办法所称", "是指", "包括但不限于", "适用于", "起实施", "负责解释")) {
+        if (containsAny(content, "适用于", "起实施", "负责解释")
+                || containsAny(content, lexiconRegistry.lexicon().getDefinitionPhrases().toArray(new String[0]))) {
             return new GapInfo("definitional", "定义性/原则性条款，本身不构成可判定的违规条件", List.of(), null);
         }
         if (containsAny(content, "拆分", "多次", "连续", "累计", "期满", "到期", "重新招租", "续租")) {
