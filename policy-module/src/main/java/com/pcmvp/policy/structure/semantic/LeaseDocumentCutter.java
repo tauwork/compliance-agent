@@ -2,7 +2,6 @@ package com.pcmvp.policy.structure.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ClauseItem;
 import com.pcmvp.policy.domain.Policy;
@@ -17,9 +16,7 @@ import com.pcmvp.policy.structure.parser.DocumentNode;
 import com.pcmvp.policy.structure.parser.ShadowParseResult;
 import com.pcmvp.policy.structure.parser.ShadowParseService;
 import com.pcmvp.policy.structure.semantic.persist.SemanticPersistService;
-import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RulePredicate;
-import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RulePredicateMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +30,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 把租赁政策按条内节点切成 chunk 和 clause_item，并把能落到字段上的 norm 写成草稿规则。
+ * 把租赁政策按条内节点切成 chunk 和 clause_item。规则只由 LLM 拆解管线（DecomposeService）生成，
+ * 本管线不再写规则，避免双管线并存造成同义规则重复。
  *
  * <p>不删除行。消失的 chunk 只停用，消失的条款项只标 inactive。已发布规则不动。
  * 新文档进配置里的子库就走这套，编号体例不同时只改 document-cut.yml。
@@ -46,17 +44,15 @@ public class LeaseDocumentCutter {
     private final ClauseMapper clauseMapper;
     private final ClauseItemMapper itemMapper;
     private final PolicyChunkMapper chunkMapper;
-    private final RuleMapper ruleMapper;
     private final RulePredicateMapper predicateMapper;
     private final SemanticLexiconRegistry lexiconRegistry;
     private final ShadowParseService parseService;
     private final LeaseSemanticAnalyzer analyzer;
     private final SemanticPersistService semanticPersist;
     private final ChunkIndexer indexer;
-    private final ObjectMapper json = new ObjectMapper();
 
     public LeaseDocumentCutter(DocumentCutConfig config, PolicyMapper policyMapper, ClauseMapper clauseMapper,
-                               ClauseItemMapper itemMapper, PolicyChunkMapper chunkMapper, RuleMapper ruleMapper,
+                               ClauseItemMapper itemMapper, PolicyChunkMapper chunkMapper,
                                RulePredicateMapper predicateMapper, SemanticLexiconRegistry lexiconRegistry,
                                ShadowParseService parseService, LeaseSemanticAnalyzer analyzer,
                                SemanticPersistService semanticPersist, ChunkIndexer indexer) {
@@ -65,7 +61,6 @@ public class LeaseDocumentCutter {
         this.clauseMapper = clauseMapper;
         this.itemMapper = itemMapper;
         this.chunkMapper = chunkMapper;
-        this.ruleMapper = ruleMapper;
         this.predicateMapper = predicateMapper;
         this.lexiconRegistry = lexiconRegistry;
         this.parseService = parseService;
@@ -121,9 +116,8 @@ public class LeaseDocumentCutter {
 
         int items = writeItems(policyId, ops, byKey, roleByKey, clauses);
         int chunks = writeChunks(policyId, ops, parsed.nodes(), byKey, roleByKey, clauses);
-        int rules = writeRules(policy, semantic, byKey, clauses);
         writePredicates(policyId, semantic);
-        return new CutSummary(policyId, profile, parsed.nodes().size(), items, chunks, rules);
+        return new CutSummary(policyId, profile, parsed.nodes().size(), items, chunks);
     }
 
     private int writeItems(Long policyId, List<ClauseProjectionPlanner.Op> ops, Map<String, DocumentNode> byKey,
@@ -281,64 +275,6 @@ public class LeaseDocumentCutter {
         return written;
     }
 
-    private int writeRules(Policy policy, SemanticResult semantic, Map<String, DocumentNode> byKey,
-                           Map<Long, Clause> clauses) {
-        int written = 0;
-        for (RuleCandidate candidate : semantic.rules()) {
-            if (!RuleCandidate.FACT.equals(candidate.kind()) || candidate.field() == null) {
-                continue;
-            }
-            DocumentNode node = byKey.get(candidate.nodeKey());
-            if (node == null) {
-                continue;
-            }
-            Clause clause = clauses.get(node.clauseId());
-            String dedupe = "norm:" + policy.getId() + ":" + candidate.code() + ":" + candidate.nodeKey();
-            Rule rule = ruleMapper.selectOne(new LambdaQueryWrapper<Rule>()
-                    .eq(Rule::getDedupeKey, dedupe)
-                    .last("LIMIT 1"));
-            boolean created = rule == null;
-            if (created) {
-                rule = new Rule();
-                rule.setCode(ruleCode(policy.getId(), candidate.code(), candidate.nodeKey()));
-                rule.setStatus("draft");
-                rule.setEnabled(false);
-                rule.setVersion(1L);
-                rule.setCreatedAt(LocalDateTime.now());
-            }
-            if ("published".equals(rule.getStatus())) {
-                continue;
-            }
-            rule.setName(trim(candidate.name() == null ? candidate.code() : candidate.name(), 255));
-            rule.setSeverity(candidate.severity() == null || candidate.severity().isBlank()
-                    ? severity(candidate) : candidate.severity());
-            List<RuleDsl.Term> terms = candidate.terms() == null || candidate.terms().isEmpty()
-                    ? List.of(new RuleDsl.Term(candidate.field(), candidate.op(), candidate.value()))
-                    : candidate.terms();
-            rule.setDsl(RuleDsl.json(json, terms));
-            rule.setClauseRef(clause == null ? null : trim(clause.getClauseNo(), 64));
-            rule.setClauseId(node.clauseId());
-            rule.setScenario(config.scenarioFor(policy));
-            rule.setRuleKind("FACT");
-            rule.setDedupeKey(dedupe);
-            rule.setUpdatedAt(LocalDateTime.now());
-            ClauseItem item = itemMapper.selectOne(new LambdaQueryWrapper<ClauseItem>()
-                    .eq(ClauseItem::getClauseId, node.clauseId())
-                    .eq(ClauseItem::getItemKey, node.nodeKey())
-                    .last("LIMIT 1"));
-            if (item != null) {
-                rule.setItemId(item.getId());
-            }
-            if (created) {
-                ruleMapper.insert(rule);
-            } else {
-                ruleMapper.updateById(rule);
-            }
-            written++;
-        }
-        return written;
-    }
-
     private void writePredicates(Long policyId, SemanticResult semantic) {
         if (lexiconRegistry.lexicon().getPredicateBindings() == null) {
             return;
@@ -373,19 +309,6 @@ public class LeaseDocumentCutter {
         }
     }
 
-    private static String severity(RuleCandidate candidate) {
-        if ("property_status".equals(candidate.field()) || "gt".equals(candidate.op())) {
-            return "红";
-        }
-        return "黄";
-    }
-
-    static String ruleCode(long policyId, String pattern, String nodeKey) {
-        String hex = Hashes.sha256(pattern + "|" + nodeKey);
-        String code = "N" + policyId + (hex == null ? "0" : hex.substring(0, 8));
-        return code.length() <= 32 ? code : code.substring(0, 32);
-    }
-
     private static String trim(String text, int max) {
         if (text == null) {
             return "";
@@ -394,6 +317,6 @@ public class LeaseDocumentCutter {
         return cleaned.length() <= max ? cleaned : cleaned.substring(0, max);
     }
 
-    public record CutSummary(long policyId, String profile, int nodes, int items, int chunks, int draftRules) {
+    public record CutSummary(long policyId, String profile, int nodes, int items, int chunks) {
     }
 }

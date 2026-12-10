@@ -307,15 +307,6 @@ function coverageFor(item) {
   const no = normNo(item.itemNo)
   return (coverage.value?.rows || []).find(row => row.clause_id === item.clauseId && normNo(row.item_no) === no) || null
 }
-function dslCanon(dsl) {
-  try {
-    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
-    if (!Array.isArray(conds)) return String(dsl || '')
-    return conds.map(c => `${c.field}|${c.op}|${JSON.stringify(c.value)}`).sort().join('\n')
-  } catch {
-    return String(dsl || '')
-  }
-}
 function parseMissingFields(raw) {
   if (!raw) return []
   try {
@@ -327,14 +318,7 @@ function parseMissingFields(raw) {
 }
 function reviewFromItem(item) {
   const cov = coverageFor(item)
-  const publishedCanons = new Set((rules.value || [])
-    .filter(rule => rule.status === 'published' && rule.enabled)
-    .map(rule => dslCanon(rule.dsl)))
-  const linked = []
-  for (const rule of rulesByItem.value.get(item.id) || []) {
-    if (rule.status !== 'published' && publishedCanons.has(dslCanon(rule.dsl))) continue
-    linked.push(rule)
-  }
+  const linked = rulesByItem.value.get(item.id) || []
   let relation = ''
   for (const review of reviews.value || []) {
     if (review.decisionType !== 'add_basis' || review.itemId !== item.id) continue
@@ -388,17 +372,11 @@ const reviewRows = computed(() => reviewSource.value.filter(row => {
   return true
 }))
 const looseRules = computed(() => {
-  const publishedCanons = new Set((rules.value || [])
-    .filter(rule => rule.status === 'published' && rule.enabled)
-    .map(rule => dslCanon(rule.dsl)))
   const attached = new Set()
   for (const row of reviewSource.value) {
     for (const rule of row.linked) attached.add(rule.id)
   }
-  return (rules.value || []).filter(rule => {
-    if (rule.id == null || attached.has(rule.id)) return false
-    return !(rule.status !== 'published' && publishedCanons.has(dslCanon(rule.dsl)))
-  })
+  return (rules.value || []).filter(rule => rule.id != null && !attached.has(rule.id))
 })
 const REASON_LABEL = {
   definitional: '定义性', procedure: '程序性', aggregate: '需聚合',

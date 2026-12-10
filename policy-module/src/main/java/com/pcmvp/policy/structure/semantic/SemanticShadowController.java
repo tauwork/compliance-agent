@@ -61,7 +61,7 @@ public class SemanticShadowController {
         }
     }
 
-    /** 按 document-cut.yml 重切租赁政策的 chunk、条款项和草稿规则。 */
+    /** 按 document-cut.yml 重切租赁政策的 chunk 和条款项。规则只由拆解管线生成。 */
     @PostMapping("/structure/cut")
     public List<LeaseDocumentCutter.CutSummary> cutAll() {
         requireEnabled();
