@@ -79,6 +79,25 @@ class LeaseSemanticAnalyzerTest {
     }
 
     @Test
+    void unresolvedReasonCitesDocumentMetaSignal() {
+        SemanticResult result = analyzer.analyze(List.of(node(19, "n", null, DocumentNode.PARAGRAPH,
+                "本指导意见自印发之日起施行。")));
+        RoleAssignment role = result.roles().get(0);
+        assertEquals(LeaseSemanticAnalyzer.UNRESOLVED, role.role());
+        assertTrue(role.reason().contains("施行"), "识别依据应引用命中的公文信号词: " + role.reason());
+        assertFalse(role.reason().equals("无角色信号，不默认成义务"), "不应退回固定模板句");
+    }
+
+    @Test
+    void unresolvedReasonQuotesOriginalTextWhenNoSignal() {
+        SemanticResult result = analyzer.analyze(List.of(node(19, "n", null, DocumentNode.PARAGRAPH,
+                "具体表格样式见文末所附的填写说明供经办人对照，模板填写请参照附件。")));
+        RoleAssignment role = result.roles().get(0);
+        assertEquals(LeaseSemanticAnalyzer.UNRESOLVED, role.role());
+        assertTrue(role.reason().contains("具体表格样式"), "无信号时识别依据应引用原文开头: " + role.reason());
+    }
+
+    @Test
     void handGoldMeetsPhase2SampleGate() throws Exception {
         Path path = Path.of("docs/phase2/gold/annotations-role.jsonl");
         if (!Files.exists(path)) {

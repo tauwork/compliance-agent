@@ -3,6 +3,7 @@ package com.pcmvp.policy.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ClauseItem;
+import com.pcmvp.policy.structure.semantic.SemanticLexicon;
 import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -280,7 +281,68 @@ public class RuleCoverageService {
         if (byText != null) {
             return byText;
         }
-        return new GapInfo("manual", "未生成可判定规则，需人工核查", List.of(), null);
+        return new GapInfo("manual", manualDetail(item == null ? null : item.getItemText()), List.of(), null);
+    }
+
+    /**
+     * manual 兜底理由按原文生成：先看规范情态词命中，再看公文信号，最后引用原文开头；
+     * 固定模板句只留给原文空白的情况。语义词表缺失时降级为引用原文。
+     */
+    String manualDetail(String text) {
+        String t = compact(text);
+        if (t.isEmpty()) {
+            return "未生成可判定规则，需人工核查";
+        }
+        List<String> modal = phraseHits(t, modalPhrases());
+        if (!modal.isEmpty()) {
+            return "未生成规则：原文命中规范用语「" + String.join("」「", modal)
+                    + "」，但没有可映射的判定字段，需人工确认可判定条件";
+        }
+        List<String> meta = phraseHits(t, metaPhrases());
+        if (!meta.isEmpty()) {
+            return "未生成规则：文件自身说明（命中「" + String.join("」「", meta)
+                    + "」），不含规范情态词，不构成可判定条件";
+        }
+        return "未生成规则：原文「" + preview(t) + "」未含应当/不得/可以等规范情态词，需人工确认可判定条件";
+    }
+
+    private List<String> metaPhrases() {
+        return lexiconRegistry == null ? List.of() : lexiconRegistry.lexicon().getDocumentMetaPhrases();
+    }
+
+    private List<String> modalPhrases() {
+        if (lexiconRegistry == null) {
+            return List.of();
+        }
+        SemanticLexicon lexicon = lexiconRegistry.lexicon();
+        List<String> all = new ArrayList<>();
+        if (lexicon.getViolationPhrases() != null) {
+            all.addAll(lexicon.getViolationPhrases());
+        }
+        if (lexicon.getObligationPhrases() != null) {
+            all.addAll(lexicon.getObligationPhrases());
+        }
+        if (lexicon.getPermissionPhrases() != null) {
+            all.addAll(lexicon.getPermissionPhrases());
+        }
+        return all;
+    }
+
+    private static List<String> phraseHits(String compact, List<String> phrases) {
+        List<String> out = new ArrayList<>();
+        if (phrases == null) {
+            return out;
+        }
+        for (String phrase : phrases) {
+            if (phrase != null && !phrase.isEmpty() && compact.contains(phrase) && !out.contains(phrase)) {
+                out.add(phrase);
+            }
+        }
+        return out;
+    }
+
+    private static String preview(String compact) {
+        return compact.length() > 24 ? compact.substring(0, 24) + "…" : compact;
     }
 
     private GapInfo classifyItem(ClauseItem item) {

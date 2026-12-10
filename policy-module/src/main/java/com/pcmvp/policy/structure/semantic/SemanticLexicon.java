@@ -25,6 +25,7 @@ public class SemanticLexicon {
     private List<String> introPhrases = new ArrayList<>();
     private String introEndChars = "：:";
     private List<String> subjectPhrases = new ArrayList<>();
+    private List<String> documentMetaPhrases = new ArrayList<>();
     private List<DocumentKind> documentKinds = new ArrayList<>();
     private List<DslCompanionRule> dslCompanionRules = new ArrayList<>();
 
@@ -187,6 +188,15 @@ public class SemanticLexicon {
 
     public List<String> getSubjectPhrases() {
         return subjectPhrases;
+    }
+
+    /** 文件自身说明类用语，只用于理由文案生成，不参与角色与处置判定。 */
+    public List<String> getDocumentMetaPhrases() {
+        return documentMetaPhrases;
+    }
+
+    public void setDocumentMetaPhrases(List<String> documentMetaPhrases) {
+        this.documentMetaPhrases = documentMetaPhrases == null ? new ArrayList<>() : documentMetaPhrases;
     }
 
     public void setSubjectPhrases(List<String> subjectPhrases) {

@@ -1,19 +1,22 @@
 package com.pcmvp.policy.service;
 
 import com.pcmvp.policy.service.RuleCoverageService.GapInfo;
+import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 未生成归因的原文模式识别：引用其他条款、跨文档基线比较、禁止性内容、缺字段。
- * 只依赖原文用语模式，不依赖数据库和语义词典。
+ * 只依赖原文用语模式，不依赖数据库。
  */
 class RuleCoverageClassifyTest {
 
-    private final RuleCoverageService service = new RuleCoverageService(null, null, null);
+    private final RuleCoverageService service =
+            new RuleCoverageService(null, null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
 
     @Test
     void classifiesReferenceToOtherArticle() {
@@ -57,5 +60,23 @@ class RuleCoverageClassifyTest {
         assertNull(service.classifyByText("合同应当由双方签字盖章。"));
         assertNull(service.classifyByText(null));
         assertNull(service.classifyByText("   "));
+    }
+
+    @Test
+    void manualDetailCitesDocumentMetaSignal() {
+        String detail = service.manualDetail("本指导意见自印发之日起施行。");
+        assertTrue(detail.contains("施行"), "理由应引用命中的公文信号词: " + detail);
+        assertFalse(detail.contains("未生成可判定规则，需人工核查"), "内容可解释时不应退回固定模板句");
+    }
+
+    @Test
+    void manualDetailQuotesOriginalTextWithoutModality() {
+        String detail = service.manualDetail("具体表格样式见文末所附的填写说明供经办人对照。");
+        assertTrue(detail.contains("具体表格样式"), "理由应引用原文开头: " + detail);
+    }
+
+    @Test
+    void manualDetailKeepsTemplateOnlyForBlankText() {
+        assertEquals("未生成可判定规则，需人工核查", service.manualDetail("   "));
     }
 }

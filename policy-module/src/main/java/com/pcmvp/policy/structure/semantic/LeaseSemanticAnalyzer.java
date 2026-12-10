@@ -121,7 +121,7 @@ public class LeaseSemanticAnalyzer {
             }
         } else {
             role = fallback(node.text());
-            reason = NARRATIVE.equals(role) ? "短标题，无规范情态" : "无角色信号，不默认成义务";
+            reason = unresolvedReason(node.text(), role);
         }
         roles.put(node.nodeKey(), role);
         inherited.put(node.nodeKey(), fromParent);
@@ -182,6 +182,43 @@ public class LeaseSemanticAnalyzer {
             return NARRATIVE;
         }
         return UNRESOLVED;
+    }
+
+    /**
+     * 兜底角色的识别依据按原文生成：引用命中的公文信号词，否则引用原文开头；
+     * 固定模板句只留给原文空白的情况。
+     */
+    private String unresolvedReason(String text, String role) {
+        String compact = compact(text);
+        if (compact.isEmpty()) {
+            return "原文为空，无法识别角色信号";
+        }
+        List<String> meta = phraseHits(compact, lexicon.getDocumentMetaPhrases());
+        if (!meta.isEmpty()) {
+            return "文件自身说明（命中「" + String.join("」「", meta) + "」），不含规范情态词";
+        }
+        String quote = preview(compact);
+        if (NARRATIVE.equals(role)) {
+            return "短标题「" + quote + "」，无规范情态词";
+        }
+        return "无规范情态词（应当/不得/可以），原文开头「" + quote + "」";
+    }
+
+    private static List<String> phraseHits(String compact, List<String> phrases) {
+        List<String> out = new ArrayList<>();
+        if (phrases == null) {
+            return out;
+        }
+        for (String phrase : phrases) {
+            if (phrase != null && !phrase.isEmpty() && compact.contains(phrase) && !out.contains(phrase)) {
+                out.add(phrase);
+            }
+        }
+        return out;
+    }
+
+    private static String preview(String compact) {
+        return compact.length() > 24 ? compact.substring(0, 24) + "…" : compact;
     }
 
     private List<NormRecord> normsFor(DocumentNode node, String role, Map<String, DocumentNode> byKey,
