@@ -365,10 +365,10 @@ const reviewSource = computed(() => {
   return (coverage.value?.rows || []).map(reviewFromCoverage)
 })
 const reviewRuleCount = computed(() => reviewSource.value.filter(row => row.linked.length).length)
-const reviewGapCount = computed(() => reviewSource.value.filter(row => !row.linked.length && !row.intro).length)
+const reviewGapCount = computed(() => reviewSource.value.filter(row => !row.linked.length).length)
 const reviewRows = computed(() => reviewSource.value.filter(row => {
   if (reviewFilter.value === 'rule') return row.linked.length > 0
-  if (reviewFilter.value === 'gap') return !row.linked.length && !row.intro
+  if (reviewFilter.value === 'gap') return !row.linked.length
   return true
 }))
 const looseRules = computed(() => {
