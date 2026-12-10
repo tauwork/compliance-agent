@@ -23,6 +23,7 @@ import com.pcmvp.policy.mapper.ControlPointMapper;
 import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.service.ClauseItemService;
+import com.pcmvp.policy.service.ClauseReferenceResolver;
 import com.pcmvp.policy.service.LegalReferenceService;
 import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.policy.service.RuleCoverageService;
@@ -83,6 +84,7 @@ public class DecomposeService {
     private final RuleCoverageService coverage;
     private final ClauseItemService clauseItems;
     private final LegalReferenceService legalRefs;
+    private final ClauseReferenceResolver referenceResolver;
     private final StructureProperties structureProps;
     private final JdbcTemplate jdbc;
     private final PolicyScenarioDetector scenarioDetector;
@@ -97,6 +99,7 @@ public class DecomposeService {
                             DeepSeekClient llm, HashChainService chain, AnchorService anchors, BlockCodec codec,
                             PolicyDocService policyDocService, RuleCoverageService coverage,
                             ClauseItemService clauseItems, LegalReferenceService legalRefs,
+                            ClauseReferenceResolver referenceResolver,
                             StructureProperties structureProps,
                             JdbcTemplate jdbc, PolicyScenarioDetector scenarioDetector,
                             RuleDecomposeGate ruleGate,
@@ -117,6 +120,7 @@ public class DecomposeService {
         this.coverage = coverage;
         this.clauseItems = clauseItems;
         this.legalRefs = legalRefs;
+        this.referenceResolver = referenceResolver;
         this.structureProps = structureProps;
         this.jdbc = jdbc;
         this.scenarioDetector = scenarioDetector;
@@ -670,6 +674,27 @@ public class DecomposeService {
                                            List<Clause> allClauses, List<ClauseItem> allItems,
                                            Map<Long, RuleCoverageService.GapInfo> gaps) {
         List<Rule> out = new ArrayList<>();
+        // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
+        // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
+        Map<Long, List<Clause>> refClausesByItem = new LinkedHashMap<>();
+        Set<Long> injectedRefIds = new LinkedHashSet<>();
+        List<Clause> injectedRefs = new ArrayList<>();
+        for (ClauseItem item : batch) {
+            List<Clause> targets = new ArrayList<>();
+            for (ClauseReferenceResolver.ClauseRefResolution res : referenceResolver.resolve(item.getItemText(), allClauses)) {
+                Clause target = res.target();
+                if (target == null || target.getId() == null || target.getId().equals(clause.getId())) {
+                    continue;
+                }
+                targets.add(target);
+                if (injectedRefIds.add(target.getId())) {
+                    injectedRefs.add(target);
+                }
+            }
+            if (!targets.isEmpty()) {
+                refClausesByItem.put(item.getId(), targets);
+            }
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("以下是").append(clause.getClauseNo()).append("的条款项，业务域 ").append(domain)
                 .append("，本批共 ").append(batch.size()).append(" 项。\n");
@@ -721,6 +746,17 @@ public class DecomposeService {
             }
             sb.append(" role=").append(item.getRole()).append("\n")
                     .append(item.getItemText()).append("\n");
+        }
+        if (!injectedRefs.isEmpty()) {
+            sb.append("被引条款原文（引用型条款项判定时必须把被引条款的条件并入该项的判定；")
+                    .append("其 evidenceQuote 可以逐字摘自被引条款原文）：\n");
+            for (Clause ref : injectedRefs) {
+                sb.append("[被引] ").append(ref.getClauseNo());
+                if (ref.getTitle() != null && !ref.getTitle().isBlank()) {
+                    sb.append("（").append(ref.getTitle()).append("）");
+                }
+                sb.append("：").append(truncate(ref.getContent(), 600)).append("\n");
+            }
         }
         String resp = llm.chat("decompose",
                 "你是规则引擎专家，输出严格 JSON，不要 markdown。", sb.toString());
@@ -774,13 +810,14 @@ public class DecomposeService {
                     continue;
                 }
             }
-            item = resolveGroundedItem(p, item, clause, quote, n, allItems, gaps);
+            item = resolveGroundedItem(p, item, clause, quote, n, allItems,
+                    refClausesByItem.getOrDefault(item.getId(), List.of()), gaps);
             if (item == null) continue;
             String reject = dslRejectReason(dsl, domain, ruleName, clause);
             if (reject != null) {
                 log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
                         p.getId(), clause.getClauseNo(), item.getItemNo(), reject);
-                RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText());
+                RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
                 if (gap == null) {
                     gap = RuleCoverageService.GapInfo.invalidDsl(
                             "生成的条件被校验拦截：" + reject, dsl.toString());
@@ -815,7 +852,7 @@ public class DecomposeService {
             out.add(r);
         }
         if (!root.isArray()) {
-            recordMissingFacts(p, domain, clause, batch, root.path("needs"), out, gaps);
+            recordMissingFacts(p, domain, clause, batch, root.path("needs"), out, gaps, refClausesByItem);
         }
         return out;
     }
@@ -836,7 +873,8 @@ public class DecomposeService {
      * 只保留能对应到输入条款项、且依据能在该项原文中找到的说明；已有规则草稿的项不记。
      */
     private void recordMissingFacts(Policy p, String domain, Clause clause, List<ClauseItem> batch, JsonNode needs,
-                                    List<Rule> drafts, Map<Long, RuleCoverageService.GapInfo> gaps) {
+                                    List<Rule> drafts, Map<Long, RuleCoverageService.GapInfo> gaps,
+                                    Map<Long, List<Clause>> refClausesByItem) {
         if (needs == null || !needs.isArray()) {
             return;
         }
@@ -856,9 +894,13 @@ public class DecomposeService {
                     || ClauseItem.CONDITION.equals(role);
             String fact = cleanFact(n.path("neededFact").asText(""));
             String quote = normalizeForMatch(n.path("evidenceQuote").asText(""));
+            String refGround = refClausesByItem.getOrDefault(item.getId(), List.of()).stream()
+                    .map(rc -> normalizeForMatch(rc.getContent()))
+                    .reduce("", String::concat);
             boolean grounded = !quote.isBlank()
                     && (normalizeForMatch(item.getItemText()).contains(quote)
-                    || normalizeForMatch(clause.getContent()).contains(quote));
+                    || normalizeForMatch(clause.getContent()).contains(quote)
+                    || refGround.contains(quote));
             if (drafted.contains(item.getId()) || !grounded) {
                 log.info("llm need dropped policyId={} clause={} item={} role={} grounded={}",
                         p.getId(), clause.getClauseNo(), item.getItemKey(), role, grounded);
@@ -991,6 +1033,7 @@ public class DecomposeService {
 
     private ClauseItem resolveGroundedItem(Policy p, ClauseItem item, Clause clause, String quote,
                                             JsonNode n, List<ClauseItem> allItems,
+                                            List<Clause> refClauses,
                                             Map<Long, RuleCoverageService.GapInfo> gaps) {
         String nq = normalizeForMatch(quote);
         if (nq.isBlank()) {
@@ -1001,6 +1044,12 @@ public class DecomposeService {
         if (normalizeForMatch(item.getItemText()).contains(nq)
                 || normalizeForMatch(clause.getContent()).contains(nq)) {
             return item;
+        }
+        // 引用型条款项：依据允许落在被引条款原文里（引用解析已把被引原文并入上下文）
+        for (Clause ref : refClauses) {
+            if (normalizeForMatch(ref.getContent()).contains(nq)) {
+                return item;
+            }
         }
         List<ClauseItem> hits = allItems.stream()
                 .filter(x -> item.getClauseId().equals(x.getClauseId()))

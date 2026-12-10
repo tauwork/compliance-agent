@@ -29,6 +29,15 @@ public class SemanticLexicon {
     private List<DocumentKind> documentKinds = new ArrayList<>();
     private List<DslCompanionRule> dslCompanionRules = new ArrayList<>();
     private List<DslGroundRule> dslGroundRules = new ArrayList<>();
+    private ClauseReferenceLexicon clauseReference = new ClauseReferenceLexicon();
+
+    public ClauseReferenceLexicon getClauseReference() {
+        return clauseReference;
+    }
+
+    public void setClauseReference(ClauseReferenceLexicon clauseReference) {
+        this.clauseReference = clauseReference == null ? new ClauseReferenceLexicon() : clauseReference;
+    }
 
     public List<DocumentKind> getDocumentKinds() {
         return documentKinds;

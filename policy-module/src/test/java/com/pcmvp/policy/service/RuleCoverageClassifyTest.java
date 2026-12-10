@@ -1,8 +1,11 @@
 package com.pcmvp.policy.service;
 
+import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.service.RuleCoverageService.GapInfo;
 import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,14 +18,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RuleCoverageClassifyTest {
 
-    private final RuleCoverageService service =
-            new RuleCoverageService(null, null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
+    private final SemanticLexiconRegistry registry =
+            new SemanticLexiconRegistry("classpath:semantic-roles.yml");
+    private final ClauseReferenceResolver resolver = new ClauseReferenceResolver(registry);
+    private final RuleCoverageService service = new RuleCoverageService(null, null, registry, resolver);
+
+    private static Clause clause(String no, String content) {
+        Clause c = new Clause();
+        c.setClauseNo(no);
+        c.setContent(content);
+        return c;
+    }
 
     @Test
     void classifiesReferenceToOtherArticle() {
         GapInfo gap = service.classifyByText("续租价格应当按照本指引第八条规定的方式确定。");
         assertEquals("missing_reference", gap.reasonCode());
         assertTrue(gap.detail().contains("第八条"));
+    }
+
+    @Test
+    void resolvedReferenceIsNotDeadEnd() {
+        GapInfo gap = service.classifyByText("租赁合同应当按照本指引第二十二条进行报送、存档。",
+                List.of(clause("第二十二条", "租赁合同应当报送街道监管机构并存档。")));
+        assertNull(gap, "引用可解析时不再归 missing_reference，原文也没有其他模式，交给调用方按 manual 处理");
+    }
+
+    @Test
+    void resolvedReferenceFallsThroughToBaselinePattern() {
+        GapInfo gap = service.classifyByText("按照本指引第八条执行时，不得超出原租赁合同约定的出租面积。",
+                List.of(clause("第八条", "执行方式。")));
+        assertEquals("cross_document_compare", gap.reasonCode(),
+                "引用解析成功后按剩余的真实模式归因");
+    }
+
+    @Test
+    void danglingReferenceKeepsMissingReferenceAndNamesTarget() {
+        GapInfo gap = service.classifyByText("不属于本指引第十六条规定情形的，不得直接采用单一来源谈判。",
+                List.of(clause("第八条", "其他条款。")));
+        assertEquals("missing_reference", gap.reasonCode());
+        assertTrue(gap.detail().contains("第十六条"), "悬空引用应点名缺失的目标条号");
     }
 
     @Test

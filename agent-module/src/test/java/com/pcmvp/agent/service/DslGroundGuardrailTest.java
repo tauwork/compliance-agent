@@ -19,7 +19,7 @@ class DslGroundGuardrailTest {
     private final DecomposeService service = new DecomposeService(
             null, null, null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null,
-            new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
+            null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
 
     /** p18 二、（四）3 合同变更转租：转租行为条款，没有约定/明确类用语。 */
     private static final String P18_CLAUSE =

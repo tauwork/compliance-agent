@@ -18,7 +18,7 @@ class DslCompanionGuardrailTest {
     private final DecomposeService service = new DecomposeService(
             null, null, null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null,
-            new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
+            null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
 
     /** p18 二、租赁方案：只声明了"不超10年"，没有市政府批准要求。 */
     private static final String P18_CLAUSE = "对外租赁物业必须制定物业租赁方案。物业租赁方案应包括："

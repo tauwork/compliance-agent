@@ -37,8 +37,8 @@ public class RuleCoverageService {
     private static final String SCOPE = "SCOPE";
     private static final String NARRATIVE = "NARRATIVE";
 
-    /** 引用其他条款的模式：本指引/本办法/按照…第X条。命中的项需要内部引用解析才能判定。 */
-    private static final Pattern REFERENCE_PATTERN =
+    /** 引用其他条款的兜底模式：词表（semantic-roles.yml clauseReference）未配置或注册器缺失时使用。 */
+    private static final Pattern DEFAULT_REFERENCE_PATTERN =
             Pattern.compile("[本该原此]{0,2}[指引办法细则规章]{0,3}第[一二三四五六七八九十百零〇两\\d０-９]+条");
 
     /** 原合同基线字段建议：原文量词关键词 → 缺失的基线字段名。 */
@@ -104,11 +104,14 @@ public class RuleCoverageService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper om;
     private final SemanticLexiconRegistry lexiconRegistry;
+    private final ClauseReferenceResolver referenceResolver;
 
-    public RuleCoverageService(JdbcTemplate jdbc, ObjectMapper om, SemanticLexiconRegistry lexiconRegistry) {
+    public RuleCoverageService(JdbcTemplate jdbc, ObjectMapper om, SemanticLexiconRegistry lexiconRegistry,
+                               ClauseReferenceResolver referenceResolver) {
         this.jdbc = jdbc;
         this.om = om;
         this.lexiconRegistry = lexiconRegistry;
+        this.referenceResolver = referenceResolver;
     }
 
     /** 重新拆解前清空该政策的台账（人工处置结论也一并重置，避免指向已失效条款）。 */
@@ -181,7 +184,7 @@ public class RuleCoverageService {
                 continue;
             }
             if (gapInfo == null) {
-                gapInfo = gapFor(disposition, item);
+                gapInfo = gapFor(disposition, item, clauses);
             } else if (!"NOT_APPLICABLE".equals(disposition) && !"MANUAL".equals(disposition)
                     && !"GATE".equals(disposition)) {
                 disposition = "CHECKLIST";
@@ -255,7 +258,7 @@ public class RuleCoverageService {
         return phrases != null && containsAny(text, phrases.toArray(new String[0]));
     }
 
-    private GapInfo gapFor(String disposition, ClauseItem item) {
+    private GapInfo gapFor(String disposition, ClauseItem item, List<Clause> policyClauses) {
         String no = item == null || item.getItemNo() == null ? "" : item.getItemNo().replaceAll("\\s+", "");
         String role = item == null || item.getRole() == null ? "" : item.getRole();
         if ("NOT_APPLICABLE".equals(disposition)) {
@@ -277,7 +280,7 @@ public class RuleCoverageService {
         if (ClauseItem.OPEN_LIST.equals(role)) {
             return new GapInfo("open_list", "开放列举（包括但不限于/其他），无法穷尽，转人工核查", List.of(), null);
         }
-        GapInfo byText = classifyByText(item == null ? null : item.getItemText());
+        GapInfo byText = classifyByText(item == null ? null : item.getItemText(), policyClauses);
         if (byText != null) {
             return byText;
         }
@@ -452,8 +455,16 @@ public class RuleCoverageService {
     /**
      * 按原文用语给"未生成"一个可行动的归因：引用其他条款、跨文档基线比较、禁止性内容、缺字段。
      * 只看用语模式，不按政策或条号区分；返回 null 表示没有可识别的模式。
+     *
+     * <p>引用型归因走引用解析：解析成功的引用不算死胡同（失败原因另有其因），
+     * 只有悬空引用（被引条号在本文档中不存在）才保留 missing_reference。
+     * 无政策条款上下文时保持旧口径：命中引用模式即归 missing_reference。
      */
     public GapInfo classifyByText(String text) {
+        return classifyByText(text, null);
+    }
+
+    public GapInfo classifyByText(String text, List<Clause> policyClauses) {
         String t = compact(text);
         if (t.isEmpty()) {
             return null;
@@ -461,10 +472,26 @@ public class RuleCoverageService {
         List<String> causes = new ArrayList<>();
         List<String> fields = new ArrayList<>();
         String code = null;
-        Matcher m = REFERENCE_PATTERN.matcher(t);
-        if (m.find()) {
+        Matcher m = referencePattern().matcher(t);
+        boolean refHit = m.find();
+        List<ClauseReferenceResolver.ClauseRefResolution> refs = List.of();
+        if (refHit && referenceResolver != null && policyClauses != null) {
+            refs = referenceResolver.resolve(text, policyClauses);
+        }
+        if (refHit && refs.isEmpty()) {
             code = "missing_reference";
             causes.add("引用型约束：要求按照「" + m.group() + "」执行，需解析被引条款并复用其规则组合判定");
+        } else if (refHit) {
+            List<String> dangling = refs.stream()
+                    .filter(r -> r.target() == null)
+                    .map(ClauseReferenceResolver.ClauseRefResolution::targetNo)
+                    .toList();
+            if (!dangling.isEmpty()) {
+                code = "missing_reference";
+                causes.add("引用型约束：引用目标「" + String.join("」「", dangling)
+                        + "」在本文档中不存在（外部引用或体例不一致），需人工确认判定来源");
+            }
+            // 引用全部可解析：被引条款原文已并入生成上下文，失败原因另有其因，不归 missing_reference
         }
         if (containsAny(t, ORIGINAL_BASELINE_WORDS)) {
             if (code == null) {
@@ -494,6 +521,14 @@ public class RuleCoverageService {
                     "缺少可判定字段 " + String.join("、", hinted) + "，需补字段与抽取器或人工建规则", hinted, null);
         }
         return new GapInfo(code, String.join("；", causes), dedupe(fields), null);
+    }
+
+    /** 引用片段识别模式：优先词表配置（semantic-roles.yml clauseReference），缺省回落内置默认。 */
+    private Pattern referencePattern() {
+        if (lexiconRegistry == null) {
+            return DEFAULT_REFERENCE_PATTERN;
+        }
+        return lexiconRegistry.lexicon().getClauseReference().full();
     }
 
     private List<String> baselineFields(String text) {
