@@ -29,6 +29,9 @@ public class RulePredicate {
 
     private String valueType;
 
+    /** 例外集合对应的派生判定字段，规则 DSL 引用该字段即视为引用该例外。 */
+    private String derivedField;
+
     private String branches;
 
     private Boolean enabled;

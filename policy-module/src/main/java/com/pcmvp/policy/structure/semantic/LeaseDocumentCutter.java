@@ -113,15 +113,23 @@ public class LeaseDocumentCutter {
                 .eq(Clause::getStatus, "active"))) {
             clauses.put(clause.getId(), clause);
         }
+        // PERMISSION 项与其例外谓词的绑定：与 writePredicates 同一 binding 匹配结果，供覆盖层对账例外引用。
+        Map<String, String> predicateCodeByKey = new LinkedHashMap<>();
+        for (RuleCandidate candidate : semantic.rules()) {
+            if (RuleCandidate.PREDICATE.equals(candidate.kind()) && candidate.predicateCode() != null) {
+                predicateCodeByKey.putIfAbsent(candidate.nodeKey(), candidate.predicateCode());
+            }
+        }
 
-        int items = writeItems(policyId, ops, byKey, roleByKey, clauses);
+        int items = writeItems(policyId, ops, byKey, roleByKey, clauses, predicateCodeByKey);
         int chunks = writeChunks(policyId, ops, parsed.nodes(), byKey, roleByKey, clauses);
         writePredicates(policyId, semantic);
         return new CutSummary(policyId, profile, parsed.nodes().size(), items, chunks);
     }
 
     private int writeItems(Long policyId, List<ClauseProjectionPlanner.Op> ops, Map<String, DocumentNode> byKey,
-                           Map<String, RoleAssignment> roles, Map<Long, Clause> clauses) {
+                           Map<String, RoleAssignment> roles, Map<Long, Clause> clauses,
+                           Map<String, String> predicateCodeByKey) {
         List<ClauseItem> existing = itemMapper.selectList(new LambdaQueryWrapper<ClauseItem>()
                 .eq(ClauseItem::getPolicyId, policyId));
         Map<String, ClauseItem> byItemKey = new LinkedHashMap<>();
@@ -164,10 +172,18 @@ public class LeaseDocumentCutter {
             item.setCharEnd(node.charEnd());
             item.setContentHash(Hashes.sha256(node.text()));
             item.setStatus("active");
+            String predicateCode = predicateCodeByKey.get(node.nodeKey());
+            item.setPredicateCode(predicateCode);
             if (created) {
                 itemMapper.insert(item);
             } else {
                 itemMapper.updateById(item);
+                // updateById 跳过 null 字段：绑定解除时显式清空，避免残留旧谓词。
+                if (predicateCode == null) {
+                    itemMapper.update(null, new LambdaUpdateWrapper<ClauseItem>()
+                            .eq(ClauseItem::getId, item.getId())
+                            .set(ClauseItem::getPredicateCode, null));
+                }
             }
             ids.put(node.nodeKey(), item.getId());
             written++;
@@ -287,25 +303,38 @@ public class LeaseDocumentCutter {
                     .filter(item -> candidate.predicateCode().equals(item.getCode()))
                     .findFirst()
                     .orElse(null);
-            if (binding == null || binding.getBranches() == null || binding.getBranches().isBlank()) {
+            if (binding == null) {
                 continue;
             }
+            boolean hasBranches = binding.getBranches() != null && !binding.getBranches().isBlank();
+            boolean hasDerivedField = binding.getDerivedField() != null && !binding.getDerivedField().isBlank();
+            if (!hasBranches && !hasDerivedField) {
+                continue;
+            }
+            // 谓词定义按 code 全局唯一（词表是单一来源），不能被已有行（含迁移种子行）挡住更新。
             RulePredicate existing = predicateMapper.selectOne(new LambdaQueryWrapper<RulePredicate>()
                     .eq(RulePredicate::getCode, binding.getCode())
                     .last("LIMIT 1"));
-            if (existing != null) {
-                continue;
+            if (existing == null) {
+                if (!hasBranches) {
+                    continue;
+                }
+                RulePredicate row = new RulePredicate();
+                row.setPolicyId(policyId);
+                row.setCode(binding.getCode());
+                row.setName(binding.getName() == null ? binding.getCode() : binding.getName());
+                row.setArticleNo(binding.getArticleNo());
+                row.setValueType(binding.getValueType() == null ? "ENUM" : binding.getValueType());
+                row.setDerivedField(binding.getDerivedField());
+                row.setBranches(binding.getBranches());
+                row.setEnabled(true);
+                row.setCreatedAt(LocalDateTime.now());
+                predicateMapper.insert(row);
+            } else if (hasDerivedField
+                    && (existing.getDerivedField() == null || existing.getDerivedField().isBlank())) {
+                existing.setDerivedField(binding.getDerivedField());
+                predicateMapper.updateById(existing);
             }
-            RulePredicate row = new RulePredicate();
-            row.setPolicyId(policyId);
-            row.setCode(binding.getCode());
-            row.setName(binding.getName() == null ? binding.getCode() : binding.getName());
-            row.setArticleNo(binding.getArticleNo());
-            row.setValueType(binding.getValueType() == null ? "ENUM" : binding.getValueType());
-            row.setBranches(binding.getBranches());
-            row.setEnabled(true);
-            row.setCreatedAt(LocalDateTime.now());
-            predicateMapper.insert(row);
         }
     }
 

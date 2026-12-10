@@ -193,6 +193,7 @@ rulePatterns:
 predicateBindings:
   - textContains: 非公开
     code: NONPUBLIC_LAWFUL
+    derivedField: nonpublic_lawfulness
   - textContains: 协议租赁
     code: DIRECT_AGREEMENT_LAWFUL
     name: 协议租赁合法情形

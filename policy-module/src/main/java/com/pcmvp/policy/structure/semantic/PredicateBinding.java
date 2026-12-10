@@ -10,6 +10,9 @@ public class PredicateBinding {
     private String valueType;
     private String branches;
 
+    /** 例外集合对应的派生判定字段（如 nonpublic_lawfulness），规则 DSL 引用该字段即视为引用该例外。 */
+    private String derivedField;
+
     public String getTextContains() {
         return textContains;
     }
@@ -56,5 +59,13 @@ public class PredicateBinding {
 
     public void setBranches(String branches) {
         this.branches = branches;
+    }
+
+    public String getDerivedField() {
+        return derivedField;
+    }
+
+    public void setDerivedField(String derivedField) {
+        this.derivedField = derivedField;
     }
 }

@@ -48,6 +48,9 @@ public class ClauseItem {
 
     private String roleReason;
 
+    /** PERMISSION 项所属例外谓词代号（如 NONPUBLIC_LAWFUL），非例外项为空。 */
+    private String predicateCode;
+
     private Integer pageNo;
 
     private Integer charStart;

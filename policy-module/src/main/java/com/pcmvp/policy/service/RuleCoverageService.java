@@ -1,8 +1,10 @@
 package com.pcmvp.policy.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ClauseItem;
+import com.pcmvp.policy.structure.semantic.PredicateBinding;
 import com.pcmvp.policy.structure.semantic.SemanticLexicon;
 import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.slf4j.Logger;
@@ -531,8 +533,7 @@ public class RuleCoverageService {
         return lexiconRegistry.lexicon().getClauseReference().full();
     }
 
-    private List<String> baselineFields(String text) {
-        List<String> out = new ArrayList<>();
+    private List<String> baselineFields(String text) {        List<String> out = new ArrayList<>();
         for (Map.Entry<String, String> e : BASELINE_FIELD_HINTS.entrySet()) {
             if (text.contains(e.getKey()) && !out.contains(e.getValue())) {
                 out.add(e.getValue());
@@ -586,6 +587,134 @@ public class RuleCoverageService {
         return out;
     }
 
+    /** 例外覆盖索引：谓词 code → 派生判定字段 / 引用它的规则列表。 */
+    private record ExceptionIndex(Map<String, String> derivedByCode, Map<String, List<String>> refsByCode) {
+    }
+
+    /**
+     * 例外覆盖对账的真值来源：rule_predicate（例外集合 + 判定字段）与规则 DSL 的引用关系。
+     * 规则范围与挂接对账同口径（active 条款命中 + D-{policyId}- 编码前缀），不过滤规则状态。
+     */
+    private ExceptionIndex exceptionIndex(Long policyId) {
+        Map<String, String> derived = new LinkedHashMap<>();
+        Map<String, List<String>> refs = new LinkedHashMap<>();
+        for (Map<String, Object> p : jdbc.queryForList(
+                "SELECT code, derived_field FROM rule_predicate WHERE enabled = true")) {
+            String code = String.valueOf(p.get("code"));
+            Object field = p.get("derived_field");
+            derived.put(code, field == null ? "" : String.valueOf(field));
+            refs.put(code, new ArrayList<>());
+        }
+        if (refs.isEmpty()) {
+            return new ExceptionIndex(derived, refs);
+        }
+        List<Long> clauseIds = jdbc.queryForList(
+                "SELECT id FROM clause WHERE policy_id = ? AND status = 'active'", Long.class, policyId);
+        List<Map<String, Object>> rules;
+        if (clauseIds.isEmpty()) {
+            rules = jdbc.queryForList("SELECT code, name, dsl FROM rule WHERE code LIKE ?",
+                    "D-" + policyId + "-%");
+        } else {
+            String ids = clauseIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+            rules = jdbc.queryForList("SELECT code, name, dsl FROM rule WHERE clause_id IN (" + ids
+                    + ") OR code LIKE ?", "D-" + policyId + "-%");
+        }
+        for (Map<String, Object> rule : rules) {
+            Set<String> fields = dslFields((String) rule.get("dsl"));
+            if (fields.isEmpty()) {
+                continue;
+            }
+            for (Map.Entry<String, String> e : derived.entrySet()) {
+                if (!e.getValue().isBlank() && fields.contains(e.getValue())) {
+                    refs.get(e.getKey()).add(ruleRef((String) rule.get("code"), (String) rule.get("name")));
+                }
+            }
+        }
+        return new ExceptionIndex(derived, refs);
+    }
+
+    /** 从规则 DSL（条件数组，或带 dsl 字段的对象）收集条件字段名；解析失败按无字段处理。 */
+    private Set<String> dslFields(String dsl) {
+        if (dsl == null || dsl.isBlank()) {
+            return Set.of();
+        }
+        try {
+            JsonNode node = om.readTree(dsl);
+            JsonNode arr = node.isArray() ? node : node.path("dsl");
+            Set<String> out = new LinkedHashSet<>();
+            if (arr.isArray()) {
+                for (JsonNode cond : arr) {
+                    if (cond.hasNonNull("field")) {
+                        out.add(cond.get("field").asText());
+                    }
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            return Set.of();
+        }
+    }
+
+    private static String ruleRef(String code, String name) {
+        String c = code == null || code.isBlank() ? "?" : code;
+        return name == null || name.isBlank() ? c : c + "「" + name + "」";
+    }
+
+    /**
+     * PERMISSION 项的例外覆盖判定：
+     * 谓词已落地且有规则引用其判定字段 → permission_covered；
+     * 有谓词无引用 / 未绑定判定字段 / 谓词未登记 / 未落入任何例外集合 → permission_not_covered，并写明缺口。
+     */
+    private GapInfo permissionCoverage(ExceptionIndex idx, String predicateCode, String itemText) {
+        String code = predicateCode == null || predicateCode.isBlank() ? bindingMatch(itemText) : predicateCode;
+        if (code == null) {
+            return new GapInfo("permission_not_covered",
+                    "合法情形/例外项：例外条件未落入任何例外集合（例外绑定词表未命中），规则不会引用该例外，需人工确认例外条件",
+                    List.of(), null);
+        }
+        List<String> refs = idx.refsByCode().get(code);
+        if (refs != null && !refs.isEmpty()) {
+            return new GapInfo("permission_covered",
+                    "例外集合 " + code + " 已被规则 " + String.join("、", refs)
+                            + " 引用：例外分支并入命中条件判定，合法情形不单独生成规则",
+                    List.of(), null);
+        }
+        if (!idx.derivedByCode().containsKey(code)) {
+            return new GapInfo("permission_not_covered",
+                    "合法情形/例外项：例外谓词 " + code + " 未登记或未启用，规则无法引用该例外，需人工确认例外条件",
+                    List.of(), null);
+        }
+        String field = idx.derivedByCode().get(code);
+        if (field == null || field.isBlank()) {
+            return new GapInfo("permission_not_covered",
+                    "合法情形/例外项：例外集合 " + code + " 已落地但未绑定判定字段，规则无法引用该例外，需补 derived_field 配置或人工确认",
+                    List.of(), null);
+        }
+        return new GapInfo("permission_not_covered",
+                "合法情形/例外项：例外集合 " + code + " 已落地，但尚无规则引用其判定字段 " + field
+                        + "，相关违规规则需补充该条件，否则会把合法情形误报为违规",
+                List.of(), null);
+    }
+
+    /** 旧数据兜底：clause_item 未登记谓词代号时，用与语义分析器同一份 binding 词表按原文匹配。 */
+    private String bindingMatch(String itemText) {
+        if (lexiconRegistry == null || itemText == null) {
+            return null;
+        }
+        List<PredicateBinding> bindings = lexiconRegistry.lexicon().getPredicateBindings();
+        if (bindings == null) {
+            return null;
+        }
+        String compact = compact(itemText);
+        for (PredicateBinding binding : bindings) {
+            if (binding.getTextContains() != null
+                    && compact.contains(compact(binding.getTextContains()))) {
+                return binding.getCode();
+            }
+        }
+        return null;
+    }
+
     private static Long rowItemId(Object value) {
         return value instanceof Number number ? number.longValue() : null;
     }
@@ -605,8 +734,8 @@ public class RuleCoverageService {
                 SELECT s.clause_id, s.clause_no, s.clause_title, s.chapter_path, s.domain, s.clause_type,
                        s.item_id, s.item_no, s.role, s.disposition,
                        s.outcome, s.reason_code, s.reason_detail, s.missing_fields, s.attempted_dsl,
-                       s.disposition_note, s.prompt_version,
-                       i.item_text,
+                       s.disposition_note, s.prompt_version, s.decided_by,
+                       i.item_text, i.predicate_code,
                        LEFT(COALESCE(c.content, ''), 500) AS content
                 FROM clause_rule_status s
                 JOIN clause c ON c.id = s.clause_id
@@ -616,6 +745,7 @@ public class RuleCoverageService {
                 """, policyId);
 
         Set<Long> ruleItemIds = itemIdsWithRules(policyId);
+        ExceptionIndex exceptionIdx = exceptionIndex(policyId);
         int total = rows.size();
         int generated = 0;
         int definitional = 0;
@@ -644,6 +774,17 @@ public class RuleCoverageService {
                 // 快照记录了规则但规则表里已不存在：按真值降级为未生成。
                 outcome = "gap";
                 disposition = dispositionFor(asItem(r), null, false);
+            }
+            if (!hasRule && ClauseItem.PERMISSION.equals(String.valueOf(r.get("role")))
+                    && !"human".equals(String.valueOf(r.get("decided_by")))) {
+                // 例外覆盖按读取时真值对账：谓词是否落地、规则 DSL 是否引用其判定字段。
+                GapInfo permission = permissionCoverage(exceptionIdx,
+                        (String) r.get("predicate_code"), (String) r.get("item_text"));
+                if (permission != null) {
+                    reason = permission.reasonCode();
+                    r.put("reason_code", reason);
+                    r.put("reason_detail", permission.detail());
+                }
             }
             r.put("outcome", outcome);
             r.put("disposition", disposition);
@@ -687,9 +828,9 @@ public class RuleCoverageService {
     /** 预填标注表：每条 item 一行，带建议处置、原因、缺失字段；处置按规则挂接真值对账。 */
     public List<Map<String, Object>> annotationRows(Long policyId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT i.item_id, c.clause_no AS article, i.item_no, i.role, i.item_text,
+                SELECT i.item_id, c.clause_no AS article, i.item_no, i.role, i.item_text, i.predicate_code,
                        COALESCE(s.disposition, 'UNSUPPORTED') AS disposition,
-                       s.reason_code, s.reason_detail, s.missing_fields
+                       s.reason_code, s.reason_detail, s.missing_fields, s.decided_by
                 FROM clause_item i
                 JOIN clause c ON c.id = i.clause_id
                 LEFT JOIN clause_rule_status s ON s.item_id = i.id
@@ -697,6 +838,7 @@ public class RuleCoverageService {
                 ORDER BY i.clause_id, i.seq
                 """, policyId);
         Set<Long> ruleItemIds = itemIdsWithRules(policyId);
+        ExceptionIndex exceptionIdx = exceptionIndex(policyId);
         for (Map<String, Object> r : rows) {
             Long itemId = rowItemId(r.get("item_id"));
             if (itemId != null && ruleItemIds.contains(itemId)) {
@@ -704,6 +846,14 @@ public class RuleCoverageService {
                 r.put("reason_code", null);
                 r.put("reason_detail", null);
                 r.put("missing_fields", null);
+            } else if (ClauseItem.PERMISSION.equals(String.valueOf(r.get("role")))
+                    && !"human".equals(String.valueOf(r.get("decided_by")))) {
+                GapInfo permission = permissionCoverage(exceptionIdx,
+                        (String) r.get("predicate_code"), (String) r.get("item_text"));
+                if (permission != null) {
+                    r.put("reason_code", permission.reasonCode());
+                    r.put("reason_detail", permission.detail());
+                }
             }
         }
         return rows;
