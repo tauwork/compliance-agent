@@ -160,6 +160,12 @@ public class OpinionComposer {
 
     public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
                          List<String> gaps, List<String> coverage) {
+        return render(hits, fact, scope, gaps, coverage, Map.of());
+    }
+
+    /** contentNotes：内容核查规则编码到核查结果的对应关系，用于说明命中的依据。 */
+    public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
+                         List<String> gaps, List<String> coverage, Map<String, String> contentNotes) {
         try {
             Map<String, Rule> index = new HashMap<>();
             for (Rule rule : rules.selectList(null)) {
@@ -173,7 +179,7 @@ public class OpinionComposer {
                 node.put("name", hit.getName());
                 node.put("severity", hit.getSeverity());
                 node.put("status", "hit");
-                fillReason(node, rule, fact, scope);
+                fillReason(node, rule, fact, scope, contentNotes);
             }
             for (String gap : gaps) {
                 ObjectNode node = arr.addObject();
@@ -202,8 +208,9 @@ public class OpinionComposer {
         }
     }
 
-    private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope) {
-        String reason = explain(rule, fact);
+    private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope,
+                            Map<String, String> contentNotes) {
+        String reason = explain(rule, fact, contentNotes);
         String missing = missingTerms(fact);
         if (!missing.isBlank()) {
             reason = reason + "合同缺少必备条款：" + missing + "。";
@@ -229,7 +236,7 @@ public class OpinionComposer {
         return sb.toString();
     }
 
-    private String explain(Rule rule, Map<String, Object> fact) {
+    private String explain(Rule rule, Map<String, Object> fact, Map<String, String> contentNotes) {
         if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) {
             return "规则条件未挂接。";
         }
@@ -242,6 +249,14 @@ public class OpinionComposer {
                 String field = String.valueOf(cond.get("field"));
                 String op = String.valueOf(cond.get("op"));
                 Object expected = cond.get("value");
+                if ("must_state".equals(op)) {
+                    if (!values.isEmpty()) values.append("，");
+                    values.append("核查结果：").append(contentNotes.containsKey(rule.getCode())
+                            ? contentNotes.get(rule.getCode()) : "未核查");
+                    if (!requires.isEmpty()) requires.append("，且");
+                    requires.append("《").append(label(field)).append("》应当写明：").append(expected);
+                    continue;
+                }
                 if (!values.isEmpty()) values.append("，");
                 values.append(label(field)).append("为 ").append(show(field, fact.get(field)));
                 if ("lt_field".equals(op)) {

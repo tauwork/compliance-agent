@@ -124,6 +124,10 @@ public class LeaseDeclaration {
     private Boolean nonpublicTenantProof;
     private Boolean nonpublicIntentAgreement;
 
+    /** 提交时随表单带来的附件文本（JSON 数组，元素为 name、text），只用于本次核查，不入库。 */
+    @TableField(exist = false)
+    private String attachmentTextsJson;
+
     /** 不落申报表。GOVERNMENT_UNIT / COLLECTIVE_ENTERPRISE，空则预审不过滤政策。 */
     @TableField(exist = false)
     private String subjectType;

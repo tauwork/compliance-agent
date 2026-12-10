@@ -111,7 +111,8 @@ export const testModel = (b) => http.post('/system/models/test', b).then(r => r.
 // 预审/申报（三场景）
 export const submitPrecheck = (payload) => http.post('/precheck', payload).then(r => r.data)
 export const submitGuarantee = (payload) => http.post('/precheck/guarantee', payload).then(r => r.data)
-export const submitLease = (payload) => http.post('/precheck/lease', payload).then(r => r.data)
+// 预审会阅读附件做内容核查，耗时比普通请求长
+export const submitLease = (payload) => http.post('/precheck/lease', payload, { timeout: 180000 }).then(r => r.data)
 export const extractLeaseAttachments = (files) => {
   const fd = new FormData()
   files.forEach(f => fd.append('files', f))

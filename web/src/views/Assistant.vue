@@ -62,7 +62,7 @@
                   </div>
                   <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
                   <div v-else-if="m.result === 'UNCONFIGURED'" class="plaw">这个场景没有可执行的已发布规则，不能记绿。</div>
-                  <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段，整单不能记绿。</div>
+                  <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段或有待确认的事项，整单不能记绿。</div>
                   <div v-for="(h, hi) in m.hits" :key="hi" class="phit">
                     <div v-if="h.status === 'hit'">
                       <el-tag :type="h.severity === '红' ? 'danger' : 'warning'" size="small">{{ h.severity }}</el-tag>
@@ -607,7 +607,8 @@ const leaseForm = ref({
   materialPlanReason: null, materialPlanMethod: null, materialPlanArea: null,
   materialPlanTerm: null, materialPlanPrice: null, materialPlanOperation: null,
   materialPlanJson: '',
-  contractTermsJson: '', materialChecklistJson: '', extractionSource: '', extractionNote: ''
+  contractTermsJson: '', materialChecklistJson: '', extractionSource: '', extractionNote: '',
+  attachmentTextsJson: ''
 })
 const sceneLabel = computed(() => `${scenarioName(scene.value)}预审`)
 // 会话加载序号：新建对话/切换会话后，丢弃迟到的旧请求结果，避免 activeId 被写回
@@ -833,6 +834,8 @@ function applyExtraction(r) {
   }
   leaseForm.value.extractionSource = r.source || ''
   leaseForm.value.extractionNote = r.note || ''
+  // 附件的可读文本随表单提交，供内容核查规则阅读文件；没有读取附件时为空。
+  leaseForm.value.attachmentTextsJson = JSON.stringify(r.documents || [])
 }
 
 function resultText(result) {

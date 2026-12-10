@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 条款级规则生成台账。
@@ -32,6 +34,26 @@ public class RuleCoverageService {
 
     private static final String SCOPE = "SCOPE";
     private static final String NARRATIVE = "NARRATIVE";
+
+    /** 引用其他条款的模式：本指引/本办法/按照…第X条。命中的项需要内部引用解析才能判定。 */
+    private static final Pattern REFERENCE_PATTERN =
+            Pattern.compile("[本该原此]{0,2}[指引办法细则规章]{0,3}第[一二三四五六七八九十百零〇两\\d０-９]+条");
+
+    /** 原合同基线字段建议：原文量词关键词 → 缺失的基线字段名。 */
+    private static final Map<String, String> BASELINE_FIELD_HINTS = new LinkedHashMap<>();
+
+    static {
+        BASELINE_FIELD_HINTS.put("面积", "original_lease_area_sqm");
+        BASELINE_FIELD_HINTS.put("期限", "original_lease_term_months");
+        BASELINE_FIELD_HINTS.put("租期", "original_lease_term_months");
+        BASELINE_FIELD_HINTS.put("租金", "original_monthly_rent");
+        BASELINE_FIELD_HINTS.put("底价", "original_base_rent");
+    }
+
+    /** 原合同/原出租期限等基线用语：命中即认为该项是跨文档比较。 */
+    private static final String[] ORIGINAL_BASELINE_WORDS = {
+            "原租赁合同", "原出租合同", "原合同", "原出租期限", "原租赁期限", "原租期", "原出租面积"
+    };
 
     /** 一次未生成规则的判定结果。 */
     public record GapInfo(String reasonCode, String detail, List<String> missingFields, String attemptedDsl) {
@@ -151,6 +173,11 @@ public class RuleCoverageService {
                 continue;
             }
             GapInfo gapInfo = explicitGaps == null ? null : explicitGaps.get(item.getId());
+            if (gapInfo == null && isIntroLike(item)) {
+                upsertItem(policyId, clause, item, "NOT_APPLICABLE", "gap", "intro",
+                        "列举引导句：引出下面的列举项，本身不构成独立义务，不单独判定", null, null, promptVersion);
+                continue;
+            }
             if (gapInfo == null) {
                 gapInfo = gapFor(disposition, item);
             } else if (!"NOT_APPLICABLE".equals(disposition) && !"MANUAL".equals(disposition)
@@ -216,6 +243,16 @@ public class RuleCoverageService {
         return phrases != null && containsAny(text, phrases.toArray(new String[0]));
     }
 
+    /** 列举引导句：以冒号结尾且带「以下/下列/包括」等引导用语，本身不是独立义务。 */
+    private boolean isIntroLike(ClauseItem item) {
+        String text = item == null || item.getItemText() == null ? "" : item.getItemText().trim();
+        if (text.isEmpty() || !(text.endsWith("：") || text.endsWith(":"))) {
+            return false;
+        }
+        List<String> phrases = lexiconRegistry.lexicon().getIntroPhrases();
+        return phrases != null && containsAny(text, phrases.toArray(new String[0]));
+    }
+
     private GapInfo gapFor(String disposition, ClauseItem item) {
         String no = item == null || item.getItemNo() == null ? "" : item.getItemNo().replaceAll("\\s+", "");
         String role = item == null || item.getRole() == null ? "" : item.getRole();
@@ -237,6 +274,10 @@ public class RuleCoverageService {
         }
         if (ClauseItem.OPEN_LIST.equals(role)) {
             return new GapInfo("open_list", "开放列举（包括但不限于/其他），无法穷尽，转人工核查", List.of(), null);
+        }
+        GapInfo byText = classifyByText(item == null ? null : item.getItemText());
+        if (byText != null) {
+            return byText;
         }
         return new GapInfo("manual", "未生成可判定规则，需人工核查", List.of(), null);
     }
@@ -345,6 +386,78 @@ public class RuleCoverageService {
         return new ArrayList<>(out);
     }
 
+    /**
+     * 按原文用语给"未生成"一个可行动的归因：引用其他条款、跨文档基线比较、禁止性内容、缺字段。
+     * 只看用语模式，不按政策或条号区分；返回 null 表示没有可识别的模式。
+     */
+    public GapInfo classifyByText(String text) {
+        String t = compact(text);
+        if (t.isEmpty()) {
+            return null;
+        }
+        List<String> causes = new ArrayList<>();
+        List<String> fields = new ArrayList<>();
+        String code = null;
+        Matcher m = REFERENCE_PATTERN.matcher(t);
+        if (m.find()) {
+            code = "missing_reference";
+            causes.add("引用型约束：要求按照「" + m.group() + "」执行，需解析被引条款并复用其规则组合判定");
+        }
+        if (containsAny(t, ORIGINAL_BASELINE_WORDS)) {
+            if (code == null) {
+                code = "cross_document_compare";
+            }
+            String hitWord = firstHit(t, ORIGINAL_BASELINE_WORDS);
+            List<String> baselines = baselineFields(t);
+            fields.addAll(baselines);
+            causes.add(baselines.isEmpty()
+                    ? "跨文档比较：需以「" + hitWord + "」为基线，当前没有对应基线字段"
+                    : "跨文档比较：需以「" + hitWord + "」为基线，缺基线字段 " + String.join("、", baselines)
+                    + "（需从原租赁合同附件抽取）");
+        }
+        if (t.contains("免租")) {
+            if (code == null) {
+                code = "forbidden_content";
+            }
+            fields.add("has_rent_free_clause");
+            causes.add("禁止性内容约束（合同中不得出现免租约定）：可加内容核查反向条件 must_not_state，或补字段 has_rent_free_clause");
+        }
+        if (causes.isEmpty()) {
+            List<String> hinted = suggestFields(t);
+            if (hinted.isEmpty()) {
+                return null;
+            }
+            return new GapInfo("missing_field",
+                    "缺少可判定字段 " + String.join("、", hinted) + "，需补字段与抽取器或人工建规则", hinted, null);
+        }
+        return new GapInfo(code, String.join("；", causes), dedupe(fields), null);
+    }
+
+    private List<String> baselineFields(String text) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, String> e : BASELINE_FIELD_HINTS.entrySet()) {
+            if (text.contains(e.getKey()) && !out.contains(e.getValue())) {
+                out.add(e.getValue());
+            }
+        }
+        return out;
+    }
+
+    private static String firstHit(String text, String... words) {
+        for (String w : words) {
+            if (text.contains(w)) return w;
+        }
+        return "";
+    }
+
+    private static List<String> dedupe(List<String> in) {
+        return new ArrayList<>(new LinkedHashSet<>(in));
+    }
+
+    private static String compact(String text) {
+        return text == null ? "" : text.replaceAll("\\s+", "");
+    }
+
     private static boolean containsAny(String text, String... words) {
         for (String w : words) {
             if (text.contains(w)) return true;
@@ -372,6 +485,7 @@ public class RuleCoverageService {
         int generated = 0;
         int definitional = 0;
         int openList = 0;
+        int intro = 0;
         Map<String, Integer> byReason = new LinkedHashMap<>();
         Map<String, Integer> byRole = new LinkedHashMap<>();
         Map<String, Integer> byDisposition = new LinkedHashMap<>();
@@ -386,6 +500,8 @@ public class RuleCoverageService {
                 definitional++;
             } else if ("open_list".equals(reason)) {
                 openList++;
+            } else if ("intro".equals(reason)) {
+                intro++;
             }
             if (reason != null) {
                 byReason.merge(reason, 1, Integer::sum);
@@ -398,7 +514,7 @@ public class RuleCoverageService {
             item.put("missing_fields", readJsonList((String) r.get("missing_fields")));
             detail.add(item);
         }
-        int ruleable = Math.max(0, total - definitional - openList);
+        int ruleable = Math.max(0, total - definitional - openList - intro);
         double rate = ruleable == 0 ? 0 : Math.round(generated * 1000d / ruleable) / 10d;
 
         Map<String, Object> out = new LinkedHashMap<>();

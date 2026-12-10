@@ -96,8 +96,8 @@
           </el-table-column>
           <el-table-column label="结果" width="120">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.linked.length ? 'success' : 'info'" effect="plain">
-                {{ row.linked.length ? '已生成规则' : roleLabel(row.role) }}
+              <el-tag size="small" :type="row.linked.length ? 'success' : row.intro ? 'info' : 'warning'" effect="plain">
+                {{ row.linked.length ? '已生成规则' : row.intro ? '引导句' : roleLabel(row.role) }}
               </el-tag>
               <el-tag v-if="row.pending" size="small" type="warning" effect="plain" style="margin-left: 6px">待审核</el-tag>
             </template>
@@ -107,6 +107,7 @@
               <div v-if="row.linked.length" class="review-std">
                 <div v-for="rule in row.linked" :key="rule.id || rule.code" class="review-rule">
                   <b>{{ rule.name }}</b>
+                  <el-tag v-if="rule.ruleKind === 'CONTENT'" size="small" type="info" effect="plain" style="margin-left: 6px">内容核查</el-tag>
                   <span class="hint">{{ rule.code }} · {{ rule.severity }} · {{ { draft: '草稿', published: '已发布', rejected: '已驳回', trial: '试跑' }[rule.status] || rule.status }}</span>
                   <div v-if="row.relation && rule.itemId !== row.item_id" class="hint">{{ row.relation }}</div>
                   <div>判断标准：{{ explainDsl(rule.dsl) || '这条规则没有可展示的判断条件' }}</div>
@@ -115,6 +116,7 @@
               </div>
               <div v-else class="review-why">
                 <div>{{ row.why }}</div>
+                <div v-if="row.missingFields && row.missingFields.length" class="hint">涉及字段：{{ row.missingFields.join('、') }}</div>
                 <div v-if="explainReason(row.roleReason)" class="hint">识别依据：{{ explainReason(row.roleReason) }}</div>
               </div>
             </template>
@@ -243,6 +245,9 @@ function explainDsl(dsl) {
   try {
     const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
     if (!Array.isArray(conds) || !conds.length) return typeof dsl === 'string' ? dsl : ''
+    if (conds.every(c => c.op === 'must_state')) {
+      return conds.map(c => `《${c.field}》应当写明：${c.value}（核查时阅读该文件判断）`).join('，并且')
+    }
     return conds.map(c => `${FIELD_LABEL[c.field] || c.field}${OP_LABEL[c.op] || c.op}${explainValue(c.op, c.value)}`).join('，并且')
   } catch {
     return typeof dsl === 'string' ? dsl : ''
@@ -311,6 +316,15 @@ function dslCanon(dsl) {
     return String(dsl || '')
   }
 }
+function parseMissingFields(raw) {
+  if (!raw) return []
+  try {
+    const v = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return Array.isArray(v) ? v.filter(x => x != null && x !== '') : []
+  } catch {
+    return []
+  }
+}
 function reviewFromItem(item) {
   const cov = coverageFor(item)
   const publishedCanons = new Set((rules.value || [])
@@ -343,7 +357,11 @@ function reviewFromItem(item) {
     linked,
     relation,
     pending,
-    why: WHY_BY_ROLE[item.role] || cov?.reason_detail || '这一项没有挂上规则。'
+    intro: cov?.reason_code === 'intro',
+    missingFields: parseMissingFields(cov?.missing_fields),
+    why: (cov && (cov.reason_detail || reasonLabel(cov.reason_code)))
+      || WHY_BY_ROLE[item.role]
+      || '这一项没有挂上规则。'
   }
 }
 function reviewFromCoverage(row) {
@@ -353,6 +371,8 @@ function reviewFromCoverage(row) {
     roleReason: '',
     item_text: row.item_text || row.content,
     linked: rulesByItem.value.get(row.item_id) || [],
+    intro: row.reason_code === 'intro',
+    missingFields: parseMissingFields(row.missing_fields),
     why: row.reason_detail || reasonLabel(row.reason_code)
   }
 }
@@ -361,10 +381,10 @@ const reviewSource = computed(() => {
   return (coverage.value?.rows || []).map(reviewFromCoverage)
 })
 const reviewRuleCount = computed(() => reviewSource.value.filter(row => row.linked.length).length)
-const reviewGapCount = computed(() => reviewSource.value.filter(row => !row.linked.length).length)
+const reviewGapCount = computed(() => reviewSource.value.filter(row => !row.linked.length && !row.intro).length)
 const reviewRows = computed(() => reviewSource.value.filter(row => {
   if (reviewFilter.value === 'rule') return row.linked.length > 0
-  if (reviewFilter.value === 'gap') return row.linked.length === 0
+  if (reviewFilter.value === 'gap') return !row.linked.length && !row.intro
   return true
 }))
 const looseRules = computed(() => {
@@ -386,7 +406,9 @@ const REASON_LABEL = {
   permission_not_covered: '合法情形', permission_covered: '例外覆盖',
   open_list: '开放列举', duplicate_rule: '重复', checklist: '核查清单',
   manual: '人工判断', not_applicable: '不适用', pending_annotation: '待标注',
-  gate: '适用性判断', unsupported: '未映射', system_error: '系统失败'
+  gate: '适用性判断', unsupported: '未映射', system_error: '系统失败', missing_fact: '缺少事实',
+  missing_reference: '引用未解析', cross_document_compare: '跨文档比较',
+  forbidden_content: '禁止性内容', missing_document_kind: '缺文件种类', intro: '引导句'
 }
 const ROLE_LABEL = {
   PERMISSION: '合法情形', VIOLATION: '违规', OBLIGATION: '义务', CONDITION: '条件',

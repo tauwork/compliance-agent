@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.ContentCheckService;
 import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.audit.review.ReviewScope;
 import com.pcmvp.review.domain.BizDocument;
@@ -103,11 +104,16 @@ public class DocumentAuditService {
             fields.addAll(rules.missingFields(rule, Map.of()));
         }
         Map<String, Object> fact = extract(text, fields);
+        List<ContentCheckService.SourceDocument> documents = new ArrayList<>();
         if ("lease".equals(business)) {
-            attachmentFacts(doc).forEach(fact::putIfAbsent);
+            AttachmentExtractionService.Result extracted = attachmentFacts(doc);
+            extracted.facts().forEach(fact::putIfAbsent);
+            for (AttachmentExtractionService.Document document : extracted.documents()) {
+                documents.add(new ContentCheckService.SourceDocument(document.name(), document.text()));
+            }
         }
         derive(fact);
-        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
+        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage, documents);
         String summary = scenarioName + "：" + label(verdict.result());
         return save(doc, scenarioName, summary, verdict.result(), readHits(verdict.hitsJson()), verdict.coverage());
     }
@@ -303,10 +309,10 @@ public class DocumentAuditService {
     }
 
     /** 附件事实：只在有上传附件时触发；附件缺失不影响纯文本审核。 */
-    private Map<String, Object> attachmentFacts(BizDocument doc) {
+    private AttachmentExtractionService.Result attachmentFacts(BizDocument doc) {
         try {
             List<BizDocumentFile> files = reviews.filesOf(doc.getId());
-            if (files.isEmpty()) return Map.of();
+            if (files.isEmpty()) return AttachmentExtractionService.EMPTY;
             List<AttachmentExtractionService.Source> sources = new ArrayList<>();
             for (BizDocumentFile file : files) {
                 byte[] bytes = reviews.bytesOf(file);
@@ -314,11 +320,11 @@ public class DocumentAuditService {
                     sources.add(new AttachmentExtractionService.Source(file.getFileName(), bytes));
                 }
             }
-            if (sources.isEmpty()) return Map.of();
-            return attachments.extract(sources).facts();
+            if (sources.isEmpty()) return AttachmentExtractionService.EMPTY;
+            return attachments.extract(sources);
         } catch (Exception e) {
             log.warn("attachment fact extraction failed documentId={}", doc.getId(), e);
-            return Map.of();
+            return AttachmentExtractionService.EMPTY;
         }
     }
 
@@ -516,6 +522,11 @@ public class DocumentAuditService {
         for (Map<String, Object> hit : hits) {
             if (!"hit".equals(hit.get("status"))) continue;
             sb.append(" ").append(hit.get("code")).append(" ").append(hit.get("advice"));
+        }
+        for (Map<String, Object> hit : hits) {
+            if ("gap".equals(hit.get("status")) && hit.get("name") != null) {
+                sb.append(" 待确认：").append(hit.get("name"));
+            }
         }
         for (String note : coverage) sb.append(" ").append(note);
         return sb.toString();

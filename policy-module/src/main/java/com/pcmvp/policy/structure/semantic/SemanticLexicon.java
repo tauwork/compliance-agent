@@ -25,6 +25,36 @@ public class SemanticLexicon {
     private List<String> introPhrases = new ArrayList<>();
     private String introEndChars = "：:";
     private List<String> subjectPhrases = new ArrayList<>();
+    private List<DocumentKind> documentKinds = new ArrayList<>();
+
+    public List<DocumentKind> getDocumentKinds() {
+        return documentKinds;
+    }
+
+    public void setDocumentKinds(List<DocumentKind> documentKinds) {
+        this.documentKinds = documentKinds == null ? new ArrayList<>() : documentKinds;
+    }
+
+    /** 按规范名称或别名找出文件种类；找不到返回 null。 */
+    public DocumentKind documentKind(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String wanted = name.trim();
+        for (DocumentKind kind : documentKinds) {
+            if (wanted.equals(kind.getName())) {
+                return kind;
+            }
+        }
+        for (DocumentKind kind : documentKinds) {
+            for (String alias : kind.getAliases()) {
+                if (alias != null && wanted.contains(alias)) {
+                    return kind;
+                }
+            }
+        }
+        return null;
+    }
 
     public int getNarrativeMaxChars() {
         return narrativeMaxChars;

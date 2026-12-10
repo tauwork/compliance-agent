@@ -1,0 +1,61 @@
+package com.pcmvp.policy.service;
+
+import com.pcmvp.policy.service.RuleCoverageService.GapInfo;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 未生成归因的原文模式识别：引用其他条款、跨文档基线比较、禁止性内容、缺字段。
+ * 只依赖原文用语模式，不依赖数据库和语义词典。
+ */
+class RuleCoverageClassifyTest {
+
+    private final RuleCoverageService service = new RuleCoverageService(null, null, null);
+
+    @Test
+    void classifiesReferenceToOtherArticle() {
+        GapInfo gap = service.classifyByText("续租价格应当按照本指引第八条规定的方式确定。");
+        assertEquals("missing_reference", gap.reasonCode());
+        assertTrue(gap.detail().contains("第八条"));
+    }
+
+    @Test
+    void classifiesCrossDocumentAreaBaseline() {
+        GapInfo gap = service.classifyByText("不得超出原租赁合同约定的出租面积；");
+        assertEquals("cross_document_compare", gap.reasonCode());
+        assertTrue(gap.missingFields().contains("original_lease_area_sqm"));
+    }
+
+    @Test
+    void classifiesCrossDocumentTermBaselineAndFreeRent() {
+        GapInfo gap = service.classifyByText("不得约定免租期，且续租期限不得超过原出租期限；");
+        assertEquals("cross_document_compare", gap.reasonCode());
+        assertTrue(gap.detail().contains("原出租期限"), "归因里应点名基线用语");
+        assertTrue(gap.missingFields().contains("original_lease_term_months"));
+        assertTrue(gap.missingFields().contains("has_rent_free_clause"), "免租期半句也要给出字段建议");
+    }
+
+    @Test
+    void classifiesForbiddenFreeRentOnly() {
+        GapInfo gap = service.classifyByText("合同不得约定免租期。");
+        assertEquals("forbidden_content", gap.reasonCode());
+        assertTrue(gap.missingFields().contains("has_rent_free_clause"));
+    }
+
+    @Test
+    void fallsBackToFieldHints() {
+        GapInfo gap = service.classifyByText("租赁履约保证金不得低于两个月租金。");
+        assertEquals("missing_field", gap.reasonCode());
+        assertTrue(gap.missingFields().contains("deposit_amount"));
+    }
+
+    @Test
+    void returnsNullWhenNoPatternMatches() {
+        assertNull(service.classifyByText("合同应当由双方签字盖章。"));
+        assertNull(service.classifyByText(null));
+        assertNull(service.classifyByText("   "));
+    }
+}

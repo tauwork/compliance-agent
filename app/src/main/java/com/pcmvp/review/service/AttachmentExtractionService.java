@@ -122,22 +122,53 @@ public class AttachmentExtractionService {
     public record Source(String name, byte[] bytes) {
     }
 
+    /** 没有可读附件时的空结果。 */
+    public static final Result EMPTY = new Result(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            "NONE", "没有可读附件文本", List.of());
+
+    /** documents：本次读到的文件及其可读文本，供内容核查使用。 */
     public record Result(Map<String, Object> facts, Map<String, String> contractTerms,
                          Map<String, String> materials, Map<String, String> planItems,
-                         Map<String, String> evidence, String source, String note) {
+                         Map<String, String> evidence, String source, String note,
+                         List<Document> documents) {
+    }
+
+    /** 一份附件：name 是文件名，text 是可读文本。 */
+    public record Document(String name, String text) {
     }
 
     /** 预审表单上传附件后的抽取。 */
     public Result extract(List<Source> sources) {
-        StringBuilder text = new StringBuilder();
         List<String> notes = new ArrayList<>();
+        List<Document> documents = parseAll(sources, notes);
+        Result result = extractText(join(documents), notes.isEmpty() ? null : String.join("；", notes));
+        return new Result(result.facts(), result.contractTerms(), result.materials(), result.planItems(),
+                result.evidence(), result.source(), result.note(), documents);
+    }
+
+    /** 把附件逐份解析成文本；解析不了的文件记入 notes，不出现在结果里。 */
+    public List<Document> parseAll(List<Source> sources, List<String> notes) {
+        List<Document> documents = new ArrayList<>();
         for (Source source : sources) {
             String parsed = parse(source, notes);
             if (parsed != null && !parsed.isBlank()) {
-                text.append("\n\n===== ").append(source.name()).append(" =====\n").append(parsed);
+                documents.add(new Document(source.name(), parsed));
             }
         }
-        return extractText(text.toString(), notes.isEmpty() ? null : String.join("；", notes));
+        return documents;
+    }
+
+    /** 文档审核：从已解析的附件文本抽取事实。 */
+    public Result extractDocuments(List<Document> documents, String note) {
+        return extractText(join(documents), note);
+    }
+
+    private static String join(List<Document> documents) {
+        StringBuilder text = new StringBuilder();
+        for (Document document : documents) {
+            text.append("\n\n===== ").append(document.name()).append(" =====\n").append(document.text());
+        }
+        return text.toString();
     }
 
     /** 文档审核：从已存附件抽取事实。 */
@@ -145,7 +176,8 @@ public class AttachmentExtractionService {
         String text = normalize(rawText == null ? "" : rawText);
         if (text.isBlank()) {
             return new Result(Map.of(), unknown(CONTRACT_TERMS.keySet()), unknown(MATERIALS.keySet()),
-                    unknown(PLAN_ITEMS.keySet()), Map.of(), "NONE", note == null ? "没有可读附件文本" : note);
+                    unknown(PLAN_ITEMS.keySet()), Map.of(), "NONE", note == null ? "没有可读附件文本" : note,
+                    List.of());
         }
         Result llmResult = llmConfigured() ? byLlm(text) : null;
         if (llmResult != null) {
@@ -153,7 +185,8 @@ public class AttachmentExtractionService {
         }
         Result rule = byRules(text);
         return new Result(rule.facts(), rule.contractTerms(), rule.materials(), rule.planItems(),
-                rule.evidence(), "RULE", note == null ? "LLM 未启用，按关键词抽取；未检索到一律标为 UNKNOWN" : note);
+                rule.evidence(), "RULE", note == null ? "LLM 未启用，按关键词抽取；未检索到一律标为 UNKNOWN" : note,
+                List.of());
     }
 
     /** 数据库 snake_case 事实 → 前端 camelCase 表单补丁。 */
@@ -202,7 +235,7 @@ public class AttachmentExtractionService {
             applyPlanFacts(facts, planItems);
             String note = root.path("note").asText("");
             return new Result(facts, terms, materials, planItems, evidence, "LLM",
-                    note.isBlank() ? null : note);
+                    note.isBlank() ? null : note, List.of());
         } catch (Exception e) {
             log.warn("attachment extract via LLM failed: {}", e.getMessage());
             return null;
@@ -240,7 +273,7 @@ public class AttachmentExtractionService {
         else if (text.contains("公开招租") || text.contains("公开竞价")) facts.put("lease_method", "PUBLIC");
         if (text.contains("机关事务")) facts.put("internal_decision_done", "DONE");
         applyTermFacts(facts, terms);
-        return new Result(facts, terms, materials, planItems, evidence, "RULE", null);
+        return new Result(facts, terms, materials, planItems, evidence, "RULE", null, List.of());
     }
 
     private String prompt(String text) {

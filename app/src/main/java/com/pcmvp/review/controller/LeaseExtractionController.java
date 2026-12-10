@@ -57,6 +57,8 @@ public class LeaseExtractionController {
         out.put("contractTermsMissing", result.facts().getOrDefault("contract_terms_missing", ""));
         out.put("source", result.source());
         out.put("note", result.note());
+        // 附件的可读文本：提交预审时原样带回，供内容核查规则阅读文件。
+        out.put("documents", result.documents());
         return out;
     }
 

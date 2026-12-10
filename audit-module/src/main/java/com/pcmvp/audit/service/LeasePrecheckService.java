@@ -1,12 +1,14 @@
 package com.pcmvp.audit.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.domain.LeaseDeclaration;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.mapper.LeaseDeclarationMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.ContentCheckService;
 import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.rule.model.RuleHit;
 import org.slf4j.Logger;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,7 +60,7 @@ public class LeasePrecheckService {
         declMapper.insert(d);
 
         Map<String, Object> fact = normalize(d);
-        AuditVerdict verdict = engine.judgeForm("lease", fact);
+        AuditVerdict verdict = engine.judgeForm("lease", fact, attachmentTexts(d.getAttachmentTextsJson()));
         List<RuleHit> hits = verdict.hits();
         PrecheckOpinion opinion = support.buildOpinion(d.getId(), "lease", verdict);
         support.appendChain(d.getDeclNo(), d, opinion, hits);
@@ -163,6 +166,31 @@ public class LeasePrecheckService {
                 d.getLeaseMethod(), d.getNonpublicReason(), d.getLeaseTermMonths(),
                 d.getNonpublicSupport(), d.getCityApprovalNo()));
         return f;
+    }
+
+    /** 表单带来的附件文本：[{"name":"文件名","text":"可读文本"}]。格式不对时按没有附件处理，不影响预审。 */
+    static List<ContentCheckService.SourceDocument> attachmentTexts(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = OM.readTree(json);
+            if (root == null || !root.isArray()) {
+                return List.of();
+            }
+            List<ContentCheckService.SourceDocument> out = new ArrayList<>();
+            for (JsonNode node : root) {
+                String name = node.path("name").asText("");
+                String text = node.path("text").asText("");
+                if (!text.isBlank()) {
+                    out.add(new ContentCheckService.SourceDocument(name, text));
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            log.warn("attachment texts unparsable, treated as no attachment");
+            return List.of();
+        }
     }
 
     private static String nz(String s) {
