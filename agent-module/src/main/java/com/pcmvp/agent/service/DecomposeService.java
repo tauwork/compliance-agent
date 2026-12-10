@@ -27,6 +27,7 @@ import com.pcmvp.policy.service.LegalReferenceService;
 import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.policy.service.RuleCoverageService;
 import com.pcmvp.policy.structure.StructureProperties;
+import com.pcmvp.policy.structure.semantic.DslCompanionRule;
 import com.pcmvp.policy.structure.semantic.DocumentKind;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
@@ -1519,22 +1520,11 @@ public class DecomposeService {
             if (hasValueText(dsl, "property_use", "OFFICE") && !hasField(dsl, "entity_type")) {
                 return "办公用房规则需要 entity_type 条件";
             }
-            if (hasField(dsl, "lease_term_months") && ruleName.contains("5年")
-                    && !hasField(dsl, "special_case_note")) {
-                return "超过5年需要特殊情况说明条件";
-            }
-            if (hasField(dsl, "lease_term_months") && ruleName.contains("10年")
-                    && !hasField(dsl, "city_approval_no")) {
-                return "超过10年需要市政府批准条件";
-            }
+            String companionReject = companionRuleReject(ruleName, dsl, clauseText);
+            if (companionReject != null) return companionReject;
             if ((hasField(dsl, "price_cut_ratio") || hasField(dsl, "cumulative_price_cut"))
                     && !hasField(dsl, "lease_method")) {
                 return "降价规则需要 lease_method 条件，避免命中非公开招租";
-            }
-            if (ruleName.contains("5年") && hasField(dsl, "lease_term_months")
-                    && hasCondition(dsl, "lease_term_months", "gt", 60)
-                    && !hasCondition(dsl, "lease_term_months", "lte", 120)) {
-                return "5年规则需限定不超过10年，避免与10年规则重叠";
             }
             if (ruleName.contains("唯一报名者") && !hasField(dsl, "lease_method")) {
                 return "唯一报名者规则需要招租方式条件";
@@ -1543,6 +1533,36 @@ public class DecomposeService {
         String nameMismatch = nameThresholdMismatch(ruleName, dsl);
         if (nameMismatch != null) return nameMismatch;
         return null;
+    }
+
+    /**
+     * 伴随要求护栏，声明在 semantic-roles.yml 的 dslCompanionRules。
+     * 只有当所引条款原文确实声明了这项要求（含接地词）时才拦截，
+     * 条款没声明就放行，避免一个政策的判定形状跨政策误杀其它政策的规则。
+     */
+    private String companionRuleReject(String ruleName, JsonNode dsl, String clauseText) {
+        String name = normalizeForMatch(ruleName);
+        String ground = normalizeForMatch(clauseText);
+        for (DslCompanionRule g : lexiconRegistry.lexicon().getDslCompanionRules()) {
+            if (g.getReason() == null || g.getField() == null || g.getGroundPhrases().isEmpty()) continue;
+            if (!containsAny(name, g.getNamePhrases().toArray(new String[0]))) continue;
+            if (!hasField(dsl, g.getField())) continue;
+            if (g.getRequireField() != null && hasField(dsl, g.getRequireField())) continue;
+            if (!g.getRequireConditions().isEmpty()
+                    && conditionsAllMet(dsl, g.getRequireConditions())) continue;
+            if (!conditionsAllMet(dsl, g.getWhenConditions())) continue;
+            if (!containsAny(ground, g.getGroundPhrases().toArray(new String[0]))) continue;
+            return g.getReason();
+        }
+        return null;
+    }
+
+    /** DSL 里是否已包含列表中的所有条件；列表为空视为已满足。 */
+    private static boolean conditionsAllMet(JsonNode dsl, List<DslCompanionRule.Condition> conditions) {
+        for (DslCompanionRule.Condition c : conditions) {
+            if (!hasCondition(dsl, c.getField(), c.getOp(), c.getValue())) return false;
+        }
+        return true;
     }
 
     private static boolean hasField(JsonNode dsl, String field) {

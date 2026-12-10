@@ -26,6 +26,7 @@ public class SemanticLexicon {
     private String introEndChars = "：:";
     private List<String> subjectPhrases = new ArrayList<>();
     private List<DocumentKind> documentKinds = new ArrayList<>();
+    private List<DslCompanionRule> dslCompanionRules = new ArrayList<>();
 
     public List<DocumentKind> getDocumentKinds() {
         return documentKinds;
@@ -198,5 +199,13 @@ public class SemanticLexicon {
 
     public void setPredicateBindings(List<PredicateBinding> predicateBindings) {
         this.predicateBindings = predicateBindings;
+    }
+
+    public List<DslCompanionRule> getDslCompanionRules() {
+        return dslCompanionRules;
+    }
+
+    public void setDslCompanionRules(List<DslCompanionRule> dslCompanionRules) {
+        this.dslCompanionRules = dslCompanionRules == null ? new ArrayList<>() : dslCompanionRules;
     }
 }
