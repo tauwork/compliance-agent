@@ -18,6 +18,8 @@ import com.pcmvp.policy.structure.parser.ShadowParseService;
 import com.pcmvp.policy.structure.semantic.persist.SemanticPersistService;
 import com.pcmvp.rule.domain.RulePredicate;
 import com.pcmvp.rule.mapper.RulePredicateMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,8 @@ import java.util.Set;
  */
 @Service
 public class LeaseDocumentCutter {
+
+    private static final Logger log = LoggerFactory.getLogger(LeaseDocumentCutter.class);
 
     private final DocumentCutConfig config;
     private final PolicyMapper policyMapper;
@@ -124,6 +128,13 @@ public class LeaseDocumentCutter {
         int items = writeItems(policyId, ops, byKey, roleByKey, clauses, predicateCodeByKey);
         int chunks = writeChunks(policyId, ops, parsed.nodes(), byKey, roleByKey, clauses);
         writePredicates(policyId, semantic);
+        log.info("lease cut done policyId={} profile={} nodes={} items={} chunks={}",
+                policyId, profile, parsed.nodes().size(), items, chunks);
+        // 有条款却切不出节点分片属于管线断链（如政策21事故），必须留痕而不是静默返回
+        if (chunks == 0 && !clauses.isEmpty()) {
+            log.warn("lease cut produced no chunks policyId={} profile={} clauses={}",
+                    policyId, profile, clauses.size());
+        }
         return new CutSummary(policyId, profile, parsed.nodes().size(), items, chunks);
     }
 
