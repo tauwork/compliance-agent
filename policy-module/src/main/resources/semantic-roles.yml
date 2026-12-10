@@ -246,6 +246,16 @@ documentMetaPhrases:
   - 颁布
   - 修订
 
+# ---- 字段接地护栏 ----
+# 规则 DSL 使用下列字段时，所引条款原文必须同时命中 topicPhrases（主题词）与
+# groundPhrases（约定/明确类接地词）——即字段语义在条款中有出处——否则按
+# reason 的通用规则形状描述拦截。按条款声明自动生效/失效，不绑定政策或条款号。
+dslGroundRules:
+  - field: sublease_clause
+    topicPhrases: ["转租", "分租"]
+    groundPhrases: ["约定", "明确", "载明"]
+    reason: sublease_clause 判定的是合同是否约定转租事项；所引条款是转租行为要求，应改用 sublease_occurred 并补充同意/审批条件
+
 # ---- 引导句识别（列举引导段，子项从这里继承情态） ----
 introPhrases:
   - 以下

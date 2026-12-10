@@ -28,6 +28,7 @@ public class SemanticLexicon {
     private List<String> documentMetaPhrases = new ArrayList<>();
     private List<DocumentKind> documentKinds = new ArrayList<>();
     private List<DslCompanionRule> dslCompanionRules = new ArrayList<>();
+    private List<DslGroundRule> dslGroundRules = new ArrayList<>();
 
     public List<DocumentKind> getDocumentKinds() {
         return documentKinds;
@@ -217,5 +218,13 @@ public class SemanticLexicon {
 
     public void setDslCompanionRules(List<DslCompanionRule> dslCompanionRules) {
         this.dslCompanionRules = dslCompanionRules == null ? new ArrayList<>() : dslCompanionRules;
+    }
+
+    public List<DslGroundRule> getDslGroundRules() {
+        return dslGroundRules;
+    }
+
+    public void setDslGroundRules(List<DslGroundRule> dslGroundRules) {
+        this.dslGroundRules = dslGroundRules == null ? new ArrayList<>() : dslGroundRules;
     }
 }

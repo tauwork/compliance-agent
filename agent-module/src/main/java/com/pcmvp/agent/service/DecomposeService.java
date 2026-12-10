@@ -28,6 +28,7 @@ import com.pcmvp.policy.service.PolicyDocService;
 import com.pcmvp.policy.service.RuleCoverageService;
 import com.pcmvp.policy.structure.StructureProperties;
 import com.pcmvp.policy.structure.semantic.DslCompanionRule;
+import com.pcmvp.policy.structure.semantic.DslGroundRule;
 import com.pcmvp.policy.structure.semantic.DocumentKind;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
@@ -1480,19 +1481,11 @@ public class DecomposeService {
                     && !hasField(dsl, "nonpublic_lawfulness")) {
                 return "非公开合法性需要 nonpublic_lawfulness 条件，不能只看招租方式";
             }
-            if (hasField(dsl, "sublease_clause") && !containsAny(clauseText, "约定", "明确")) {
-                return "转租条款需引用合同约定的条款，不能引用转租行为条款";
+            if (hasField(dsl, "sublease_clause") && hasValue(dsl, "sublease_clause", true)) {
+                return "sublease_clause=true 表示合同已约定不得转租，不是违规；违规应为 false";
             }
-            if (hasField(dsl, "sublease_clause")) {
-                boolean contractClause = clauseText.contains("不得转租")
-                        || (clauseText.contains("明确") && clauseText.contains("转租"));
-                if (!contractClause) {
-                    return "转租条款需引用合同约定的条款，不能引用转租行为条款";
-                }
-                if (hasValue(dsl, "sublease_clause", true)) {
-                    return "sublease_clause=true 表示合同已约定不得转租，不是违规；违规应为 false";
-                }
-            }
+            String groundReject = fieldGroundReject(dsl, clauseText);
+            if (groundReject != null) return groundReject;
             if (containsAny(ruleName, "降低", "减免") && hasField(dsl, "market_rent_ref")) {
                 return "租金降低需要合同原租金/约定租金字段，不能用市场参考租金代替";
             }
@@ -1553,6 +1546,25 @@ public class DecomposeService {
             if (!conditionsAllMet(dsl, g.getWhenConditions())) continue;
             if (!containsAny(ground, g.getGroundPhrases().toArray(new String[0]))) continue;
             return g.getReason();
+        }
+        return null;
+    }
+
+    /**
+     * 字段接地护栏，声明在 semantic-roles.yml 的 dslGroundRules。
+     * 规则 DSL 使用某字段时，所引条款原文必须同时命中主题词与约定类接地词
+     * （字段语义在条款中有出处）才放行；按条款声明自动生效/失效，不绑定政策或条款号。
+     */
+    private String fieldGroundReject(JsonNode dsl, String clauseText) {
+        String ground = normalizeForMatch(clauseText);
+        for (DslGroundRule g : lexiconRegistry.lexicon().getDslGroundRules()) {
+            if (g.getReason() == null || g.getField() == null) continue;
+            if (g.getTopicPhrases().isEmpty() || g.getGroundPhrases().isEmpty()) continue;
+            if (!hasField(dsl, g.getField())) continue;
+            if (!containsAny(ground, g.getTopicPhrases().toArray(new String[0]))
+                    || !containsAny(ground, g.getGroundPhrases().toArray(new String[0]))) {
+                return g.getReason();
+            }
         }
         return null;
     }
