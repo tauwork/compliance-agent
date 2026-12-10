@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 条款级规则生成台账。
@@ -465,6 +466,42 @@ public class RuleCoverageService {
         return false;
     }
 
+    /**
+     * 挂有规则的条款项集合：唯一真值是 rule.item_id（规则任何状态都算挂接）。
+     *
+     * <p>clause_rule_status 是拆解当次写入的快照，发布/驳回/人工关联/N 管线写出/去重清理
+     * 都发生在拆解之后，不会回写快照；因此"是否生成规则"一律在读取时按规则表对账。
+     * 口径与 PolicyService.rulesOf 一致：active 条款命中 + D-{policyId}- 编码前缀。
+     */
+    private Set<Long> itemIdsWithRules(Long policyId) {
+        Set<Long> out = new LinkedHashSet<>();
+        List<Long> clauseIds = jdbc.queryForList(
+                "SELECT id FROM clause WHERE policy_id = ? AND status = 'active'", Long.class, policyId);
+        if (!clauseIds.isEmpty()) {
+            String ids = clauseIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+            out.addAll(jdbc.queryForList(
+                    "SELECT DISTINCT item_id FROM rule WHERE item_id IS NOT NULL AND clause_id IN (" + ids + ")",
+                    Long.class));
+        }
+        out.addAll(jdbc.queryForList(
+                "SELECT DISTINCT item_id FROM rule WHERE item_id IS NOT NULL AND code LIKE ?",
+                Long.class, "D-" + policyId + "-%"));
+        return out;
+    }
+
+    private static Long rowItemId(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    /** 从 coverage/annotation 行拼出最小条款项，供快照与真值不符时按角色重算处置。 */
+    private static ClauseItem asItem(Map<String, Object> row) {
+        ClauseItem item = new ClauseItem();
+        item.setRole((String) row.get("role"));
+        item.setItemNo((String) row.get("item_no"));
+        item.setItemText((String) row.get("item_text"));
+        return item;
+    }
+
     /** 覆盖率汇总 + 项级明细，供政策详情页"规则/未生成条款项"两个视图使用。 */
     public Map<String, Object> coverage(Long policyId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
@@ -481,6 +518,7 @@ public class RuleCoverageService {
                 ORDER BY c.id, COALESCE(i.seq, 0)
                 """, policyId);
 
+        Set<Long> ruleItemIds = itemIdsWithRules(policyId);
         int total = rows.size();
         int generated = 0;
         int definitional = 0;
@@ -491,9 +529,27 @@ public class RuleCoverageService {
         Map<String, Integer> byDisposition = new LinkedHashMap<>();
         List<Map<String, Object>> detail = new ArrayList<>();
         for (Map<String, Object> r : rows) {
+            Long itemId = rowItemId(r.get("item_id"));
+            boolean hasRule = itemId != null && ruleItemIds.contains(itemId);
             String outcome = String.valueOf(r.get("outcome"));
             String reason = r.get("reason_code") == null ? null : String.valueOf(r.get("reason_code"));
             String disposition = r.get("disposition") == null ? "UNSUPPORTED" : String.valueOf(r.get("disposition"));
+            if (hasRule) {
+                // 真值是规则挂接：快照里的处置与"未生成原因"一律让位。
+                outcome = "generated";
+                disposition = "RULE";
+                reason = null;
+                r.put("reason_code", null);
+                r.put("reason_detail", null);
+                r.put("missing_fields", "[]");
+                r.put("attempted_dsl", null);
+            } else if ("generated".equals(outcome)) {
+                // 快照记录了规则但规则表里已不存在：按真值降级为未生成。
+                outcome = "gap";
+                disposition = dispositionFor(asItem(r), null, false);
+            }
+            r.put("outcome", outcome);
+            r.put("disposition", disposition);
             if ("generated".equals(outcome)) {
                 generated++;
             } else if ("definitional".equals(reason)) {
@@ -531,10 +587,10 @@ public class RuleCoverageService {
         return out;
     }
 
-    /** 预填标注表：每条 item 一行，带建议处置、原因、缺失字段。 */
+    /** 预填标注表：每条 item 一行，带建议处置、原因、缺失字段；处置按规则挂接真值对账。 */
     public List<Map<String, Object>> annotationRows(Long policyId) {
-        return jdbc.queryForList("""
-                SELECT c.clause_no AS article, i.item_no, i.role, i.item_text,
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT i.item_id, c.clause_no AS article, i.item_no, i.role, i.item_text,
                        COALESCE(s.disposition, 'UNSUPPORTED') AS disposition,
                        s.reason_code, s.reason_detail, s.missing_fields
                 FROM clause_item i
@@ -543,6 +599,17 @@ public class RuleCoverageService {
                 WHERE i.policy_id = ?
                 ORDER BY i.clause_id, i.seq
                 """, policyId);
+        Set<Long> ruleItemIds = itemIdsWithRules(policyId);
+        for (Map<String, Object> r : rows) {
+            Long itemId = rowItemId(r.get("item_id"));
+            if (itemId != null && ruleItemIds.contains(itemId)) {
+                r.put("disposition", "RULE");
+                r.put("reason_code", null);
+                r.put("reason_detail", null);
+                r.put("missing_fields", null);
+            }
+        }
+        return rows;
     }
 
     public String annotationCsv(Long policyId) {
