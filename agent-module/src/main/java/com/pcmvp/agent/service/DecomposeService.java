@@ -1343,116 +1343,6 @@ public class DecomposeService {
         sb.append("{\"field\":\"exemption\",\"op\":\"eq\",\"value\":false}]}\n\n");
     }
 
-    List<Rule> ruleDraftsHeuristic(Policy p, List<Clause> clauses, Map<Long, String> domains) {
-        Map<String, List<Clause>> groups = groupByDomain(clauses, domains);
-        List<Rule> out = new ArrayList<>();
-        for (Map.Entry<String, List<Clause>> entry : groups.entrySet()) {
-            switch (entry.getKey()) {
-                case "lease" -> out.addAll(leaseRuleDraftsHeuristic(p, entry.getValue()));
-                case "guarantee" -> out.addAll(guaranteeRuleDraftsHeuristic(p, entry.getValue()));
-                case "asset" -> out.addAll(assetRuleDraftsHeuristic(p, entry.getValue()));
-                default -> {
-                    // general 不生成可量化规则
-                }
-            }
-        }
-        return out;
-    }
-
-    private List<Rule> assetRuleDraftsHeuristic(Policy p, List<Clause> clauses) {
-        List<Rule> out = new ArrayList<>();
-        int i = nextRuleIndex(p.getId());
-        for (Clause c : clauses) {
-            String s = c.getContent();
-            Rule r = null;
-            if (s.contains("进场") && s.contains("账面价值")) {
-                Matcher m = Pattern.compile("账面价值(达到|超过)?(\\d+)万").matcher(s);
-                long amount = m.find() ? Long.parseLong(m.group(2)) : 50;
-                r = draft(p, c, "D-" + p.getId() + "-" + i, "应进场未进场", "红",
-                        List.of(Map.of("field", "disposal_mode", "op", "eq", "value", "非公开协议转让"),
-                                Map.of("field", "exemption", "op", "eq", "value", false),
-                                Map.of("field", "book_value", "op", "gte", "value", amount)));
-            } else if (s.contains("评估") && (s.contains("有效期") || s.contains("1年"))) {
-                r = draft(p, c, "D-" + p.getId() + "-" + i, "评估报告超有效期", "红",
-                        List.of(Map.of("field", "days_since_assessment", "op", "gt", "value", 365)));
-            } else if (s.contains("挂牌价") && s.contains("评估结果")) {
-                r = draft(p, c, "D-" + p.getId() + "-" + i, "挂牌价低于评估结果", "红",
-                        List.of(Map.of("field", "listing_price", "op", "lt_field", "value", "appraised_value")));
-            } else if (s.contains("决议")) {
-                r = draft(p, c, "D-" + p.getId() + "-" + i, "决策程序要件缺失", "黄",
-                        List.of(Map.of("field", "resolution_no", "op", "eq", "value", "")));
-            } else if (s.contains("成交") && s.contains("90%")) {
-                r = draft(p, c, "D-" + p.getId() + "-" + i, "成交价显著低于挂牌价", "黄",
-                        List.of(Map.of("field", "deal_discount", "op", "lt", "value", 0.9)));
-            }
-            if (r != null) {
-                out.add(r);
-                i++;
-            }
-        }
-        return out;
-    }
-
-    private List<Rule> leaseRuleDraftsHeuristic(Policy p, List<Clause> clauses) {
-        List<Rule> out = new ArrayList<>();
-        int i = nextRuleIndex(p.getId());
-        for (Clause c : clauses) {
-            String s = c.getContent();
-            String code = "D-" + p.getId() + "-" + i;
-            Rule r = null;
-            if ((s.contains("租赁期限") || s.contains("租期"))
-                    && (s.contains("5 年") || s.contains("5年") || s.contains("五年"))) {
-                r = draft(p, c, code, "租赁期限超五年未经批准", "黄",
-                        List.of(Map.of("field", "lease_term_months", "op", "gt", "value", 60)));
-            } else if (s.contains("拖欠租金") || s.contains("欠租")) {
-                r = draft(p, c, code, "拖欠租金超过押金", "黄",
-                        List.of(Map.of("field", "deposit_amount", "op", "lt_field", "value", "rent_arrears")));
-            } else if (s.contains("不得低于") && (s.contains("市场参考") || s.contains("评估"))) {
-                r = draft(p, c, code, "租金低于评估价", "黄",
-                        List.of(Map.of("field", "monthly_rent", "op", "lt_field", "value", "appraised_rent")));
-            } else if ((s.contains("未经") && (s.contains("审批") || s.contains("备案")))
-                    && (s.contains("出租") || s.contains("对外出租"))) {
-                r = draft(p, c, code, "未经审批或备案擅自出租", "红",
-                        List.of(Map.of("field", "supervisor_approval_no", "op", "eq", "value", ""),
-                                Map.of("field", "fiscal_filing_no", "op", "eq", "value", "")));
-            }
-            if (r != null) {
-                out.add(r);
-                i++;
-            }
-        }
-        return out;
-    }
-
-    private List<Rule> guaranteeRuleDraftsHeuristic(Policy p, List<Clause> clauses) {
-        List<Rule> out = new ArrayList<>();
-        int i = nextRuleIndex(p.getId());
-        for (Clause c : clauses) {
-            String s = c.getContent();
-            String code = "D-" + p.getId() + "-" + i;
-            Rule r = null;
-            if (s.contains("反担保") && (s.contains("不得") || s.contains("未"))) {
-                r = draft(p, c, code, "未落实反担保", "黄",
-                        List.of(Map.of("field", "counter_guarantee", "op", "eq", "value", false)));
-            } else if (s.contains("决议")) {
-                r = draft(p, c, code, "决策程序要件缺失", "黄",
-                        List.of(Map.of("field", "resolution_no", "op", "eq", "value", "")));
-            } else if (s.contains("担保余额") && s.contains("净资产")) {
-                Matcher m = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*%").matcher(s);
-                if (m.find()) {
-                    double ratio = Double.parseDouble(m.group(1)) / 100d;
-                    r = draft(p, c, code, "担保余额占净资产比例超限", "红",
-                            List.of(Map.of("field", "balance_ratio", "op", "gt", "value", ratio)));
-                }
-            }
-            if (r != null) {
-                out.add(r);
-                i++;
-            }
-        }
-        return out;
-    }
-
     private static final Set<String> ASSET_FIELDS = Set.of(
             "declaration_material",
             "disposal_mode", "exemption", "book_value", "appraised_value", "listing_price",
@@ -1814,18 +1704,6 @@ public class DecomposeService {
                 "guarantee_amount", "days_since_assessment", "deal_discount").contains(field);
     }
 
-    /** 保留旧方法供兼容；新拆解按 clause.domain 分组，不再用它做规则场景。 */
-    static String scenarioOf(Policy p) {
-        Long libraryId = p == null ? null : p.getLibraryId();
-        if (libraryId == null) return null;
-        return switch (libraryId.intValue()) {
-            case 1 -> "asset";
-            case 2 -> "guarantee";
-            case 3 -> "lease";
-            default -> null;
-        };
-    }
-
     private void bindReviewScenario(Policy p, List<Rule> drafts) {
         if (drafts.isEmpty()) return;
         Set<String> seen = new HashSet<>();
@@ -1884,26 +1762,6 @@ public class DecomposeService {
             }
         }
         ruleSourceMapper.insert(s);
-    }
-
-    private Rule draft(Policy p, Clause c, String code, String name, String severity, List<Map<String, Object>> dsl) {
-        Rule r = new Rule();
-        r.setCode(code);
-        r.setName(name);
-        r.setSeverity(severity);
-        try {
-            r.setDsl(om.writeValueAsString(dsl));
-        } catch (Exception e) {
-            log.warn("serialize heuristic rule dsl failed policyId={} clauseNo={}", p.getId(), c.getClauseNo(), e);
-            r.setDsl("[]");
-        }
-        r.setClauseRef(c.getClauseNo());
-        r.setClauseId(c.getId());
-        r.setScenario(scenarioOf(p));
-        r.setStatus("draft");
-        r.setEnabled(true);
-        r.setVersion(1L);
-        return r;
     }
 
     private int nextRuleIndex(Long policyId) {
