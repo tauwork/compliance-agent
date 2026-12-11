@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -34,6 +35,13 @@ public class DeepSeekClient {
 
     /** DB 配置没填超时时的兜底秒数；与 ModelConfigService.save() 的默认值一致。 */
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
+
+    /**
+     * 结构化抽取类用途：输出必须是严格 JSON、条数受原文约束，用低温降低每次产出的抖动。
+     * 对话/归因等生成型用途不在此列，保持模型默认温度。
+     */
+    private static final Set<String> STRUCTURED_PURPOSES = Set.of(
+            "decompose", "scenario-classify", "lease_attachment_extract", "content_check");
 
     /** 生效配置快照：只由 DB 构造，null 表示未配置（不回退环境变量） */
     private record Effective(String baseUrl, String apiKey, String model, String reasonerModel, int timeoutSeconds) {}
@@ -94,6 +102,10 @@ public class DeepSeekClient {
             m.put("role", "user");
             m.put("content", maskedUser);
             body.put("stream", false);
+            Double temperature = temperatureFor(purpose);
+            if (temperature != null) {
+                body.put("temperature", temperature);
+            }
 
             JsonNode resp;
             {
@@ -153,6 +165,15 @@ public class DeepSeekClient {
         factory.setConnectTimeout(5_000);
         factory.setReadTimeout(Math.max(1, timeoutSeconds) * 1000);
         return RestClient.builder().requestFactory(factory).build();
+    }
+
+    /** 结构化抽取类用途返回配置的低温；其余用途返回 null（不传，保持模型默认）。 */
+    private Double temperatureFor(String purpose) {
+        if (purpose == null || !STRUCTURED_PURPOSES.contains(purpose)) {
+            return null;
+        }
+        double t = props.getStructuredTemperature();
+        return t < 0 ? null : t;
     }
 
     /**

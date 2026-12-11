@@ -105,6 +105,9 @@ app:
     # 连接参数不在这里配置：baseUrl/apiKey/model/reasonerModel/timeoutSeconds 只认
     # 系统管理→模型配置（sys_model_provider）。删掉 env 兜底后，界面关 = LLM 关。
     demo-fallback: true
+    # 结构化抽取类用途（拆解/域分类/附件抽取/内容核查）的采样温度。低温收敛每次产出的条数抖动；
+    # 对话/归因不传温度，保持模型默认。负数 = 不传。
+    structured-temperature: ${LLM_STRUCTURED_TEMPERATURE:0.2}
     # 成本单价（CNY / 百万 token）：留空 = 未配置，看板成本显示 —。
     # 价格会变且需以官网定价页为准，故不写死具体数字，按环境变量注入。
     prompt-price-per-million: ${LLM_PRICE_PROMPT_PER_MILLION:}
