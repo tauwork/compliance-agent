@@ -30,6 +30,10 @@ app:
   log:
     # 运行日志目录；容器内可通过 LOG_PATH 覆盖并挂载持久化卷
     path: ${LOG_PATH:logs}
+  decompose:
+    # 拆解时并发的 LLM 批次数。拆解耗时主要是 LLM 往返、批间无依赖，可并行提速；
+    # 调大更快但受模型/网关限流约束，默认 10。
+    llm-concurrency: ${DECOMPOSE_LLM_CONCURRENCY:10}
   structure:
     v2:
       # 结构层开关（B1a）：默认关闭 = 只加表，行为与旧实现一致。

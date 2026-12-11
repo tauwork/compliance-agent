@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.pcmvp.audit.service.HashChainService;
 import com.pcmvp.llm.DeepSeekClient;
+import com.pcmvp.llm.UserContext;
 import com.pcmvp.policy.classify.PolicyScenarioDetector;
 import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.ClauseItem;
@@ -38,6 +39,8 @@ import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.service.RuleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +56,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -93,6 +101,14 @@ public class DecomposeService {
     private final com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine;
     private final com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry;
     private final ObjectMapper om = new ObjectMapper();
+
+    /**
+     * 拆解时并发的 LLM 批次上限。拆解耗时几乎全是 LLM 往返，且批与批互不依赖，
+     * 并发执行收益最大；调大更快，但受模型/网关限流约束，默认 6。
+     * 手动 new（单测）时字段保留默认值，不依赖 Spring 注入。
+     */
+    @Value("${app.decompose.llm-concurrency:6}")
+    private int llmConcurrency = 6;
 
     public DecomposeService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                             ObligationMapper obligationMapper, ControlPointMapper controlPointMapper,
@@ -508,8 +524,40 @@ public class DecomposeService {
 
     // ---------------- ②③④ LLM 路径 ----------------
 
+    /** 义务抽取每批条款数：单次 prompt 不宜过长，分批后并发执行、最后统一落库。 */
+    private static final int OBLIGATION_BATCH_SIZE = 10;
+
+    /** 义务抽取的中间结果：解析阶段只产出数据，落库统一在主线程完成。 */
+    private record ObligationDraft(Clause clause, String type, String description, String dept,
+                                   String threshold, String deadline, String bizStage, String checkMode) {
+    }
+
+    /**
+     * ②③ 要素抽取：按条款分批并发调用 LLM，全部成功后再统一落库。
+     * <p>任何一批失败都抛错，由调用方整体降级为启发式（与单次调用时代的语义一致）；
+     * 因为落库放在最后一步，不会出现「部分条款走 LLM、其余走启发式」的重复义务。
+     */
     private void llmDecompose(Policy p, List<Clause> clauses) {
         List<ClauseRef> refs = clauseRefs(clauses);
+        List<Callable<List<ObligationDraft>>> tasks = new ArrayList<>();
+        for (int from = 0; from < refs.size(); from += OBLIGATION_BATCH_SIZE) {
+            List<ClauseRef> batch = new ArrayList<>(
+                    refs.subList(from, Math.min(refs.size(), from + OBLIGATION_BATCH_SIZE)));
+            tasks.add(() -> extractObligations(p, batch));
+        }
+        List<List<ObligationDraft>> results;
+        try {
+            results = runParallel(tasks);
+        } catch (Exception e) {
+            throw new IllegalStateException("llm obligation extraction failed", e);
+        }
+        for (List<ObligationDraft> drafts : results) {
+            persistObligations(drafts);
+        }
+    }
+
+    /** 单批条款的义务抽取：只解析、不落库。 */
+    private List<ObligationDraft> extractObligations(Policy p, List<ClauseRef> refs) {
         StringBuilder sb = new StringBuilder();
         sb.append("以下是《").append(p.getTitle()).append("》的条款列表，请逐条抽取义务并输出 JSON 数组。\n");
         sb.append("每项格式：{\"clauseRef\":\"C1\",\"type\":\"duty|forbid|procedure|authorize\",");
@@ -537,6 +585,7 @@ public class DecomposeService {
         Map<String, Integer> seenRef = new LinkedHashMap<>();
         Map<String, Integer> seenNo = new LinkedHashMap<>();
         Map<String, Integer> seenTitle = new LinkedHashMap<>();
+        List<ObligationDraft> out = new ArrayList<>();
         int skipped = 0;
         for (JsonNode n : arr) {
             Clause c = resolveClause(refs, n, seenRef, seenNo, seenTitle);
@@ -547,30 +596,46 @@ public class DecomposeService {
                         n.path("title").asText(""));
                 continue;
             }
-            if (!n.path("type").asText("").isBlank()) {
-                c.setClauseType(n.path("type").asText());
-                clauseMapper.updateById(c);
-            }
-            Obligation o = new Obligation();
-            o.setClauseId(c.getId());
-            o.setDescription(n.path("obligation").asText(c.getContent()));
-            o.setDept(n.path("dept").asText("资产管理部"));
-            o.setThreshold(n.path("threshold").asText(""));
-            o.setDeadline(n.path("deadline").asText(""));
-            o.setRevisedBy("ai");
-            obligationMapper.insert(o);
-            ControlPoint cp = new ControlPoint();
-            cp.setObligationId(o.getId());
-            cp.setBizStage(n.path("bizStage").asText("交易"));
-            cp.setCheckMode(n.path("checkMode").asText("事前"));
-            cp.setBindFields("");
-            controlPointMapper.insert(cp);
+            out.add(new ObligationDraft(c, n.path("type").asText(""),
+                    n.path("obligation").asText(c.getContent()),
+                    n.path("dept").asText("资产管理部"),
+                    n.path("threshold").asText(""),
+                    n.path("deadline").asText(""),
+                    n.path("bizStage").asText("交易"),
+                    n.path("checkMode").asText("事前")));
         }
         if (skipped > 0) {
             log.warn("llm obligation items skipped policyId={} skipped={} total={}",
                     p.getId(), skipped, arr.size());
         }
+        return out;
     }
+
+    /** 义务/控制点落库：保持主线程串行写库，避免与并发 LLM 调用争用连接。 */
+    private void persistObligations(List<ObligationDraft> drafts) {
+        for (ObligationDraft d : drafts) {
+            Clause c = d.clause();
+            if (d.type() != null && !d.type().isBlank()) {
+                c.setClauseType(d.type());
+                clauseMapper.updateById(c);
+            }
+            Obligation o = new Obligation();
+            o.setClauseId(c.getId());
+            o.setDescription(d.description());
+            o.setDept(d.dept());
+            o.setThreshold(d.threshold());
+            o.setDeadline(d.deadline());
+            o.setRevisedBy("ai");
+            obligationMapper.insert(o);
+            ControlPoint cp = new ControlPoint();
+            cp.setObligationId(o.getId());
+            cp.setBizStage(d.bizStage());
+            cp.setCheckMode(d.checkMode());
+            cp.setBindFields("");
+            controlPointMapper.insert(cp);
+        }
+    }
+
 
     /**
      * 规则草稿的返回格式是 {@code {"rules":[...],"needs":[...]}}；
@@ -637,6 +702,14 @@ public class DecomposeService {
 
     // ---------------- ⑤ 规则草稿 ----------------
 
+    /** 一批条款项的规则草稿结果：规则与缺口一起返回，由调用方串行合并，避免并发写共享集合。 */
+    private record BatchResult(List<Rule> rules, Map<Long, RuleCoverageService.GapInfo> gaps) {
+    }
+
+    /** 规则草稿批次任务：条款 + 业务域 + 该批条款项。 */
+    private record RuleBatch(Clause clause, String domain, List<ClauseItem> items) {
+    }
+
     private List<Rule> ruleDraftsFromLlm(Policy p, List<Clause> clauses, List<ClauseItem> items,
                                           Map<Long, String> domains,
                                           Map<Long, RuleCoverageService.GapInfo> gaps) {
@@ -648,15 +721,33 @@ public class DecomposeService {
         // 模板优先占位：配置化模板先进入去重表，LLM 只补充模板未覆盖的情形，
         // 避免同一条件被 LLM 先占用、导致规则挂到错误条款项上。
         out.addAll(templateRules(p, clauses, items, domains));
+
+        // 批与批之间互不依赖：并发调用 LLM，结果按条款/批次顺序合并，规则编码仍保持确定性。
+        List<RuleBatch> batches = new ArrayList<>();
         for (Clause c : clauses) {
             String domain = domains.get(c.getId());
             if (domain == null || PolicyScenarioDetector.GENERAL.equals(domain)) continue;
             List<ClauseItem> list = byClause.get(c.getId());
             if (list == null || list.isEmpty()) continue;
             for (int from = 0; from < list.size(); from += ITEM_BATCH_SIZE) {
-                List<ClauseItem> batch = list.subList(from, Math.min(list.size(), from + ITEM_BATCH_SIZE));
-                out.addAll(ruleDraftsForItems(p, domain, c, batch, clauses, items, gaps));
+                List<ClauseItem> batch = new ArrayList<>(
+                        list.subList(from, Math.min(list.size(), from + ITEM_BATCH_SIZE)));
+                batches.add(new RuleBatch(c, domain, batch));
             }
+        }
+        List<Callable<BatchResult>> tasks = new ArrayList<>(batches.size());
+        for (RuleBatch batch : batches) {
+            tasks.add(() -> ruleDraftsForItems(p, batch.domain(), batch.clause(), batch.items(), clauses, items));
+        }
+        List<BatchResult> results;
+        try {
+            results = runParallel(tasks);
+        } catch (Exception e) {
+            throw new IllegalStateException("parallel rule drafting failed", e);
+        }
+        for (BatchResult result : results) {
+            out.addAll(result.rules());
+            gaps.putAll(result.gaps());
         }
         int index = nextRuleIndex(p.getId());
         for (Rule r : out) {
@@ -703,9 +794,9 @@ public class DecomposeService {
     /** 「缺事实」说明的最大长度，超过的视为模型跑题，丢弃。 */
     private static final int MAX_FACT_CHARS = 100;
 
-    private List<Rule> ruleDraftsForItems(Policy p, String domain, Clause clause, List<ClauseItem> batch,
-                                           List<Clause> allClauses, List<ClauseItem> allItems,
-                                           Map<Long, RuleCoverageService.GapInfo> gaps) {
+    private BatchResult ruleDraftsForItems(Policy p, String domain, Clause clause, List<ClauseItem> batch,
+                                           List<Clause> allClauses, List<ClauseItem> allItems) {
+        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
         List<Rule> out = new ArrayList<>();
         // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
         // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
@@ -788,14 +879,14 @@ public class DecomposeService {
             log.warn("llm rule draft unavailable policyId={} clause={} items={}",
                     p.getId(), clause.getClauseNo(), batch.size());
             markItemSystemError(gaps, batch, "规则生成模型不可用，可重新拆解");
-            return out;
+            return new BatchResult(out, gaps);
         }
         JsonNode root = parseRuleDrafts(resp);
         if (root == null) {
             log.warn("llm rule draft json failed policyId={} clause={} items={}",
                     p.getId(), clause.getClauseNo(), batch.size());
             markItemSystemError(gaps, batch, "规则生成结果无法解析为 JSON，可重新拆解");
-            return out;
+            return new BatchResult(out, gaps);
         }
         JsonNode arr = root.isArray() ? root : root.path("rules");
         for (JsonNode n : arr) {
@@ -878,7 +969,7 @@ public class DecomposeService {
         if (!root.isArray()) {
             recordMissingFacts(p, domain, clause, batch, root.path("needs"), out, gaps, refClausesByItem);
         }
-        return out;
+        return new BatchResult(out, gaps);
     }
 
     /** 去掉模型自作主张缀在事实后面的处理建议，避免与固定说明重复。 */
@@ -1851,6 +1942,50 @@ public class DecomposeService {
         if (s.contains("决议") || s.contains("程序") || s.contains("决策")) return "procedure";
         if (s.contains("可以") || s.contains("经批准")) return "authorize";
         return "duty";
+    }
+
+    /**
+     * 并发执行 LLM 任务（虚拟线程 + 固定窗口），并按输入顺序返回结果。
+     *
+     * <p>按窗口 {@code llmConcurrency} 分批 {@code invokeAll}：并发压在限流阈值内，
+     * 异常时该窗口内的任务也全部结束后才抛出，不会留下无人等待的在途调用。
+     * 提交前显式传递 {@link UserContext} 与 MDC，否则拆解链路的
+     * {@code llm_call_log.user_id} 和日志 trace 会在工作线程里丢失。
+     */
+    private <T> List<T> runParallel(List<Callable<T>> tasks) throws Exception {
+        if (tasks == null || tasks.isEmpty()) return List.of();
+        int window = Math.max(1, llmConcurrency);
+        Long userId = UserContext.get();
+        Map<String, String> mdc = MDC.getCopyOfContextMap();
+        List<Callable<T>> wrapped = new ArrayList<>(tasks.size());
+        for (Callable<T> task : tasks) {
+            wrapped.add(() -> {
+                UserContext.set(userId);
+                if (mdc != null) MDC.setContextMap(mdc);
+                try {
+                    return task.call();
+                } finally {
+                    UserContext.clear();
+                    MDC.clear();
+                }
+            });
+        }
+        List<T> results = new ArrayList<>(tasks.size());
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int from = 0; from < wrapped.size(); from += window) {
+                List<Callable<T>> wave = wrapped.subList(from, Math.min(wrapped.size(), from + window));
+                for (Future<T> future : pool.invokeAll(wave)) {
+                    try {
+                        results.add(future.get());
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause();
+                        if (cause instanceof Exception ex) throw ex;
+                        throw e;
+                    }
+                }
+            }
+        }
+        return results;
     }
 
     private static String truncate(String s, int max) {
