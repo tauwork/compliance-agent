@@ -4,12 +4,15 @@ import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * prompt 字节级基线：字段指南改由 field-guide.yml 渲染后，输出必须与旧
  * appendFieldGuide（阶段1修正后的基线，提交 64bd7f5/9e4c385）逐字节一致——
  * prompt 文本变化会直接改变 LLM 拆解结果，回归成本失控。
- * 有意修改指南文案时：更新对应基线 + bump DecomposeService.RULE_PROMPT_VERSION。
+ * 有意修改指南文案时：更新对应基线（内容哈希自动并入 prompt_version，
+ * 见 DecomposeService.rulePromptVersion）；Java 侧 prompt 骨架变更才需
+ * bump DecomposeService.RULE_PROMPT_VERSION。
  */
 class FieldGuideSnapshotTest {
 
@@ -18,6 +21,8 @@ class FieldGuideSnapshotTest {
             null, null, null, null, null, null, null, null, null, null,
             null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"),
             new FieldGuideRegistry("classpath:field-guide.yml"));
+
+    private final FieldGuideRegistry registry = new FieldGuideRegistry("classpath:field-guide.yml");
 
     private String guide(String scenario) {
         StringBuilder sb = new StringBuilder();
@@ -38,6 +43,12 @@ class FieldGuideSnapshotTest {
     @Test
     void assetGuideIsByteIdenticalToBaseline() {
         assertEquals(ASSET_BASELINE, guide("asset"));
+    }
+
+    @Test
+    void contentHashIsTwelveHexAndStable() {
+        assertTrue(registry.contentHash().matches("[0-9a-f]{12}"), registry.contentHash());
+        assertEquals(registry.contentHash(), new FieldGuideRegistry("classpath:field-guide.yml").contentHash());
     }
 
     private static final String LEASE_BASELINE = """

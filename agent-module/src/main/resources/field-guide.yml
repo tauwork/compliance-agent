@@ -6,7 +6,8 @@
 #   - asset 示例键名 clauseRef 与解析端 itemRef 不一致，整条草稿被静默丢弃；
 #   - isNumericField 与指南"数值"字段集合漂移。
 # 渲染文本的字节级基线由 FieldGuideSnapshotTest 锁定；改 guide 文案 = prompt 变更，
-# 必须有意为之并 bump DecomposeService.RULE_PROMPT_VERSION。
+# 必须有意为之并过快照测试；guide 内容哈希自动并入 prompt_version
+# （DecomposeService.rulePromptVersion），Java 侧 prompt 骨架变更才需 bump RULE_PROMPT_VERSION。
 #
 # 字段行渲染格式：- {names 用 / 连接}：{guide}\n（与旧 appendFieldGuide 输出逐字节一致）
 # values 语义：声明即校验——eq/neq 的 value 不在 values 内会被 dslRejectReason 拒绝，

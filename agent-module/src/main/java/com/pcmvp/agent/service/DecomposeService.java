@@ -78,6 +78,15 @@ public class DecomposeService {
     private static final String PROMPT_VERSION = "decompose-v2";
     private static final String RULE_PROMPT_VERSION = "rule-v4";
 
+    /**
+     * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
+     * 指南一变 prompt_version 即变，不依赖人工 bump；RULE_PROMPT_VERSION 只在
+     * Java 侧 prompt 骨架变更时才需要 bump（列宽 VARCHAR(32)：8 + 12 位哈希 = 20）。
+     */
+    private String rulePromptVersion() {
+        return RULE_PROMPT_VERSION + "-" + fieldGuideRegistry.contentHash();
+    }
+
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
     private final ObligationMapper obligationMapper;
@@ -252,7 +261,7 @@ public class DecomposeService {
                 ruleItemIds.add(decision.itemId());
             }
         }
-        coverage.backfillItems(policyId, clauses, items, ruleItemIds, gaps, RULE_PROMPT_VERSION);
+        coverage.backfillItems(policyId, clauses, items, ruleItemIds, gaps, rulePromptVersion());
         Map<String, Object> coverageSummary = coverage.coverage(policyId);
         bindReviewScenario(p, stored);
 
@@ -1278,7 +1287,8 @@ public class DecomposeService {
 
     /**
      * 渲染场景字段指南。内容唯一来源是 field-guide.yml（{@link FieldGuideRegistry}），
-     * Java 只管调用；改指南文案 = prompt 变更，须 bump RULE_PROMPT_VERSION 并过快照测试。
+     * Java 只管调用；改指南文案 = prompt 变更，内容哈希自动并入 prompt_version，
+     * 改动须过快照测试；Java 侧 prompt 骨架变更才需要 bump RULE_PROMPT_VERSION。
      */
     void appendFieldGuide(StringBuilder sb, String scenario) {
         fieldGuideRegistry.render(sb, scenario);
@@ -1629,7 +1639,7 @@ public class DecomposeService {
             s.setEvidenceMatched(normalizeForMatch(c.getContent()).contains(normalizeForMatch(evidenceQuote)));
         }
         s.setGenerationMode("deepseek".equals(mode) ? "llm" : "heuristic");
-        s.setPromptVersion("deepseek".equals(mode) ? RULE_PROMPT_VERSION : "heuristic-v1");
+        s.setPromptVersion("deepseek".equals(mode) ? rulePromptVersion() : "heuristic-v1");
         s.setSourceFileId(p.getSourceFileId());
         if (c.getLocator() != null && !c.getLocator().isBlank()) {
             try {
