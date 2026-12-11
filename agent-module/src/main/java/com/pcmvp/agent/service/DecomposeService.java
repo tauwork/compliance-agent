@@ -76,7 +76,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v3";
+    private static final String RULE_PROMPT_VERSION = "rule-v4";
 
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
@@ -1268,13 +1268,13 @@ public class DecomposeService {
         return groups;
     }
 
-    private void appendFieldGuide(StringBuilder sb, String scenario) {
+    void appendFieldGuide(StringBuilder sb, String scenario) {
         String materialPrimitive =
                 "- declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted";
         if ("lease".equals(scenario)) {
             sb.append(materialPrimitive)
                     .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
-            sb.append("- lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」；");
+            sb.append("- lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」\n");
             sb.append("- nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED\n");
             sb.append("- nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING\n");
             sb.append("- nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；")
@@ -1350,7 +1350,7 @@ public class DecomposeService {
         sb.append("- resolution_no：字符串，空串表示缺失\n");
         sb.append("- days_since_assessment：数值（天数）\n");
         sb.append("- deal_discount：数值（成交价/挂牌价比值，如 0.9）\n");
-        sb.append("示例：{\"clauseRef\":\"C1\",\"name\":\"非公开协议转让未经审批\",\"severity\":\"红\",");
+        sb.append("示例：{\"itemRef\":\"<itemKey>\",\"name\":\"非公开协议转让未经审批\",\"severity\":\"红\",");
         sb.append("\"evidenceQuote\":\"应当进场公开转让\",");
         sb.append("\"dsl\":[{\"field\":\"disposal_mode\",\"op\":\"eq\",\"value\":\"非公开协议转让\"},");
         sb.append("{\"field\":\"exemption\",\"op\":\"eq\",\"value\":false}]}\n\n");
@@ -1370,22 +1370,18 @@ public class DecomposeService {
             "lease_term_months", "extension_months", "monthly_rent", "appraised_rent",
             "deposit_amount", "rent_arrears", "rent_adjust_clause", "sublease_clause",
             "sublease_occurred", "supervisor_approval_no", "fiscal_filing_no", "investor_approval_no",
-            "city_approval_no", "lease_area_sqm", "annual_rent", "exemption",
+            "city_approval_no", "lease_area_sqm", "annual_rent",
             "property_status", "funding_source", "coowner_consent", "property_use",
-            "platform_type", "trade_record_no", "bid_base_type", "appraisal_filing_no", "plan_filing_no",
+            "platform_type", "bid_base_type", "appraisal_filing_no",
             "bidder_count", "public_notice_days", "original_base_rent", "price_cut_ratio",
             "cumulative_price_cut", "price_below_explanation", "decision_meeting",
             "public_welfare_terms", "annual_filing_no", "change_type", "reapproval_no",
             "contract_end_date", "days_to_expiry", "internal_decision_no", "special_case_note",
-            "force_majeure_clause", "contract_type", "bears_operating_risk", "revenue_mode",
-            "property_type", "tenant_type", "is_supporting_commercial", "policy_program",
-            "approval_date", "contract_signed_date", "upload_date", "welfare_assessment_result",
             "internal_decision_done", "ownership_proof_type", "office_affairs_opinion_no",
             "qualification_conditions", "legal_review_no",
             "property_coowned", "nonpublic_tenant_proof", "nonpublic_intent_agreement");
     private static final Set<String> ALL_FIELDS = allFields();
     private static final Set<String> DISPOSAL_MODES = Set.of("进场挂牌转让", "非公开协议转让");
-    private static final Set<String> PRICING_MODES = Set.of("COMPETITIVE", "NEGOTIATED");
     private static final Set<String> LEASE_METHODS = Set.of("PUBLIC", "NON_PUBLIC");
     private static final Set<String> LAWFULNESS = Set.of("LAWFUL", "UNLAWFUL", "UNVERIFIED");
 
@@ -1397,7 +1393,7 @@ public class DecomposeService {
         return Set.copyOf(all);
     }
 
-    private static Set<String> fieldsFor(String scenario) {
+    static Set<String> fieldsFor(String scenario) {
         if ("lease".equals(scenario)) return LEASE_FIELDS;
         if ("guarantee".equals(scenario)) return GUARANTEE_FIELDS;
         if ("asset".equals(scenario)) return ASSET_FIELDS;
@@ -1428,11 +1424,6 @@ public class DecomposeService {
             String op = c.path("op").asText();
             JsonNode v = c.path("value");
             if (!fields.contains(field)) return "字段不在场景白名单：" + field;
-            boolean usesMarketRef = "market_rent_ref".equals(field)
-                    || ("lt_field".equals(op) && "market_rent_ref".equals(v.asText()));
-            if (usesMarketRef && containsAny(clauseText, "评估价", "评估价格")) {
-                return "条款要求对比评估价，但事实字段只有市场参考租金（缺 appraised_rent）";
-            }
             if ("lt_field".equals(op)) {
                 if (!fields.contains(v.asText())) return "比较字段不在场景白名单：" + v.asText();
                 continue;
@@ -1450,9 +1441,6 @@ public class DecomposeService {
             if ("disposal_mode".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
                 if (!DISPOSAL_MODES.contains(v.asText())) return "处置方式取值非法：" + v.asText();
             }
-            if ("pricing_mode".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!PRICING_MODES.contains(v.asText())) return "定价方式取值非法：" + v.asText();
-            }
             if ("lease_method".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
                 if (!LEASE_METHODS.contains(v.asText())) return "招租方式取值非法：" + v.asText();
             }
@@ -1465,7 +1453,7 @@ public class DecomposeService {
                 }
             }
             if ("entity_type".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!Set.of("GENERAL", "UNHOOKED", "INST_ENTERPRISE").contains(v.asText())) {
+                if (!Set.of("GENERAL", "INST_PUBLIC", "UNHOOKED", "INST_ENTERPRISE").contains(v.asText())) {
                     return "单位类型取值非法：" + v.asText();
                 }
             }
