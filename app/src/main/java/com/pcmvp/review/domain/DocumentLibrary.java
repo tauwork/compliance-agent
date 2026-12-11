@@ -9,7 +9,7 @@ import lombok.Setter;
 
 import java.time.LocalDateTime;
 
-/** 业务单据库。scenario 只标记内置三资库，供预审单据自动归集。 */
+/** 业务单据库。stage 区分正式单据和临时单据，两边不共用。scenario 只标记内置三资库，供预审单据自动归集。 */
 @Getter
 @Setter
 @NoArgsConstructor
@@ -26,6 +26,14 @@ public class DocumentLibrary {
     private String description;
 
     private String scenario;
+
+    /** lease / asset / guarantee / unclassified。空表示临时单据里临时建的库。 */
+    private String typeCode;
+
+    /** formal 正式单据，process 临时单据。 */
+    private String stage;
+
+    private Boolean predefined;
 
     private LocalDateTime createdAt;
 }

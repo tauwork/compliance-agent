@@ -899,7 +899,7 @@ watch(() => session.user?.id, () => {
 
 <style scoped>
 /* 高度接管视口：标题区之下整块铺满，输入框不再被挤到屏幕外 */
-.assist { max-width: 1100px; height: calc(100vh - 96px); display: flex; flex-direction: column; }
+.assist { max-width: 1100px; height: calc(100vh - var(--header-h) - var(--main-pad) * 2); display: flex; flex-direction: column; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .assist .pt { margin: 0 0 4px; }
 .assist .pdesc { margin: 0 0 14px; }

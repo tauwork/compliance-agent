@@ -28,10 +28,18 @@ public class BizDocument {
 
     private String origin;
 
-    /** process 过程单据，formal 正式单据 */
+    /** process 临时单据，formal 正式单据 */
     private String stage;
 
     private Long libraryId;
+
+    /** 单据类型表单。资产租赁使用固定字段。 */
+    private String formJson;
+
+    /** 大模型根据合同生成的审核契约。 */
+    private String auditContract;
+
+    private Integer formVersion;
 
     private LocalDateTime createdAt;
 }

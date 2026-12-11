@@ -1,7 +1,7 @@
 <template>
   <div>
     <h2 class="pt">审核场景</h2>
-    <p class="pdesc">一个审核场景可以勾选业务单据库、知识库、规则集和本体库。同一类单据可以建立多个场景。</p>
+    <p class="pdesc">一个审核场景可以勾选业务单据库、知识库、规则集和本体库。没有勾选业务单据库的场景不参与审核。在单据里点立即审核，只审核当前这一条。</p>
     <div style="margin-bottom: 14px">
       <el-button type="primary" @click="openCreate">＋ 新建场景</el-button>
       <el-button @click="router.push('/inspection')">存量扫描</el-button>

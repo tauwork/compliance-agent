@@ -18,8 +18,7 @@ public final class SystemCatalog {
                     new Item("/rules", "规则集"),
                     new Item("/ontology", "本体库"))),
             new Group("业务单据", List.of(
-                    new Item("/documents/formal", "正式单据"),
-                    new Item("/documents/process", "过程单据"))),
+                    new Item("/documents/formal", "正式单据"))),
             new Group("合规审核", List.of(
                     new Item("/reviews/scenarios", "审核场景"),
                     new Item("/reviews/records", "审核记录"))),

@@ -75,6 +75,7 @@ public class LeaseStructureParser {
         String content = normalize(clause.content());
         String clauseKey = clause.clauseKey() == null || clause.clauseKey().isBlank()
                 ? clause.policyId() + ":" + clause.clauseNo()
+                        + (clause.clauseId() == null ? "" : ":" + clause.clauseId())
                 : clause.clauseKey();
 
         List<NodeDraft> drafts = new ArrayList<>();

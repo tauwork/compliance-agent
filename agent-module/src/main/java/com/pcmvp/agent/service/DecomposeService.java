@@ -349,7 +349,21 @@ public class DecomposeService {
 
     // ---------------- ① 全文结构化（确定性） ----------------
 
-    private static final Pattern CLAUSE_P = Pattern.compile("(第[一二三四五六七八九十百零]+条)");
+    /** 只认行首条号。正文里的“本法第二十二条”是引用，不能再切开。 */
+    private static final Pattern CLAUSE_P = Pattern.compile(
+            "(?m)^[\\s\\p{Z}\\uE003\\uE004]*(第[一二三四五六七八九十百零]+条)");
+
+    static List<String> legacyClauseNos(String source) {
+        if (source == null || source.isBlank()) {
+            return List.of();
+        }
+        Matcher m = CLAUSE_P.matcher(source);
+        List<String> nos = new ArrayList<>();
+        while (m.find()) {
+            nos.add(m.group(1));
+        }
+        return nos;
+    }
 
     List<Clause> structuring(Policy p) {
         List<Clause> active = activeClauses(p.getId());
@@ -380,14 +394,13 @@ public class DecomposeService {
     private List<Clause> legacyStructuring(Policy p) {
         String source = p.getSourceText();
         String[] parts = CLAUSE_P.split(source);
-        Matcher m = CLAUSE_P.matcher(source);
-        List<String> nos = new ArrayList<>();
-        while (m.find()) nos.add(m.group(1));
+        List<String> nos = legacyClauseNos(source);
 
         List<Clause> pending = new ArrayList<>();
         List<String> texts = new ArrayList<>();
         for (int i = 0; i < nos.size(); i++) {
             String content = i + 1 < parts.length ? parts[i + 1].trim() : "";
+            content = content.replace('\uE003', ' ').replace('\uE004', ' ');
             content = content.replaceAll("\\s+", " ");
             if (content.isEmpty()) continue;
             Clause c = new Clause();
@@ -1711,6 +1724,11 @@ public class DecomposeService {
             String scenario = r.getScenario();
             Long setId = r.getSetId();
             if (scenario == null || setId == null) continue;
+            List<String> setScenarios = jdbc.queryForList(
+                    "SELECT scenario FROM rule_set WHERE id = ?", String.class, setId);
+            if (setScenarios.isEmpty() || setScenarios.get(0) == null || !setScenarios.get(0).equals(scenario)) {
+                continue;
+            }
             String key = scenario + ":" + setId;
             if (!seen.add(key)) continue;
             try {

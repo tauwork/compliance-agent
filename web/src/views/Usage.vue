@@ -622,8 +622,8 @@ onBeforeUnmount(() => {
 .usage { max-width: 1320px; }
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .head-text { min-width: 280px; }
-.pt { font-size: 20px; font-weight: 650; margin: 0 0 4px; color: #142033; }
-.pdesc { color: #6d7d92; font-size: 12.5px; line-height: 1.6; margin: 0 0 16px; }
+.pt { margin: 0 0 4px; }
+.pdesc { margin: 0 0 12px; }
 .filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .date { width: 250px; }
 .user-select { width: 140px; }

@@ -50,7 +50,7 @@ public class ReviewScopeResolverImpl implements ReviewScopeResolver {
             List<Long> docs = documentLinks.selectList(new LambdaQueryWrapper<ReviewScenarioDocumentLibrary>()
                             .eq(ReviewScenarioDocumentLibrary::getScenarioId, scenario.getId()))
                     .stream().map(ReviewScenarioDocumentLibrary::getLibraryId).toList();
-            boolean hit = docs.isEmpty() || docs.stream().anyMatch(libraryIds::contains);
+            boolean hit = !docs.isEmpty() && docs.stream().anyMatch(libraryIds::contains);
             if (!hit) continue;
             matched.add(scopeOf(scenario));
         }

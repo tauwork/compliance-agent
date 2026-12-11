@@ -186,6 +186,8 @@ export const createDocumentCategory = (name) => http.post('/review/documents/cat
 export const renameDocumentCategory = (id, name) => http.put(`/review/documents/categories/${id}`, { name }).then(r => r.data)
 export const deleteDocumentCategory = (id) => http.delete(`/review/documents/categories/${id}`)
 export const createDocumentLibrary = (body) => http.post('/review/documents/libraries', body).then(r => r.data)
+export const renameDocumentLibrary = (id, name) => http.put(`/review/documents/libraries/${id}`, { name }).then(r => r.data)
+export const deleteDocumentLibrary = (id) => http.delete(`/review/documents/libraries/${id}`)
 export const promoteReviewDocument = (id) => http.post(`/review/documents/${id}/formal`).then(r => r.data)
 export const getReviewScenarios = () => http.get('/review/scenarios').then(r => r.data)
 export const createReviewScenario = (body) => http.post('/review/scenarios', body).then(r => r.data)
@@ -200,9 +202,78 @@ export const createOntologyLibrary = (body) => http.post('/ontology/libraries', 
 export const getReviewDocument = (id) => http.get(`/review/documents/${id}`).then(r => r.data)
 export const createReviewDocument = (body) => http.post('/review/documents', body).then(r => r.data)
 export const updateReviewDocument = (id, body) => http.put(`/review/documents/${id}`, body).then(r => r.data)
+export const deleteReviewDocument = (id) => http.delete(`/review/documents/${id}`)
+export const extractLeaseDocument = (id) => http.post(`/review/documents/${id}/extract`).then(r => r.data)
 export const uploadReviewFile = (id, form) => http.post(`/review/documents/${id}/files`, form).then(r => r.data)
 export const downloadReviewFile = (id, fileId) => http.get(`/review/documents/${id}/files/${fileId}`, { responseType: 'blob' }).then(r => r.data)
 export const deleteReviewFile = (id, fileId) => http.delete(`/review/documents/${id}/files/${fileId}`)
 export const addReviewRecord = (id, body) => http.post(`/review/documents/${id}/records`, body).then(r => r.data)
 export const auditReviewDocument = (id) => http.post(`/review/documents/${id}/audit`).then(r => r.data)
+
+/** 审核过程按步骤推送。onStep 收到每一步；返回最终结论。接口不可用时退回一次性审核。 */
+export async function auditReviewDocumentStream(id, onStep) {
+  const res = await fetch(`/api/review/documents/${id}/audit/stream`, {
+    method: 'POST',
+    headers: {
+      'X-User-Id': localStorage.getItem('pcm-user-id') || '1',
+      Accept: 'text/event-stream'
+    }
+  })
+  if (res.status === 404) {
+    return auditReviewDocument(id)
+  }
+  if (!res.ok || !res.body) {
+    let message = '审核失败'
+    try {
+      const body = await res.json()
+      if (body?.message) message = body.message
+    } catch { /* 保留默认提示 */ }
+    throw new Error(message)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  let result = null
+  let paced = false
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const chunks = buf.split('\n\n')
+    buf = chunks.pop() || ''
+    const events = chunks.map(parseAuditEvent).filter(Boolean)
+    for (const parsed of events) {
+      if (parsed.name === 'step' && parsed.data) {
+        if (paced) await waitAuditStep()
+        paced = true
+        onStep(parsed.data)
+      }
+      if (parsed.name === 'done') result = parsed.data
+      if (parsed.name === 'error') throw new Error(parsed.data?.message || '审核失败')
+    }
+    paced = false
+  }
+  if (result == null) throw new Error('审核没有返回结果')
+  return result
+}
+
+function waitAuditStep() {
+  return new Promise(resolve => setTimeout(resolve, 280))
+}
+
+function parseAuditEvent(chunk) {
+  const lines = chunk.split('\n').filter(line => line && !line.startsWith(':'))
+  let name = 'message'
+  const data = []
+  for (const line of lines) {
+    if (line.startsWith('event:')) name = line.slice(6).trim()
+    else if (line.startsWith('data:')) data.push(line.slice(5).trim())
+  }
+  if (!data.length) return null
+  try {
+    return { name, data: JSON.parse(data.join('\n')) }
+  } catch {
+    return null
+  }
+}
 export const getReviewRecords = (type) => http.get('/review/records', { params: { type } }).then(r => r.data)

@@ -29,12 +29,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 业务单据审核：本体库对齐字段，规则集判定，知识库在判定后组织理由。
- * 附件不参与判定。
+ * 资产租赁用已保存表单和合同附件作为事实，表单覆盖附件抽取。
  */
 @Service
 public class DocumentAuditService {
@@ -69,52 +70,161 @@ public class DocumentAuditService {
 
     @Transactional
     public List<Map<String, Object>> audit(long documentId) {
+        return audit(documentId, step -> { });
+    }
+
+    /** progress 在每一步开始和完成时回调，供页面边审核边展示。判定规则与无进度的审核相同。 */
+    @Transactional
+    public List<Map<String, Object>> audit(long documentId, Consumer<Map<String, Object>> progress) {
+        Consumer<Map<String, Object>> tell = progress == null ? step -> { } : progress;
+        tellStep(tell, "doc", "读取单据", "run", null);
         BizDocument doc = documents.selectById(documentId);
         if (doc == null) {
             throw new IllegalArgumentException("单据不存在");
         }
+        tellStep(tell, "doc", "读取单据", "done", doc.getName());
         String business = businessOf(doc);
         String text = doc.getReviewText() == null ? "" : doc.getReviewText();
+        tellStep(tell, "scene", "匹配审核场景", "run", null);
         List<Map<String, Object>> matched = scenarios.matching(doc.getLibraryId());
         List<Map<String, Object>> out = new ArrayList<>();
         if (business == null) {
+            tellStep(tell, "scene", "匹配审核场景", "done", "单据没有业务类型");
+            tellStep(tell, "judge", "对照已发布规则判定", "done", "无法审核");
+            tellStep(tell, "save", "写入审核记录", "run", null);
             out.add(save(doc, null, "单据没有业务类型，无法审核", "UNCONFIGURED", List.of(), List.of()));
+            tellStep(tell, "save", "写入审核记录", "done", "已写入审核记录");
             return out;
         }
         if (matched.isEmpty()) {
-            out.add(one(doc, text, business, ReviewScope.legacy(business), "未匹配审核场景", List.of()));
-            return out;
+            tellStep(tell, "scene", "匹配审核场景", "done", "没有审核场景勾选了这张单据");
+            throw new IllegalArgumentException("没有审核场景勾选了这张单据所在的单据库，这次不审核");
         }
+        String names = matched.stream().map(item -> String.valueOf(item.get("name"))).reduce((a, b) -> a + "、" + b).orElse("");
+        tellStep(tell, "scene", "匹配审核场景", "done", names);
         for (Map<String, Object> scenario : matched) {
             ReviewScope scope = new ReviewScope(business, String.valueOf(scenario.get("name")),
                     longs(scenario.get("ruleSetIds")), new LinkedHashSet<>(longs(scenario.get("libraryIds"))));
             List<String> coverage = coverage(longs(scenario.get("ontologyLibraryIds")), business, scope);
-            out.add(one(doc, text, business, scope, String.valueOf(scenario.get("name")), coverage));
+            out.add(one(doc, text, business, scope, String.valueOf(scenario.get("name")), coverage, tell));
         }
         return out;
     }
 
+    private void tellStep(Consumer<Map<String, Object>> progress, String key, String label, String state, String detail) {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("key", key);
+        event.put("label", label);
+        event.put("state", state);
+        if (detail != null && !detail.isBlank()) event.put("detail", detail);
+        progress.accept(event);
+    }
+
     private Map<String, Object> one(BizDocument doc, String text, String business, ReviewScope scope,
-                                    String scenarioName, List<String> coverage) {
+                                    String scenarioName, List<String> coverage, Consumer<Map<String, Object>> progress) {
         List<Long> setIds = scope.usesRuleSets() ? scope.ruleSetIds() : null;
         List<Rule> selected = rules.selectRules(business, setIds);
         Set<String> fields = new LinkedHashSet<>();
         for (Rule rule : selected) {
             fields.addAll(rules.missingFields(rule, Map.of()));
         }
+        boolean lease = "lease".equals(business);
+        String factsLabel = lease ? "读取表单和合同附件" : "从审核文本抽取字段";
+        tellStep(progress, "facts", factsLabel, "run", null);
         Map<String, Object> fact = extract(text, fields);
-        if ("lease".equals(business)) {
+        boolean formIncluded = false;
+        boolean attachmentIncluded = false;
+        if (lease) {
             AttachmentExtractionService.Result extracted = attachmentFacts(doc);
             extracted.facts().forEach(fact::putIfAbsent);
+            attachmentIncluded = extracted.documents() != null && !extracted.documents().isEmpty();
+            formIncluded = mergeLeaseForm(doc, fact);
         }
         derive(fact);
+        String factsDetail = lease
+                ? (formIncluded && attachmentIncluded ? "已读取表单和合同附件"
+                : formIncluded ? "已读取已保存表单"
+                : attachmentIncluded ? "已读取合同附件" : "没有可读取的表单和附件")
+                : "已从审核文本抽取字段";
+        tellStep(progress, "facts", factsLabel, "done", factsDetail);
+        tellStep(progress, "judge", "对照已发布规则判定", "run", scenarioName);
         AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
-        String summary = scenarioName + "：" + label(verdict.result());
-        return save(doc, scenarioName, summary, verdict.result(), readHits(verdict.hitsJson()), verdict.coverage());
+        String summary = "UNCONFIGURED".equals(verdict.result())
+                ? scenarioName + "：规则集还没有已发布的可执行规则"
+                : scenarioName + "：" + label(verdict.result());
+        tellStep(progress, "judge", "对照已发布规则判定", "done", label(verdict.result()));
+        tellStep(progress, "save", "写入审核记录", "run", null);
+        Map<String, Object> saved = save(doc, scenarioName, summary, verdict.result(), readHits(verdict.hitsJson()), verdict.coverage(),
+                formIncluded || attachmentIncluded);
+        tellStep(progress, "save", "写入审核记录", "done", "已写入审核记录");
+        return saved;
+    }
+
+    /** 已保存的租赁表单覆盖附件抽取。金额写着 XX 这类占位时不当成数值。 */
+    private boolean mergeLeaseForm(BizDocument doc, Map<String, Object> fact) {
+        if (doc.getFormJson() == null || doc.getFormJson().isBlank()) return false;
+        Map<String, Object> form;
+        try {
+            form = om.readValue(doc.getFormJson(), new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            return false;
+        }
+        LocalDate start = parseDate(form.get("leaseStart"));
+        LocalDate end = parseDate(form.get("leaseEnd"));
+        if (end != null) fact.put("contract_end_date", end.toString());
+        if (start != null && end != null && !end.isBefore(start)) {
+            fact.put("lease_term_months", (double) ChronoUnit.MONTHS.between(start, end.plusDays(1)));
+        }
+        Double area = number(form.get("leaseArea"));
+        if (area != null) fact.put("lease_area_sqm", area);
+        Double deposit = number(form.get("deposit"));
+        if (deposit != null) fact.put("deposit_amount", deposit);
+        String funding = mapFundingSource(text(form.get("ownership")));
+        if (funding != null) fact.put("funding_source", funding);
+        String purpose = text(form.get("purpose"));
+        String use = mapPropertyUse(purpose);
+        if (use == null && purpose.contains("住")) use = "RESIDENTIAL";
+        if (use != null) fact.put("property_use", use);
+        String sign = text(form.get("signType"));
+        if (sign.contains("续")) fact.put("is_renewal", true);
+        else if (sign.contains("新")) fact.put("is_renewal", false);
+        String exchange = text(form.get("onExchange"));
+        if (exchange.contains("否") || exchange.contains("未达到")) fact.put("platform_type", "NONE");
+        else {
+            String platform = mapPlatform(exchange);
+            if (platform != null) fact.put("platform_type", platform);
+        }
+        return true;
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private static Double number(Object value) {
+        if (value instanceof Number number) return number.doubleValue();
+        String raw = text(value).replace(",", "");
+        if (!raw.matches("-?\\d+(\\.\\d+)?")) return null;
+        return Double.valueOf(raw);
+    }
+
+    private static LocalDate parseDate(Object value) {
+        String raw = text(value);
+        if (raw.length() < 10) return null;
+        try {
+            return LocalDate.parse(raw.substring(0, 10));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private Map<String, Object> save(BizDocument doc, String scenarioName, String summary, String result,
                                      List<Map<String, Object>> hits, List<String> coverage) {
+        return save(doc, scenarioName, summary, result, hits, coverage, false);
+    }
+
+    private Map<String, Object> save(BizDocument doc, String scenarioName, String summary, String result,
+                                     List<Map<String, Object>> hits, List<String> coverage, boolean filesIncluded) {
         ReviewRecord row = new ReviewRecord();
         row.setDocumentId(doc.getId());
         row.setReviewType("document");
@@ -128,7 +238,7 @@ public class DocumentAuditService {
         view.put("result", result);
         view.put("hits", hits);
         view.put("coverage", coverage);
-        view.put("filesIncluded", false);
+        view.put("filesIncluded", filesIncluded);
         view.put("recordId", row.getId());
         return view;
     }

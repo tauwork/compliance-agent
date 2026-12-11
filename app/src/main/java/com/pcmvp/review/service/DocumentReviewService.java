@@ -2,11 +2,14 @@ package com.pcmvp.review.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.audit.review.DocumentReviewSink;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.review.domain.BizDocument;
 import com.pcmvp.review.domain.BizDocumentFile;
+import com.pcmvp.review.domain.BizDocumentVersion;
 import com.pcmvp.review.domain.ReviewRecord;
 import com.pcmvp.review.mapper.BizDocumentFileMapper;
 import com.pcmvp.review.mapper.BizDocumentMapper;
+import com.pcmvp.review.mapper.BizDocumentVersionMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,16 +33,19 @@ public class DocumentReviewService implements DocumentReviewSink {
 
     private final BizDocumentMapper documents;
     private final BizDocumentFileMapper files;
+    private final BizDocumentVersionMapper versions;
     private final ReviewRecordMapper records;
     private final ReviewScenarioService scenarios;
     private final DocumentCatalogService catalog;
+    private final ObjectMapper om = new ObjectMapper();
     private final Path root;
 
     public DocumentReviewService(BizDocumentMapper documents, BizDocumentFileMapper files,
-                                 ReviewRecordMapper records, ReviewScenarioService scenarios,
-                                 DocumentCatalogService catalog) {
+                                 BizDocumentVersionMapper versions, ReviewRecordMapper records,
+                                 ReviewScenarioService scenarios, DocumentCatalogService catalog) {
         this.documents = documents;
         this.files = files;
+        this.versions = versions;
         this.records = records;
         this.scenarios = scenarios;
         this.catalog = catalog;
@@ -60,6 +66,10 @@ public class DocumentReviewService implements DocumentReviewSink {
         BizDocument doc = require(id);
         Map<String, Object> view = brief(doc, catalog.names());
         view.put("reviewText", doc.getReviewText());
+        view.put("form", readJson(doc.getFormJson()));
+        view.put("auditContract", readJson(doc.getAuditContract()));
+        view.put("formVersion", doc.getFormVersion() == null ? 0 : doc.getFormVersion());
+        view.put("versions", versionViews(id));
         view.put("files", fileViews(id));
         view.put("records", recordViews(records.selectList(new LambdaQueryWrapper<ReviewRecord>()
                 .eq(ReviewRecord::getDocumentId, id)
@@ -81,8 +91,18 @@ public class DocumentReviewService implements DocumentReviewSink {
         doc.setOrigin("manual");
         doc.setStage("formal".equals(stage) ? "formal" : "process");
         doc.setCreatedAt(LocalDateTime.now());
-        if (libraryId != null) {
+        if ("formal".equals(doc.getStage())) {
+            com.pcmvp.review.domain.DocumentLibrary lib = libraryId == null ? null : catalog.requireLibrary(libraryId);
+            if (lib == null || !"lease".equals(lib.getTypeCode())) {
+                throw new IllegalArgumentException("正式单据目前只有资产租赁");
+            }
+            doc.setLibraryId(lib.getId());
+            doc.setScenario("lease");
+        } else if (libraryId != null) {
             com.pcmvp.review.domain.DocumentLibrary lib = catalog.requireLibrary(libraryId);
+            if ("formal".equals(lib.getStage())) {
+                throw new IllegalArgumentException("这个单据库属于正式单据");
+            }
             doc.setLibraryId(lib.getId());
             doc.setScenario(lib.getScenario() != null ? lib.getScenario() : blankToNull(scenario));
         } else {
@@ -107,13 +127,87 @@ public class DocumentReviewService implements DocumentReviewSink {
     @Transactional
     public Map<String, Object> promote(long id) {
         BizDocument doc = require(id);
+        com.pcmvp.review.domain.DocumentLibrary lib = doc.getLibraryId() == null ? null : catalog.requireLibrary(doc.getLibraryId());
+        if (lib == null || !"lease".equals(lib.getTypeCode())) {
+            throw new IllegalArgumentException("正式单据目前只有资产租赁");
+        }
         doc.setStage("formal");
         documents.updateById(doc);
         return detail(id);
     }
 
     @Transactional
-    public Map<String, Object> addFile(long id, MultipartFile upload) {
+    public Map<String, Object> saveForm(long id, Object form, Object auditContract, String note) {
+        BizDocument doc = require(id);
+        String json;
+        String contractJson = null;
+        try {
+            json = form instanceof String text ? text : om.writeValueAsString(form == null ? Map.of() : form);
+            if (auditContract instanceof String contractText) {
+                contractJson = contractText;
+            } else if (auditContract != null) {
+                contractJson = om.writeValueAsString(auditContract);
+            }
+        } catch (Exception e) {
+            throw new IllegalArgumentException("表单无法保存");
+        }
+        int next = (doc.getFormVersion() == null ? 0 : doc.getFormVersion()) + 1;
+        doc.setFormJson(json);
+        doc.setFormVersion(next);
+        if (contractJson != null) {
+            doc.setAuditContract(contractJson);
+        }
+        String property = propertyName(form);
+        if (property != null) {
+            doc.setName(property);
+        }
+        documents.updateById(doc);
+        BizDocumentVersion version = new BizDocumentVersion();
+        version.setDocumentId(id);
+        version.setVersionNo(next);
+        version.setFormJson(json);
+        version.setAuditContract(doc.getAuditContract());
+        version.setNote(note == null || note.isBlank() ? "保存表单" : note.trim());
+        version.setCreatedAt(LocalDateTime.now());
+        versions.insert(version);
+        return detail(id);
+    }
+
+    /** 把审核契约写回单据和最新版本，不新增版本。 */
+    @Transactional
+    public Map<String, Object> replaceLatestContract(long id, String contractJson) {
+        BizDocument doc = require(id);
+        doc.setAuditContract(contractJson);
+        documents.updateById(doc);
+        BizDocumentVersion latest = versions.selectOne(new LambdaQueryWrapper<BizDocumentVersion>()
+                .eq(BizDocumentVersion::getDocumentId, id)
+                .orderByDesc(BizDocumentVersion::getVersionNo)
+                .last("limit 1"));
+        if (latest != null) {
+            latest.setAuditContract(contractJson);
+            versions.updateById(latest);
+        }
+        return detail(id);
+    }
+
+    @Transactional
+    public void deleteDocument(long id) {
+        require(id);
+        records.delete(new LambdaQueryWrapper<ReviewRecord>().eq(ReviewRecord::getDocumentId, id));
+        versions.delete(new LambdaQueryWrapper<BizDocumentVersion>().eq(BizDocumentVersion::getDocumentId, id));
+        for (BizDocumentFile file : filesOf(id)) {
+            try {
+                Files.deleteIfExists(filePath(file));
+            } catch (IOException ignored) {
+                // 文件已不在磁盘上时仍删除单据记录
+            }
+        }
+        files.delete(new LambdaQueryWrapper<BizDocumentFile>().eq(BizDocumentFile::getDocumentId, id));
+        documents.deleteById(id);
+    }
+
+    @Transactional
+    public Map<String, Object> addFile(long id, MultipartFile upload, String slot) {
         require(id);
         if (upload == null || upload.isEmpty()) {
             throw new IllegalArgumentException("请选择审核文件");
@@ -143,6 +237,7 @@ public class DocumentReviewService implements DocumentReviewSink {
         row.setContentType(upload.getContentType());
         row.setStoragePath(id + "/" + stored);
         row.setSizeBytes(upload.getSize());
+        row.setSlot(blankToNull(slot));
         row.setCreatedAt(LocalDateTime.now());
         files.insert(row);
         return fileView(row);
@@ -293,6 +388,8 @@ public class DocumentReviewService implements DocumentReviewSink {
         Long fileCount = files.selectCount(new LambdaQueryWrapper<BizDocumentFile>()
                 .eq(BizDocumentFile::getDocumentId, doc.getId()));
         view.put("fileCount", fileCount == null ? 0 : fileCount);
+        view.put("formVersion", doc.getFormVersion() == null ? 0 : doc.getFormVersion());
+        view.put("typeCode", typeCode(doc.getLibraryId()));
         ReviewRecord latest = records.selectOne(new LambdaQueryWrapper<ReviewRecord>()
                 .eq(ReviewRecord::getDocumentId, doc.getId())
                 .orderByDesc(ReviewRecord::getId)
@@ -315,6 +412,7 @@ public class DocumentReviewService implements DocumentReviewSink {
         view.put("fileName", row.getFileName());
         view.put("contentType", row.getContentType());
         view.put("sizeBytes", row.getSizeBytes());
+        view.put("slot", row.getSlot());
         view.put("createdAt", row.getCreatedAt());
         return view;
     }
@@ -332,6 +430,45 @@ public class DocumentReviewService implements DocumentReviewSink {
             view.put("createdAt", row.getCreatedAt());
             return view;
         }).toList();
+    }
+
+    private List<Map<String, Object>> versionViews(long documentId) {
+        return versions.selectList(new LambdaQueryWrapper<BizDocumentVersion>()
+                        .eq(BizDocumentVersion::getDocumentId, documentId)
+                        .orderByDesc(BizDocumentVersion::getVersionNo))
+                .stream().map(row -> {
+                    Map<String, Object> view = new LinkedHashMap<>();
+                    view.put("id", row.getId());
+                    view.put("versionNo", row.getVersionNo());
+                    view.put("note", row.getNote());
+                    view.put("createdAt", row.getCreatedAt());
+                    view.put("form", readJson(row.getFormJson()));
+                    view.put("auditContract", readJson(row.getAuditContract()));
+                    return view;
+                }).toList();
+    }
+
+    private String typeCode(Long libraryId) {
+        if (libraryId == null) return null;
+        com.pcmvp.review.domain.DocumentLibrary lib = catalog.requireLibrary(libraryId);
+        return lib.getTypeCode();
+    }
+
+    private Object readJson(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return om.readValue(raw, Object.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String propertyName(Object form) {
+        if (!(form instanceof Map<?, ?> map)) return null;
+        Object value = map.get("propertyName");
+        if (value == null) return null;
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
     }
 
     private static String blankToNull(String value) {

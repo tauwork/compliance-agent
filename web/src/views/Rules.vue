@@ -373,7 +373,9 @@ async function load() {
   const current = flat.find(x => x.set.id === setId.value)
   if (current) pick(current.c, current.set)
   else {
-    const preferred = flat.find(x => x.set.scenario === 'lease') || flat[0]
+    const lease = flat.find(x => x.set.scenario === 'lease' && Number(x.set.ruleCount) > 0)
+    const fullest = [...flat].sort((a, b) => Number(b.set.ruleCount) - Number(a.set.ruleCount))[0]
+    const preferred = lease || (fullest && Number(fullest.set.ruleCount) > 0 ? fullest : flat[0])
     if (preferred) pick(preferred.c, preferred.set)
   }
 }

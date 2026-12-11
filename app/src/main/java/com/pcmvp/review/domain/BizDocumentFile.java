@@ -28,5 +28,8 @@ public class BizDocumentFile {
 
     private Long sizeBytes;
 
+    /** contract / appraisal / minutes / other */
+    private String slot;
+
     private LocalDateTime createdAt;
 }

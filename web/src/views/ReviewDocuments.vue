@@ -3,45 +3,48 @@
     <aside class="libs">
       <div class="lib-actions">
         <el-button size="small" @click="catDlg = true">新建分类</el-button>
-        <el-button size="small" type="primary" @click="openLibrary">新建单据库</el-button>
       </div>
       <div v-for="c in tree" :key="c.id" class="cat">
         <div class="cat-name">
           <span>{{ c.name }}</span>
-          <span class="cat-ops">
+          <span v-if="!c.builtin" class="cat-ops">
             <el-button link size="small" @click="openRename(c)">修改</el-button>
             <el-button link size="small" type="danger" @click="removeCategory(c)">删除</el-button>
           </span>
         </div>
         <div v-for="lib in c.libraries" :key="lib.id" class="lib" :class="{ on: libraryId === lib.id }"
              @click="pick(c, lib)">
-          <span>{{ lib.name }}</span>
-          <em>{{ lib.documentCount }}</em>
+          <span class="lib-name">{{ lib.name }}</span>
+          <span class="lib-side">
+            <em>{{ lib.documentCount }}</em>
+          </span>
         </div>
       </div>
     </aside>
     <div class="main">
-    <h2 class="pt">{{ stage === 'formal' ? '正式单据' : '过程单据' }}</h2>
-    <p class="pdesc">{{ currentLabel }}。{{ stage === 'formal'
-      ? '已归档的业务单据，保留单据编号、创建日期、名称、审核文本和审核文件。'
-      : '办理和预审过程中的单据。预审会自动归入对应单据库，确认后可转为正式单据。' }}</p>
+    <h2 class="pt">正式单据</h2>
+    <p class="pdesc">{{ currentLabel }}。正式单据目前只有资产租赁。上传合同后自动回填表单，并生成审核契约。</p>
     <div style="margin-bottom: 14px">
       <el-button type="primary" @click="openCreate">＋ 新建单据</el-button>
-      <el-button v-if="stage === 'process'" @click="router.push('/assistant')">发起预审</el-button>
     </div>
     <el-card shadow="never">
-      <el-table :data="shown" stripe empty-text="这个单据库下没有单据" @row-click="openDetail">
-        <el-table-column prop="id" label="单据 ID" width="90" />
-        <el-table-column label="创建日期" width="170">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+      <el-table :data="shown" stripe empty-text="这个单据类型下没有单据">
+        <el-table-column prop="id" label="单据ID" width="80" />
+        <el-table-column label="创建日期" width="108">
+          <template #default="{ row }">
+            <div class="when">
+              <span>{{ dateOf(row.createdAt) }}</span>
+              <span>{{ timeOf(row.createdAt) }}</span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column prop="name" label="单据名称" min-width="180" />
-        <el-table-column prop="libraryName" label="单据库" width="120" />
-        <el-table-column prop="externalNo" label="编号" min-width="150" />
-        <el-table-column label="审核文件" width="100">
-          <template #default="{ row }">{{ row.fileCount || 0 }}</template>
+        <el-table-column prop="libraryName" label="单据类型" width="100" />
+        <el-table-column label="单据来源" width="96">
+          <template #default="{ row }">{{ originLabel(row.origin) }}</template>
         </el-table-column>
-        <el-table-column label="最近结论" width="140">
+        <el-table-column prop="externalNo" label="业务编号" min-width="160" />
+        <el-table-column label="最新结论" min-width="160">
           <template #default="{ row }">
             <span v-if="!row.latestResult">—</span>
             <el-tag v-else :type="resultType(row.latestResult)" size="small">
@@ -49,12 +52,20 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="功能区" width="210" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openAction(row, 'view')">查看</el-button>
+            <el-button link type="primary" @click="openAction(row, 'edit')">修改</el-button>
+            <el-button link type="primary" @click="openAction(row, 'audit')">审核</el-button>
+            <el-button link type="danger" @click="removeDocument(row)">删除</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
 
     <el-dialog v-model="dlg" title="新建单据" width="520px">
       <el-form label-width="80px">
-        <el-form-item label="单据库"><el-input :model-value="libraryName" disabled /></el-form-item>
+        <el-form-item label="单据类型"><el-input :model-value="libraryName" disabled /></el-form-item>
         <el-form-item label="单据名称"><el-input v-model="form.name" maxlength="255" /></el-form-item>
         <el-form-item label="审核文本"><el-input v-model="form.reviewText" type="textarea" :rows="5" /></el-form-item>
       </el-form>
@@ -64,79 +75,71 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="drawer" :title="detail.name || '单据'" size="560px">
-      <template v-if="detail.id">
-        <el-form label-width="80px">
-          <el-form-item label="单据 ID"><span>{{ detail.id }}</span></el-form-item>
-          <el-form-item label="编号"><span>{{ detail.externalNo }}</span></el-form-item>
-          <el-form-item label="创建日期"><span>{{ formatTime(detail.createdAt) }}</span></el-form-item>
-          <el-form-item label="单据名称"><el-input v-model="detail.name" /></el-form-item>
-          <el-form-item label="审核文本">
-            <el-input v-model="detail.reviewText" type="textarea" :rows="6" />
-          </el-form-item>
-        </el-form>
-        <el-button type="primary" @click="saveText">保存文本</el-button>
-        <el-button type="primary" plain :loading="auditing" @click="runAudit">按场景审核</el-button>
-        <p v-if="auditNote" class="hint">{{ auditNote }}</p>
-        <div v-for="item in auditResult" :key="item.recordId" class="audit-card">
+    <el-drawer v-model="drawer" :title="drawerTitle" size="920px">
+      <template v-if="detail.id && mode === 'audit'">
+        <div class="audit-head">
+          <el-button type="primary" :loading="auditing" @click="runAudit">立即审核</el-button>
+        </div>
+        <ol v-if="auditSteps.length" class="audit-steps" aria-live="polite">
+          <li v-for="step in auditSteps" :key="step.key" :class="step.state">
+            <i />
+            <div>
+              <span>{{ step.label }}</span>
+              <em v-if="step.detail">{{ step.detail }}</em>
+            </div>
+          </li>
+        </ol>
+        <p v-if="scenarioMissing" class="hint">当前单据还没有审核场景。请先到<router-link to="/reviews/scenarios">审核场景</router-link>配置后再审核。</p>
+        <p v-if="rulesMissing" class="hint">「{{ rulesMissingName }}」规则集还没有已发布的可执行规则，这次不能给出红、黄、绿。请先到<router-link to="/rules">规则集</router-link>发布规则后再审核。</p>
+        <div v-for="item in leaseAuditResult" :key="item.recordId" class="audit-card">
           <b>{{ item.scenarioName || '审核' }} · {{ resultLabel(item.result) }}</b>
           <div v-for="(h, i) in item.hits || []" :key="i" class="hint">
             <template v-if="h.status === 'hit'">{{ h.code }} {{ h.name }}：{{ h.advice }}<span v-if="h.clauseRef"> 依据：{{ h.clauseRef }}</span></template>
             <template v-else>{{ h.advice }}</template>
           </div>
         </div>
-        <el-button v-if="stage === 'process'" @click="promote">转为正式单据</el-button>
-        <div v-if="detail.scenarios?.length" class="basis">
-          <div v-for="item in detail.scenarios" :key="item.id">
-            审核场景 {{ item.name }}：单据库 {{ joinNames(item.documentLibraryNames) }}；知识库 {{ joinNames(item.libraryNames) }}；规则集 {{ joinNames(item.ruleSetNames) }}；本体库 {{ joinNames(item.ontologyLibraryNames) }}
-          </div>
+        <el-tabs v-model="auditTab" class="audit-tabs">
+          <el-tab-pane label="审核契约" name="contract">
+            <LeaseDocumentForm
+              mode="audit"
+              :form="leaseForm"
+              :contract="detail.auditContract"
+            />
+          </el-tab-pane>
+          <el-tab-pane label="审核记录" name="records">
+            <el-table :data="detail.records || []" size="small" empty-text="还没有审核记录">
+              <el-table-column label="时间" width="170">
+                <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+              </el-table-column>
+              <el-table-column label="类型" width="100">
+                <template #default="{ row }">{{ typeLabel(row.reviewType) }}</template>
+              </el-table-column>
+              <el-table-column label="结论" width="150">
+                <template #default="{ row }">
+                  <el-tag :type="resultType(row.result)" size="small">{{ resultLabel(row.result) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="摘要" min-width="180">
+                <template #default="{ row }">{{ briefSummary(row.summary) }}</template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+        </el-tabs>
+      </template>
+      <template v-else-if="detail.id">
+        <LeaseDocumentForm
+          :mode="mode"
+          :form="leaseForm"
+          :files="detail.files || []"
+          :contract="null"
+          :extracting="extracting"
+          @upload="uploadSlot"
+          @download="download"
+          @remove-file="removeFile"
+        />
+        <div class="drawer-actions">
+          <el-button v-if="mode === 'edit'" type="primary" @click="saveLease">保存</el-button>
         </div>
-
-        <h3 class="sub">审核文件</h3>
-        <el-upload :show-file-list="false" :http-request="upload">
-          <el-button>上传审核文件</el-button>
-        </el-upload>
-        <el-table :data="detail.files || []" size="small" style="margin-top: 10px">
-          <el-table-column prop="fileName" label="文件名" min-width="180" />
-          <el-table-column label="大小" width="90">
-            <template #default="{ row }">{{ sizeLabel(row.sizeBytes) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="140">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="download(row)">下载</el-button>
-              <el-button link @click="removeFile(row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <h3 class="sub">本单审核记录</h3>
-        <el-table :data="detail.records || []" size="small">
-          <el-table-column label="时间" width="160">
-            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-          </el-table-column>
-          <el-table-column label="类型" width="100">
-            <template #default="{ row }">{{ typeLabel(row.reviewType) }}</template>
-          </el-table-column>
-          <el-table-column label="结论" width="140">
-            <template #default="{ row }">{{ resultLabel(row.result) }}</template>
-          </el-table-column>
-          <el-table-column label="摘要" min-width="160">
-            <template #default="{ row }">{{ briefSummary(row.summary) }}</template>
-          </el-table-column>
-        </el-table>
-
-        <h3 class="sub">登记一次审核</h3>
-        <el-form label-width="80px">
-          <el-form-item label="结论">
-            <el-radio-group v-model="manual.result">
-              <el-radio value="PASS">绿</el-radio>
-              <el-radio value="YELLOW">黄</el-radio>
-              <el-radio value="RED">红</el-radio>
-            </el-radio-group>
-          </el-form-item>
-          <el-form-item label="说明"><el-input v-model="manual.summary" type="textarea" :rows="3" /></el-form-item>
-        </el-form>
-        <el-button @click="addManual">登记</el-button>
       </template>
     </el-drawer>
 
@@ -154,37 +157,21 @@
         <el-button type="primary" @click="saveRename">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="libDlg" title="新建单据库" width="460px">
-      <el-form label-width="80px">
-        <el-form-item label="所属分类">
-          <el-select v-model="libForm.categoryId" style="width: 100%">
-            <el-option v-for="c in tree" :key="c.id" :label="c.name" :value="c.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="名称"><el-input v-model="libForm.name" /></el-form-item>
-        <el-form-item label="说明"><el-input v-model="libForm.description" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="libDlg = false">取消</el-button>
-        <el-button type="primary" @click="addLibrary">创建</el-button>
-      </template>
-    </el-dialog>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import LeaseDocumentForm from './LeaseDocumentForm.vue'
 import {
-  addReviewRecord, auditReviewDocument, createDocumentCategory, createDocumentLibrary, createReviewDocument, deleteDocumentCategory,
-  deleteReviewFile, downloadReviewFile, getDocumentTree, getReviewDocument, getReviewDocuments,
-  promoteReviewDocument, renameDocumentCategory, updateReviewDocument, uploadReviewFile
+  addReviewRecord, auditReviewDocument, createDocumentCategory, createReviewDocument, deleteDocumentCategory,
+  deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getReviewDocument, getReviewDocuments,
+  renameDocumentCategory, updateReviewDocument, uploadReviewFile, auditReviewDocumentStream
 } from '../api'
 
 const props = defineProps({ stage: { type: String, required: true } })
-const router = useRouter()
 
 const rows = ref([])
 const tree = ref([])
@@ -195,23 +182,46 @@ const dlg = ref(false)
 const drawer = ref(false)
 const catDlg = ref(false)
 const renameDlg = ref(false)
-const libDlg = ref(false)
 const catName = ref('')
 const renameId = ref(null)
 const renameName = ref('')
-const libForm = ref({ categoryId: null, name: '', description: '' })
 const form = ref({ name: '', reviewText: '' })
 const detail = ref({})
+const mode = ref('view')
+const auditTab = ref('contract')
+const extracting = ref(false)
+const leaseForm = reactive(blankLeaseForm())
 const auditing = ref(false)
+const auditSteps = ref([])
+const AUDIT_FLOW = [
+  { key: 'doc', label: '读取单据' },
+  { key: 'scene', label: '匹配审核场景' },
+  { key: 'facts', label: '读取表单和合同附件' },
+  { key: 'judge', label: '对照已发布规则判定' },
+  { key: 'save', label: '写入审核记录' }
+]
+const scenarioMissing = ref(false)
 const auditResult = ref([])
 const auditNote = ref('')
+const rulesMissing = ref(false)
+const rulesMissingName = ref('当前')
 const manual = ref({ result: 'PASS', summary: '' })
 
-const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '单据库'}`)
+const typeWord = computed(() => '单据类型')
+const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || typeWord.value}`)
+const isLease = computed(() => detail.value.scenario === 'lease' || detail.value.typeCode === 'lease')
+const leaseAuditResult = computed(() => (auditResult.value || []).filter(item => item.result !== 'UNCONFIGURED'))
+const drawerTitle = computed(() => {
+  const action = { view: '查看', edit: '修改', audit: '审核' }[mode.value] || ''
+  return `${action} ${detail.value.name || '单据'}`
+})
 const shown = computed(() => rows.value.filter(row => row.libraryId === libraryId.value))
 
 onMounted(load)
-watch(() => props.stage, () => { drawer.value = false; load() })
+watch(() => props.stage, () => {
+  drawer.value = false
+  load()
+})
 
 async function load() {
   const [nextTree, nextRows] = await Promise.all([getDocumentTree(props.stage), getReviewDocuments(props.stage)])
@@ -221,16 +231,21 @@ async function load() {
   const current = flat.find(x => x.lib.id === libraryId.value)
   if (current) pick(current.c, current.lib)
   else if (flat[0]) pick(flat[0].c, flat[0].lib)
+  else clearLibrary(tree.value[0])
+}
+function clearLibrary(category) {
+  libraryId.value = null
+  categoryName.value = category?.name || ''
+  libraryName.value = ''
 }
 function pick(category, lib) {
   libraryId.value = lib.id
   categoryName.value = category.name
   libraryName.value = lib.name
-  libForm.value.categoryId = category.id
 }
 function openCreate() {
   if (!libraryId.value) {
-    ElMessage.warning('先选择一个单据库')
+    ElMessage.warning('先选择一个单据类型')
     return
   }
   form.value = { name: '', reviewText: '' }
@@ -241,18 +256,51 @@ async function create() {
     const created = await createReviewDocument({ ...form.value, stage: props.stage, libraryId: libraryId.value })
     dlg.value = false
     await load()
-    await openDetail(created)
+    await openAction(created, 'edit')
     ElMessage.success('已保存')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '保存失败')
   }
 }
-async function openDetail(row) {
+async function openAction(row, nextMode) {
   auditResult.value = []
   auditNote.value = ''
+  auditSteps.value = []
+  scenarioMissing.value = false
+  rulesMissing.value = false
+  mode.value = nextMode
+  auditTab.value = 'contract'
   detail.value = await getReviewDocument(row.id)
+  showLatest()
   manual.value = { result: 'PASS', summary: '' }
   drawer.value = true
+}
+function showLatest() {
+  const latest = (detail.value.versions || [])[0]
+  if (latest) {
+    applyLeaseForm(latest.form)
+    detail.value.auditContract = latest.auditContract || detail.value.auditContract
+    return
+  }
+  applyLeaseForm(detail.value.form)
+}
+function applyLeaseForm(source) {
+  const next = blankLeaseForm()
+  if (source && typeof source === 'object') Object.assign(next, source)
+  next.partiesA = Array.isArray(next.partiesA) ? next.partiesA : []
+  next.partiesB = Array.isArray(next.partiesB) ? next.partiesB : []
+  next.partiesC = Array.isArray(next.partiesC) ? next.partiesC : []
+  Object.keys(leaseForm).forEach(key => delete leaseForm[key])
+  Object.assign(leaseForm, next)
+}
+function blankLeaseForm() {
+  return {
+    tradeType: '物业租赁', applyDate: '', onExchange: '', partiesA: [], partiesB: [], partiesC: [],
+    contractNo: '', signType: '', propertyPick: '手动输入', propertyName: '', tenantAddress: '',
+    leaseArea: '', ownership: '', guidePrice: '', rentType: '', splitUnitPrice: '', leaseStart: '',
+    leaseEnd: '', rentIncrease: '', freePeriod: '', deposit: '', purpose: '', waterFee: '',
+    electricFee: '', gasFee: '', propertyFee: '', otherFee: '', remark: ''
+  }
 }
 async function saveText() {
   try {
@@ -267,15 +315,45 @@ async function saveText() {
   }
 }
 async function upload({ file }) {
+  await uploadSlot(null, file)
+}
+async function uploadSlot(slot, file) {
   const body = new FormData()
   body.append('file', file)
+  if (slot) body.append('slot', slot)
   try {
     await uploadReviewFile(detail.value.id, body)
     detail.value = await getReviewDocument(detail.value.id)
+    if (slot === 'contract') {
+      extracting.value = true
+      detail.value = await extractLeaseDocument(detail.value.id)
+      showLatest()
+      ElMessage.success('已从合同回填表单并生成审核契约')
+    }
     await load()
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '上传失败')
+  } finally {
+    extracting.value = false
   }
+}
+async function saveLease() {
+  try {
+    detail.value = await updateReviewDocument(detail.value.id, { form: { ...leaseForm }, note: '修改表单' })
+    showLatest()
+    await load()
+    ElMessage.success('已保存，审核契约已更新')
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '保存失败')
+  }
+}
+async function removeDocument(row) {
+  try {
+    await ElMessageBox.confirm(`删除单据「${row.name || row.externalNo}」。`, '删除单据', { type: 'warning', confirmButtonText: '删除' })
+  } catch { return }
+  await deleteReviewDocument(row.id)
+  if (detail.value.id === row.id) drawer.value = false
+  await load()
 }
 async function download(file) {
   const blob = await downloadReviewFile(detail.value.id, file.id)
@@ -290,17 +368,6 @@ async function removeFile(file) {
   await deleteReviewFile(detail.value.id, file.id)
   detail.value = await getReviewDocument(detail.value.id)
   await load()
-}
-async function promote() {
-  try {
-    await promoteReviewDocument(detail.value.id)
-    drawer.value = false
-    await load()
-    ElMessage.success('已转为正式单据')
-    router.push('/documents/formal')
-  } catch (e) {
-    ElMessage.error(e.response?.data?.message || '转换失败')
-  }
 }
 async function addManual() {
   try {
@@ -317,12 +384,17 @@ function formatTime(v) {
   if (!v) return ''
   return String(v).replace('T', ' ').slice(0, 19)
 }
+function dateOf(v) {
+  return formatTime(v).slice(0, 10)
+}
+function timeOf(v) {
+  return formatTime(v).slice(11, 19)
+}
+function originLabel(v) {
+  return { manual: '手工录入', precheck: '预审' }[v] || v || '—'
+}
 function joinNames(list) {
   return (list || []).join('、') || '未配置'
-}
-function openLibrary() {
-  if (!libForm.value.categoryId && tree.value[0]) libForm.value.categoryId = tree.value[0].id
-  libDlg.value = true
 }
 function openRename(category) {
   renameId.value = category.id
@@ -351,41 +423,83 @@ async function saveRename() {
 }
 async function removeCategory(category) {
   const libs = category.libraries || []
-  const count = libs.reduce((n, lib) => n + (lib.documentCount || 0), 0)
   const detailText = libs.length
-    ? `分类「${category.name}」下的 ${libs.length} 个单据库会一起删除。${count ? `其中 ${count} 条单据改放到「未归集」。` : ''}`
+    ? `分类「${category.name}」下的 ${libs.length} 个单据库会归到「未分类」。`
     : `删除分类「${category.name}」。`
   try {
     await ElMessageBox.confirm(detailText, '删除分类', { type: 'warning', confirmButtonText: '删除' })
   } catch { return }
-  await deleteDocumentCategory(category.id)
-  await load()
-}
-async function addLibrary() {
-  if (!libForm.value.name.trim() || !libForm.value.categoryId) {
-    ElMessage.warning('选择分类并填写单据库名称')
-    return
-  }
-  const created = await createDocumentLibrary({ ...libForm.value, name: libForm.value.name.trim() })
-  libDlg.value = false
-  libForm.value = { ...libForm.value, name: '', description: '' }
-  await load()
-  const category = tree.value.find(c => c.id === created.categoryId)
-  const lib = category?.libraries.find(item => item.id === created.id)
-  if (category && lib) pick(category, lib)
-}
-async function runAudit() {
-  auditing.value = true
-  auditNote.value = '附件未纳入本次判定。'
   try {
-    auditResult.value = await auditReviewDocument(detail.value.id)
-    detail.value = await getReviewDocument(detail.value.id)
+    await deleteDocumentCategory(category.id)
     await load()
   } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '审核失败')
+    ElMessage.error(e.response?.data?.message || '删除失败')
+  }
+}
+async function runAudit() {
+  const guided = isLease.value
+  if (guided && !(detail.value.scenarios || []).length) {
+    scenarioMissing.value = true
+    ElMessage.warning('请先配置审核场景')
+    return
+  }
+  auditing.value = true
+  auditNote.value = guided ? '' : '附件未纳入本次判定。'
+  rulesMissing.value = false
+  auditResult.value = []
+  beginAuditSteps()
+  try {
+    auditResult.value = await auditReviewDocumentStream(detail.value.id, applyAuditStep)
+    detail.value = await getReviewDocument(detail.value.id)
+    await load()
+    finishAuditSteps(true)
+    const missing = (auditResult.value || []).find(item => item.result === 'UNCONFIGURED')
+    if (guided && missing) {
+      rulesMissing.value = true
+      rulesMissingName.value = missing.scenarioName || '当前'
+      ElMessage.warning('请先在规则集发布可执行规则')
+    }
+  } catch (e) {
+    finishAuditSteps(false)
+    ElMessage.error(e?.response?.data?.message || e?.message || '审核失败')
   } finally {
     auditing.value = false
   }
+}
+function beginAuditSteps() {
+  auditSteps.value = AUDIT_FLOW.map((step, index) => ({
+    ...step,
+    state: index === 0 ? 'run' : 'wait',
+    detail: ''
+  }))
+}
+function applyAuditStep(event) {
+  if (!event?.key) return
+  const steps = auditSteps.value.map(step => ({ ...step }))
+  const index = steps.findIndex(step => step.key === event.key)
+  const next = {
+    key: event.key,
+    label: event.label || (index >= 0 ? steps[index].label : event.key),
+    state: event.state || 'run',
+    detail: event.detail || ''
+  }
+  if (index >= 0) steps[index] = next
+  else steps.push(next)
+  if (next.state === 'run') {
+    const order = AUDIT_FLOW.map(step => step.key)
+    const at = order.indexOf(next.key)
+    steps.forEach((step, i) => {
+      if (order.indexOf(step.key) > at) steps[i] = { ...step, state: 'wait', detail: '' }
+    })
+  }
+  auditSteps.value = steps
+}
+function finishAuditSteps(ok) {
+  auditSteps.value = auditSteps.value.map(step => {
+    if (ok) return { ...step, state: 'done' }
+    if (step.state === 'run') return { ...step, state: 'fail', detail: step.detail || '这一步没有完成' }
+    return step
+  })
 }
 function typeLabel(v) {
   return { precheck: '预审', stock_scan: '存量扫描', manual: '手工登记', document: '单据审核' }[v] || '—'
@@ -398,6 +512,12 @@ function resultType(v) {
   if (v === 'YELLOW') return 'warning'
   if (v === 'PASS') return 'success'
   return 'info'
+}
+function cellValue(value) {
+  if (value == null || value === '') return '—'
+  if (Array.isArray(value)) return value.map(item => item?.name || item?.title || '').filter(Boolean).join('、') || '—'
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
 }
 function sizeLabel(n) {
   if (!n && n !== 0) return ''
@@ -424,19 +544,49 @@ function briefSummary(text) {
 
 <style scoped>
 .wrap { display: flex; gap: 14px; align-items: flex-start; }
-.libs { width: 220px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.libs { width: 248px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .cat { margin-bottom: 12px; }
 .cat-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 12px; color: #8b99ad; margin-bottom: 6px; }
+.when { display: flex; flex-direction: column; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.when span:last-child { color: #8b99ad; }
 .cat-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-ops { display: flex; flex: none; }
 .cat-ops .el-button { margin-left: 0; padding: 0 2px; height: auto; }
-.lib { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-side { display: flex; align-items: center; flex: none; }
+.lib-side .el-button { margin-left: 0; padding: 0 2px; height: auto; }
 .lib:hover { background: #f2f6fb; }
 .lib.on { background: #eaf2fc; color: #1e4e8c; font-weight: 700; }
-.lib em { font-style: normal; color: #8b99ad; }
+.lib em { font-style: normal; color: #8b99ad; margin-right: 2px; }
 .main { flex: 1; min-width: 0; }
 .sub { margin: 22px 0 10px; font-size: 15px; }
 .basis { margin: 12px 0 0; color: #5d6d82; font-size: 13px; line-height: 1.6; }
 .audit-card { margin-top: 10px; padding: 10px 12px; background: #f7f9fc; border-radius: 8px; font-size: 13px; line-height: 1.6; }
+.record-block { margin: 12px 0; border: 1px solid #e5e6eb; border-radius: 4px; overflow: hidden; }
+.record-block h3 { margin: 0; padding: 8px 12px; background: #f7f8fa; border-bottom: 1px solid #e5e6eb; border-left: 3px solid #1f4e89; font-size: 13px; font-weight: 600; }
+.drawer-actions { margin-top: 12px; }
+.audit-head { margin-bottom: 12px; }
+.audit-steps { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid #e5e6eb; border-radius: 4px; overflow: hidden; }
+.audit-steps li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.45; background: #fff; border-left: 3px solid transparent; }
+.audit-steps li + li { border-top: 1px solid #eef1f5; }
+.audit-steps li.run { background: #f7f8fa; border-left-color: #1f4e89; }
+.audit-steps li.done { color: #1e4e8c; }
+.audit-steps li.wait { color: #8b99ad; }
+.audit-steps li.fail { color: #c45656; border-left-color: #c45656; background: #fdf6f6; }
+.audit-steps i { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: #d5dde8; flex: none; }
+.audit-steps li.run i { background: #1f4e89; animation: audit-pulse 1s ease-in-out infinite; }
+.audit-steps li.done i { background: #1f4e89; }
+.audit-steps li.fail i { background: #c45656; }
+.audit-steps div { min-width: 0; }
+.audit-steps em { display: block; margin-top: 2px; font-style: normal; color: #5d6d82; font-size: 12px; }
+.audit-steps li.wait em { color: #8b99ad; }
+@keyframes audit-pulse { 50% { opacity: 0.35; } }
+.audit-tabs { margin-top: 4px; }
+.audit-tabs :deep(.el-tabs__header) { margin-bottom: 12px; }
+.hint a { color: #1f4e89; }
+.block { margin-top: 16px; border: 1px solid #e5e6eb; border-radius: 4px; overflow: hidden; background: #fff; }
+.block h3 { margin: 0; padding: 8px 12px; background: #f7f8fa; border-bottom: 1px solid #e5e6eb; border-left: 3px solid #1f4e89; font-size: 13px; font-weight: 600; }
+.block .hint { margin: 8px 12px; }
 </style>

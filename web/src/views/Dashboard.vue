@@ -120,11 +120,9 @@ const doVerify = async () => { chain.value = await verifyChain() }
 </script>
 
 <style scoped>
-.pt { font-size: 18px; margin: 0 0 4px; }
-.pdesc { color: #7b8aa0; font-size: 12.5px; margin: 0 0 18px; }
-.kpis { margin-bottom: 14px; }
-.kpi .l { font-size: 12px; color: #7b8aa0; margin-bottom: 8px; }
-.kpi .v { font-size: 24px; font-weight: 800; color: #0A1B33; }
+.kpis { margin-bottom: 12px; }
+.kpi .l { font-size: 12px; color: #86909c; margin-bottom: 4px; }
+.kpi .v { font-size: 22px; font-weight: 600; color: #1d2129; }
 .kpi .v small { font-size: 12px; font-weight: 500; color: #8b99ad; margin-left: 4px; }
 .scene { font-size: 13px; color: #0A1B33; line-height: 1.6; }
 .scene .red { color: #D64541; margin-left: 8px; }

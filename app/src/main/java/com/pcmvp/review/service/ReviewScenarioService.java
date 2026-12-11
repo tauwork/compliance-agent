@@ -88,14 +88,12 @@ public class ReviewScenarioService {
         return out;
     }
 
-    /** 单据详情：没指定单据库的场景视为不限，其余只在单据属于所勾选的库时出现。 */
+    /** 只返回勾选了这张单据所在单据库的场景。一个库都没勾的场景不参与审核。 */
     public List<Map<String, Object>> matching(Long libraryId) {
+        if (libraryId == null) return List.of();
         return scenarios.selectList(new LambdaQueryWrapper<ReviewScenario>().orderByAsc(ReviewScenario::getId))
                 .stream()
-                .filter(row -> {
-                    List<Long> ids = documentLibraryIds(row.getId());
-                    return ids.isEmpty() || (libraryId != null && ids.contains(libraryId));
-                })
+                .filter(row -> documentLibraryIds(row.getId()).contains(libraryId))
                 .map(this::view)
                 .toList();
     }

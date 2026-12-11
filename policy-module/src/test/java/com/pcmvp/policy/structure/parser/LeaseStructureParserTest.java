@@ -25,6 +25,15 @@ class LeaseStructureParserTest {
     }
 
     @Test
+    void repeatedArticleNumbersDoNotShareANodeKey() {
+        ClauseText first = new ClauseText(8L, 22L, null, "第二十二条", "履行出资人职责。");
+        ClauseText cited = new ClauseText(8L, 29L, null, "第二十二条", "第一款第一项规定的企业管理者。");
+        List<DocumentNode> nodes = parser.parsePolicy(8L, List.of(first, cited)).nodes();
+        assertEquals(2, nodes.size());
+        assertEquals(2, nodes.stream().map(DocumentNode::nodeKey).distinct().count());
+    }
+
+    @Test
     void parses17Article14WithoutReferenceFragments() {
         ClauseText c = clause(354, "第十四条", """
                 公司可以按照以下交易方式选择承租人：
