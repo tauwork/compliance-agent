@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.domain.Declaration;
+import com.pcmvp.audit.domain.DeclarationMaterial;
 import com.pcmvp.audit.domain.GuaranteeDeclaration;
 import com.pcmvp.audit.domain.InspectionFinding;
 import com.pcmvp.audit.domain.InspectionRun;
 import com.pcmvp.audit.domain.LeaseDeclaration;
+import com.pcmvp.audit.mapper.DeclarationMaterialMapper;
 import com.pcmvp.audit.mapper.InspectionFindingMapper;
 import com.pcmvp.audit.mapper.InspectionRunMapper;
 import com.pcmvp.audit.domain.PrecheckOpinion;
@@ -46,12 +48,14 @@ public class InspectionService {
     private final HashChainService chain;
     private final InspectionRunMapper runMapper;
     private final InspectionFindingMapper findingMapper;
+    private final DeclarationMaterialMapper materialMapper;
     private final ObjectMapper om = new ObjectMapper();
 
     public InspectionService(PrecheckService assetPrecheck, GuaranteePrecheckService guaranteePrecheck,
                              LeasePrecheckService leasePrecheck, AuditEngine engine,
                              PrecheckSupport support, HashChainService chain,
-                             InspectionRunMapper runMapper, InspectionFindingMapper findingMapper) {
+                             InspectionRunMapper runMapper, InspectionFindingMapper findingMapper,
+                             DeclarationMaterialMapper materialMapper) {
         this.assetPrecheck = assetPrecheck;
         this.guaranteePrecheck = guaranteePrecheck;
         this.leasePrecheck = leasePrecheck;
@@ -60,6 +64,7 @@ public class InspectionService {
         this.chain = chain;
         this.runMapper = runMapper;
         this.findingMapper = findingMapper;
+        this.materialMapper = materialMapper;
     }
 
     @Transactional
@@ -155,6 +160,11 @@ public class InspectionService {
         int created = 0;
         for (LeaseDeclaration d : leasePrecheck.declarations()) {
             Map<String, Object> fact = replay(d.getId(), "lease", leasePrecheck.normalize(d));
+            // 材料核对事实以 declaration_material 行数据为准（快照/normalize 均不含 M 规则事实）
+            fact.putAll(MaterialRowWriter.factsOfRows(materialMapper.selectList(
+                    new LambdaQueryWrapper<DeclarationMaterial>()
+                            .eq(DeclarationMaterial::getDeclarationId, d.getId())
+                            .eq(DeclarationMaterial::getDeclKind, "lease"))));
             AuditVerdict verdict = engine.judgeForm("lease", fact);
             created += support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, verdict.hits());
             rows.add(finding("lease", d.getDeclNo(), d.getAssetName(), verdict, leaseForm(d)));
@@ -292,17 +302,6 @@ public class InspectionService {
         f.put("officeAffairsOpinionNo", d.getOfficeAffairsOpinionNo());
         f.put("qualificationConditions", d.getQualificationConditions());
         f.put("legalReviewNo", d.getLegalReviewNo());
-        f.put("materialPlanSubmitted", d.getMaterialPlanSubmitted());
-        f.put("materialPlanLocation", d.getMaterialPlanLocation());
-        f.put("materialPlanOwnership", d.getMaterialPlanOwnership());
-        f.put("materialPlanStatus", d.getMaterialPlanStatus());
-        f.put("materialPlanReason", d.getMaterialPlanReason());
-        f.put("materialPlanMethod", d.getMaterialPlanMethod());
-        f.put("materialPlanArea", d.getMaterialPlanArea());
-        f.put("materialPlanTerm", d.getMaterialPlanTerm());
-        f.put("materialPlanPrice", d.getMaterialPlanPrice());
-        f.put("materialPlanOperation", d.getMaterialPlanOperation());
-        f.put("materialFormSubmitted", d.getMaterialFormSubmitted());
         f.put("propertyCoowned", d.getPropertyCoowned());
         f.put("nonpublicTenantProof", d.getNonpublicTenantProof());
         f.put("nonpublicIntentAgreement", d.getNonpublicIntentAgreement());

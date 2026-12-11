@@ -231,10 +231,7 @@ public class AttachmentExtractionService {
                     if (value != null) facts.put(e.getKey(), value);
                 });
             }
-            applyTermFacts(facts, terms);
-            applyPlanFacts(facts, planItems);
-            String note = root.path("note").asText("");
-            return new Result(facts, terms, materials, planItems, evidence, "LLM",
+            String note = root.path("note").asText("");            return new Result(facts, terms, materials, planItems, evidence, "LLM",
                     note.isBlank() ? null : note, List.of());
         } catch (Exception e) {
             log.warn("attachment extract via LLM failed: {}", e.getMessage());
@@ -272,7 +269,6 @@ public class AttachmentExtractionService {
         if (text.contains("非公开")) facts.put("lease_method", "NON_PUBLIC");
         else if (text.contains("公开招租") || text.contains("公开竞价")) facts.put("lease_method", "PUBLIC");
         if (text.contains("机关事务")) facts.put("internal_decision_done", "DONE");
-        applyTermFacts(facts, terms);
         return new Result(facts, terms, materials, planItems, evidence, "RULE", null, List.of());
     }
 
@@ -352,14 +348,6 @@ public class AttachmentExtractionService {
         return out;
     }
 
-    private void applyPlanFacts(Map<String, Object> facts, Map<String, String> planItems) {
-        for (Map.Entry<String, String> e : planItems.entrySet()) {
-            String field = "material_plan_" + e.getKey();
-            if ("FOUND".equals(e.getValue())) facts.put(field, true);
-            else if ("MISSING".equals(e.getValue())) facts.put(field, false);
-        }
-    }
-
     private Map<String, String> stringMap(JsonNode node) {
         Map<String, String> out = new LinkedHashMap<>();
         if (node.isObject()) {
@@ -369,25 +357,6 @@ public class AttachmentExtractionService {
             });
         }
         return out;
-    }
-
-    private void applyTermFacts(Map<String, Object> facts, Map<String, String> terms) {
-        List<String> missing = new ArrayList<>();
-        boolean anyUnknown = false;
-        for (Map.Entry<String, String> e : terms.entrySet()) {
-            String status = e.getValue();
-            if ("MISSING".equals(status)) missing.add(CONTRACT_TERMS.get(e.getKey()));
-            if ("UNKNOWN".equals(status)) anyUnknown = true;
-            String field = "contract_term_" + e.getKey();
-            if ("FOUND".equals(status)) facts.put(field, true);
-            else if ("MISSING".equals(status)) facts.put(field, false);
-        }
-        if (!missing.isEmpty()) {
-            facts.put("contract_terms_complete", false);
-            facts.put("contract_terms_missing", String.join("、", missing));
-        } else if (!anyUnknown) {
-            facts.put("contract_terms_complete", true);
-        }
     }
 
     private Map<String, String> materialStatuses(JsonNode node, Iterable<String> keys) {
@@ -434,11 +403,7 @@ public class AttachmentExtractionService {
     private static boolean isBoolField(String field) {
         return switch (field) {
             case "qualification_conditions", "sublease_clause", "rent_adjust_clause",
-                 "material_plan_submitted", "material_plan_location", "material_plan_ownership",
-                 "material_plan_status", "material_plan_reason", "material_plan_method",
-                 "material_plan_area", "material_plan_term", "material_plan_price",
-                 "material_plan_operation", "material_form_submitted", "property_coowned",
-                 "nonpublic_tenant_proof", "nonpublic_intent_agreement" -> true;
+                 "property_coowned", "nonpublic_tenant_proof", "nonpublic_intent_agreement" -> true;
             default -> false;
         };
     }

@@ -90,11 +90,7 @@ public class LeaseDeclaration {
     private LocalDate uploadDate;
     private String welfareAssessmentResult;
 
-    /** 附件抽取：合同 13 项必备条款状态 JSON（FOUND/MISSING/UNKNOWN）。 */
-    private String contractTermsJson;
-    /** 附件抽取：第十五条(二)申报材料清单 JSON。 */
-    private String materialChecklistJson;
-    /** 附件抽取来源：LLM / RULE / MANUAL。 */
+    /** 附件抽取来源与备注：LLM / RULE / MANUAL（抽取面板展示用）。 */
     private String extractionSource;
     private String extractionNote;
 
@@ -104,29 +100,10 @@ public class LeaseDeclaration {
     private Boolean qualificationConditions;
     private String legalReviewNo;
 
-    /** 第十五条（二）1 出租方案：提交状态 + 9 项内容三态。false 仅表示明确“未提交/未载明”。 */
-    private Boolean materialPlanSubmitted;
-    private Boolean materialPlanLocation;
-    private Boolean materialPlanOwnership;
-    private Boolean materialPlanStatus;
-    private Boolean materialPlanReason;
-    private Boolean materialPlanMethod;
-    private Boolean materialPlanArea;
-    private Boolean materialPlanTerm;
-    private Boolean materialPlanPrice;
-    private Boolean materialPlanOperation;
-    /** 附件抽取：出租方案 9 项原始状态 JSON（FOUND/MISSING/UNKNOWN）。 */
-    private String materialPlanJson;
-    /** 第十五条（二）2 申报审批表提交状态。 */
-    private Boolean materialFormSubmitted;
-    /** 第十五条（二）5 其他材料。 */
+    /** 条件事实字段：规则 D-16-182/214/215（共有产权/非公开主体证明/意向协议）仍在使用。 */
     private Boolean propertyCoowned;
     private Boolean nonpublicTenantProof;
     private Boolean nonpublicIntentAgreement;
-
-    /** 提交时随表单带来的附件文本（JSON 数组，元素为 name、text），只用于本次核查，不入库。 */
-    @TableField(exist = false)
-    private String attachmentTextsJson;
 
     /** 不落申报表。GOVERNMENT_UNIT / COLLECTIVE_ENTERPRISE，空则预审不过滤政策。 */
     @TableField(exist = false)
@@ -139,6 +116,10 @@ public class LeaseDeclaration {
     /** 不落申报表。空时按主体补 GOVERNMENT_PROPERTY 或 COLLECTIVE_PROPERTY。 */
     @TableField(exist = false)
     private String propertyScope;
+
+    /** 提交时随表单带来的材料核对行，经 MaterialRowWriter 写入 declaration_material，不入申报表。 */
+    @TableField(exist = false)
+    private java.util.List<MaterialCheckRow> materialRows;
 
     private String submitter;
 

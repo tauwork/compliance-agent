@@ -44,17 +44,19 @@ public class PrecheckService {
     private final AuditEngine engine;
     private final PrecheckSupport support;
     private final HashChainService chain;
+    private final MaterialRowWriter materialRows;
     private final ObjectMapper om = new ObjectMapper();
 
     public PrecheckService(DeclarationMapper declMapper, PrecheckOpinionMapper opinionMapper,
                            RiskEventMapper riskMapper, AuditEngine engine, PrecheckSupport support,
-                           HashChainService chain) {
+                           HashChainService chain, MaterialRowWriter materialRows) {
         this.declMapper = declMapper;
         this.opinionMapper = opinionMapper;
         this.riskMapper = riskMapper;
         this.engine = engine;
         this.support = support;
         this.chain = chain;
+        this.materialRows = materialRows;
     }
 
     /** 提交申报单并同步预审：返回 {declaration, opinion} */
@@ -72,9 +74,11 @@ public class PrecheckService {
         d.setStatus("submitted");
         d.setCreatedAt(LocalDateTime.now());
         declMapper.insert(d);
+        materialRows.save(d.getId(), "asset", d.getMaterialRows(), "asset");
 
         // 2. 归一化事实（含派生字段，供规则DSL消费）
         Map<String, Object> fact = normalize(d);
+        fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
 
         // 3. 规则集判定，再用知识库原文组织理由
         AuditVerdict verdict = engine.judgeForm("asset", fact);

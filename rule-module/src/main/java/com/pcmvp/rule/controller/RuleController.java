@@ -1,6 +1,8 @@
 package com.pcmvp.rule.controller;
 
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.model.MaterialChecklistItem;
+import com.pcmvp.rule.service.MaterialChecklistService;
 import com.pcmvp.rule.service.RuleReviewService;
 import com.pcmvp.rule.service.RuleService;
 import org.springframework.web.bind.annotation.*;
@@ -14,10 +16,19 @@ public class RuleController {
 
     private final RuleService service;
     private final RuleReviewService reviews;
+    private final MaterialChecklistService checklist;
 
-    public RuleController(RuleService service, RuleReviewService reviews) {
+    public RuleController(RuleService service, RuleReviewService reviews, MaterialChecklistService checklist) {
         this.service = service;
         this.reviews = reviews;
+        this.checklist = checklist;
+    }
+
+    /** 申报材料核对模板：聚合 published（可选含 draft）规则 dsl 中 declaration_material 的材料行。 */
+    @GetMapping("/material-checklist")
+    public List<MaterialChecklistItem> materialChecklist(@RequestParam String scenario,
+                                                         @RequestParam(defaultValue = "false") boolean includeDrafts) {
+        return checklist.materialChecklist(scenario, includeDrafts);
     }
 
     @GetMapping("/tree")

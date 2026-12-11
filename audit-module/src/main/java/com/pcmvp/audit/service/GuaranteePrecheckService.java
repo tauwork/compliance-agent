@@ -32,12 +32,15 @@ public class GuaranteePrecheckService {
     private final GuaranteeDeclarationMapper declMapper;
     private final AuditEngine engine;
     private final PrecheckSupport support;
+    private final MaterialRowWriter materialRows;
 
     public GuaranteePrecheckService(GuaranteeDeclarationMapper declMapper,
-                                    AuditEngine engine, PrecheckSupport support) {
+                                    AuditEngine engine, PrecheckSupport support,
+                                    MaterialRowWriter materialRows) {
         this.declMapper = declMapper;
         this.engine = engine;
         this.support = support;
+        this.materialRows = materialRows;
     }
 
     @Transactional
@@ -55,8 +58,10 @@ public class GuaranteePrecheckService {
         d.setStatus("submitted");
         d.setCreatedAt(LocalDateTime.now());
         declMapper.insert(d);
+        materialRows.save(d.getId(), "guarantee", d.getMaterialRows(), "guarantee");
 
         Map<String, Object> fact = normalize(d);
+        fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
         AuditVerdict verdict = engine.judgeForm("guarantee", fact);
         List<RuleHit> hits = verdict.hits();
         PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", verdict);

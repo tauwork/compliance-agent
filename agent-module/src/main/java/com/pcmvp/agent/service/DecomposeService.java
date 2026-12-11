@@ -293,9 +293,11 @@ public class DecomposeService {
         return out;
     }
 
-    /** 数值解释器已实现的操作符；含之外操作符的规则发布后无法判定，必须拦在 published 之外。 */
+    /** 数值解释器已实现的操作符；含之外操作符的规则发布后无法判定，必须拦在 published 之外。
+     *  must_state 已随旧内容核查链删除（C 批），declaration_material 规则一律用 submitted/stated。 */
     private static final Set<String> PUBLISHABLE_OPS = Set.of(
-            "eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "lt_field", "must_state");
+            "eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "lt_field",
+            "submitted", "stated");
 
     @Transactional
     public Map<String, Object> approve(Long policyId, boolean approved, String comment) {
@@ -307,7 +309,7 @@ public class DecomposeService {
         List<String> heldBack = new ArrayList<>();
         for (Rule r : drafts) {
             if (approved && !publishableDsl(r.getDsl())) {
-                // 消费端暂未实现 submitted/stated 等新操作符：保持草稿态，不进入预审。
+                // 解释器未实现的操作符：保持草稿态，不进入预审。
                 heldBack.add(r.getCode() == null ? String.valueOf(r.getId()) : r.getCode());
                 log.warn("rule publish held back policyId={} rule={} reason=含未实现的 DSL 操作符 dsl={}",
                         policyId, r.getCode(), truncate(r.getDsl(), 200));
@@ -328,7 +330,7 @@ public class DecomposeService {
         out.put("rulesHandled", drafts.size());
         out.put("published", published);
         out.put("heldBack", heldBack);
-        out.put("heldBackReason", heldBack.isEmpty() ? null : "部分规则含未实现的 DSL 操作符（submitted/stated），已保持草稿态");
+        out.put("heldBackReason", heldBack.isEmpty() ? null : "部分规则含未实现的 DSL 操作符，已保持草稿态");
         return out;
     }
 

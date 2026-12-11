@@ -92,50 +92,9 @@ public class OpinionComposer {
             Map.entry("qualification_conditions", "是否设置承租资格条件"),
             Map.entry("legal_review_no", "法制机构意见"),
             Map.entry("contract_terms_complete", "合同必备条款完整"),
-            Map.entry("contract_terms_missing", "合同缺失条款"),
-            Map.entry("contract_term_party", "合同条款-当事人及住所"),
-            Map.entry("contract_term_property", "合同条款-物业基本情况"),
-            Map.entry("contract_term_use_term", "合同条款-用途和期限"),
-            Map.entry("contract_term_rent", "合同条款-租金及调整支付"),
-            Map.entry("contract_term_delivery", "合同条款-交付日期"),
-            Map.entry("contract_term_repair", "合同条款-使用要求和修缮责任"),
-            Map.entry("contract_term_safety", "合同条款-安全管理责任"),
-            Map.entry("contract_term_sublease", "合同条款-转租约定"),
-            Map.entry("contract_term_return_state", "合同条款-返还状态和增添物"),
-            Map.entry("contract_term_change_terminate", "合同条款-变更解除条件"),
-            Map.entry("contract_term_breach", "合同条款-违约责任"),
-            Map.entry("contract_term_dispute", "合同条款-纠纷解决方式"),
-            Map.entry("contract_term_law", "合同条款-法律适用"),
-            Map.entry("material_plan_submitted", "是否提交出租方案"),
-            Map.entry("material_plan_location", "出租方案-地理位置"),
-            Map.entry("material_plan_ownership", "出租方案-产权情况"),
-            Map.entry("material_plan_status", "出租方案-实物现状"),
-            Map.entry("material_plan_reason", "出租方案-出租理由"),
-            Map.entry("material_plan_method", "出租方案-招租方式"),
-            Map.entry("material_plan_area", "出租方案-出租面积"),
-            Map.entry("material_plan_term", "出租方案-出租期限"),
-            Map.entry("material_plan_price", "出租方案-月租金评估价或底价"),
-            Map.entry("material_plan_operation", "出租方案-是否委托运营"),
-            Map.entry("material_form_submitted", "是否提交申报审批表"),
             Map.entry("property_coowned", "物业是否共有产权"),
             Map.entry("nonpublic_tenant_proof", "非公开-承租方主体证明"),
             Map.entry("nonpublic_intent_agreement", "非公开-意向协议"));
-
-    /** 合同缺失条款 JSON 里的 key → 中文名，用于意见单补全缺失清单。 */
-    private static final Map<String, String> TERM_LABEL = Map.ofEntries(
-            Map.entry("party", "当事人及住所"),
-            Map.entry("property", "物业基本情况"),
-            Map.entry("use_term", "用途和期限"),
-            Map.entry("rent", "租金及调整支付"),
-            Map.entry("delivery", "交付日期"),
-            Map.entry("repair", "使用要求和修缮责任"),
-            Map.entry("safety", "安全管理责任"),
-            Map.entry("sublease", "转租约定"),
-            Map.entry("return_state", "返还状态和增添物"),
-            Map.entry("change_terminate", "变更解除条件"),
-            Map.entry("breach", "违约责任"),
-            Map.entry("dispute", "纠纷解决方式"),
-            Map.entry("law", "法律适用"));
 
     private static final Map<String, String> OP_LABEL = Map.of(
             "eq", "等于",
@@ -160,12 +119,6 @@ public class OpinionComposer {
 
     public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
                          List<String> gaps, List<String> coverage) {
-        return render(hits, fact, scope, gaps, coverage, Map.of());
-    }
-
-    /** contentNotes：内容核查规则编码到核查结果的对应关系，用于说明命中的依据。 */
-    public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
-                         List<String> gaps, List<String> coverage, Map<String, String> contentNotes) {
         try {
             Map<String, Rule> index = new HashMap<>();
             for (Rule rule : rules.selectList(null)) {
@@ -179,7 +132,7 @@ public class OpinionComposer {
                 node.put("name", hit.getName());
                 node.put("severity", hit.getSeverity());
                 node.put("status", "hit");
-                fillReason(node, rule, fact, scope, contentNotes);
+                fillReason(node, rule, fact, scope);
             }
             for (String gap : gaps) {
                 ObjectNode node = arr.addObject();
@@ -208,35 +161,15 @@ public class OpinionComposer {
         }
     }
 
-    private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope,
-                            Map<String, String> contentNotes) {
-        String reason = explain(rule, fact, contentNotes);
-        String missing = missingTerms(fact);
-        if (!missing.isBlank()) {
-            reason = reason + "合同缺少必备条款：" + missing + "。";
-        }
+    private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope) {
+        String reason = explain(rule, fact);
         Citation citation = cite(rule, scope);
         node.put("clauseRef", citation.label);
         node.put("quote", citation.quote);
         node.put("advice", reason);
     }
 
-    /** contract_terms_complete=false 时，把 contract_terms_missing 的 key 翻成中文清单。 */
-    private static String missingTerms(Map<String, Object> fact) {
-        if (!Boolean.FALSE.equals(fact.get("contract_terms_complete"))) return "";
-        Object raw = fact.get("contract_terms_missing");
-        if (raw == null || String.valueOf(raw).isBlank()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (String key : String.valueOf(raw).split("[,，、]")) {
-            String k = key.trim();
-            if (k.isEmpty()) continue;
-            if (!sb.isEmpty()) sb.append("、");
-            sb.append(TERM_LABEL.getOrDefault(k, k));
-        }
-        return sb.toString();
-    }
-
-    private String explain(Rule rule, Map<String, Object> fact, Map<String, String> contentNotes) {
+    private String explain(Rule rule, Map<String, Object> fact) {
         if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) {
             return "规则条件未挂接。";
         }
@@ -249,12 +182,26 @@ public class OpinionComposer {
                 String field = String.valueOf(cond.get("field"));
                 String op = String.valueOf(cond.get("op"));
                 Object expected = cond.get("value");
-                if ("must_state".equals(op)) {
-                    if (!values.isEmpty()) values.append("，");
-                    values.append("核查结果：").append(contentNotes.containsKey(rule.getCode())
-                            ? contentNotes.get(rule.getCode()) : "未核查");
-                    if (!requires.isEmpty()) requires.append("，且");
-                    requires.append("《").append(label(field)).append("》应当写明：").append(expected);
+                if ("declaration_material".equals(field) && expected != null) {
+                    String material = String.valueOf(expected);
+                    if ("submitted".equals(op)) {
+                        Object v = fact.get("material:" + material);
+                        if (!values.isEmpty()) values.append("，");
+                        values.append("材料「").append(material).append("」提交状态：")
+                                .append(Boolean.TRUE.equals(v) ? "已提交"
+                                        : Boolean.FALSE.equals(v) ? "未提交" : "未核对");
+                        if (!requires.isEmpty()) requires.append("，且");
+                        requires.append("材料「").append(material).append("」应当已提交");
+                    } else if ("stated".equals(op)) {
+                        String content = String.valueOf(cond.get("content"));
+                        Object v = fact.get("material_content:" + material + ":" + content);
+                        if (!values.isEmpty()) values.append("，");
+                        values.append("材料「").append(material).append("」内容「").append(content).append("」：")
+                                .append(Boolean.TRUE.equals(v) ? "已写明"
+                                        : Boolean.FALSE.equals(v) ? "未写明" : "未核对");
+                        if (!requires.isEmpty()) requires.append("，且");
+                        requires.append("材料「").append(material).append("」应当写明：").append(content);
+                    }
                     continue;
                 }
                 if (!values.isEmpty()) values.append("，");

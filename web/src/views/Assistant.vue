@@ -153,6 +153,7 @@
                   <el-col :span="12"><el-form-item label="拟挂牌价（万元）"><el-input-number v-model="assetForm.listingPrice" :min="0" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="成交价（万元）"><el-input-number v-model="assetForm.dealPrice" :min="0" /></el-form-item></el-col>
                 </el-row>
+                <MaterialChecklist v-model="assetForm.materialRows" scenario="asset" />
               </el-form>
               <el-form v-else-if="scene === 'guarantee'" :model="guaForm" label-width="156px" size="small">
                 <el-row :gutter="12">
@@ -183,6 +184,7 @@
                   </el-col>
                   <el-col :span="12"><el-form-item label="决策决议编号"><el-input v-model="guaForm.resolutionNo" placeholder="党委会/董事会决议编号" /></el-form-item></el-col>
                 </el-row>
+                <MaterialChecklist v-model="guaForm.materialRows" scenario="guarantee" />
               </el-form>
               <el-form v-else :model="leaseForm" label-width="168px" size="small">
                 <el-row :gutter="12">
@@ -278,20 +280,6 @@
                   </el-col>
                   <el-col :span="12"><el-form-item label="法制机构意见"><el-input v-model="leaseForm.legalReviewNo" placeholder="意见文号" /></el-form-item></el-col>
                   <el-col :span="12">
-                    <el-form-item label="是否提交出租方案">
-                      <el-select v-model="leaseForm.materialPlanSubmitted" clearable>
-                        <el-option :value="true" label="已提交"/><el-option :value="false" label="确认未提交"/>
-                      </el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="12">
-                    <el-form-item label="是否提交申报审批表">
-                      <el-select v-model="leaseForm.materialFormSubmitted" clearable>
-                        <el-option :value="true" label="已提交"/><el-option :value="false" label="确认未提交"/>
-                      </el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="12">
                     <el-form-item label="物业是否共有产权">
                       <el-select v-model="leaseForm.propertyCoowned" clearable>
                         <el-option :value="true" label="是"/><el-option :value="false" label="否"/>
@@ -314,54 +302,7 @@
                   </el-col>
                 </el-row>
 
-                <el-divider content-position="left">出租方案内容（9 项）</el-divider>
-                <el-row :gutter="12">
-                  <el-col :span="8">
-                    <el-form-item label="拟出租物业地理位置">
-                      <el-select v-model="leaseForm.materialPlanLocation" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="产权情况">
-                      <el-select v-model="leaseForm.materialPlanOwnership" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="实物现状">
-                      <el-select v-model="leaseForm.materialPlanStatus" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="出租理由">
-                      <el-select v-model="leaseForm.materialPlanReason" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="招租方式">
-                      <el-select v-model="leaseForm.materialPlanMethod" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="出租面积">
-                      <el-select v-model="leaseForm.materialPlanArea" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="出租期限">
-                      <el-select v-model="leaseForm.materialPlanTerm" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="月租金评估价或底价">
-                      <el-select v-model="leaseForm.materialPlanPrice" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="是否委托运营">
-                      <el-select v-model="leaseForm.materialPlanOperation" clearable><el-option :value="true" label="已载明"/><el-option :value="false" label="未载明"/></el-select>
-                    </el-form-item>
-                  </el-col>
-                </el-row>
+                <MaterialChecklist v-model="leaseForm.materialRows" scenario="lease" />
 
                 <div v-if="extractResult" class="extract-panel">
                   <div class="extract-head">
@@ -551,6 +492,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chat, deleteConversation, extractLeaseAttachments, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
+import MaterialChecklist from '../components/MaterialChecklist.vue'
 import { session } from '../session'
 import { reviseForm, revisionRows, scenarioName } from '../revise'
 
@@ -574,12 +516,14 @@ const scenes = [
 const assetForm = ref({
   assetName: '福田区某办公楼3-4层（演示）', assetCategory: '房产', bookValue: 680,
   appraisedValue: 720, assessmentDate: '2025-08-20', disposalMode: '非公开协议转让',
-  exemption: false, resolutionNo: '', listingPrice: 650, dealPrice: null
+  exemption: false, resolutionNo: '', listingPrice: 650, dealPrice: null,
+  materialRows: []
 })
 const guaForm = ref({
   guaranteeee: '某某科技（深圳）有限公司（演示）', guaranteeType: '融资担保', guaranteeAmount: 800,
   balanceRatio: 0.62, guaranteeeeRating: '未评级', isHoldingSub: false,
-  counterGuarantee: false, resolutionNo: ''
+  counterGuarantee: false, resolutionNo: '',
+  materialRows: []
 })
 const leaseForm = ref({
   assetName: '南山某临街商铺（演示）', assetType: '商铺',
@@ -601,14 +545,9 @@ const leaseForm = ref({
   approvalDate: '2026-06-01', contractSignedDate: '2026-07-01', uploadDate: '2026-07-05',
   internalDecisionDone: 'DONE', ownershipProofType: 'CERT', officeAffairsOpinionNo: '',
   qualificationConditions: false, legalReviewNo: '',
-  materialPlanSubmitted: true, materialFormSubmitted: true, propertyCoowned: false,
-  nonpublicTenantProof: null, nonpublicIntentAgreement: null,
-  materialPlanLocation: null, materialPlanOwnership: null, materialPlanStatus: null,
-  materialPlanReason: null, materialPlanMethod: null, materialPlanArea: null,
-  materialPlanTerm: null, materialPlanPrice: null, materialPlanOperation: null,
-  materialPlanJson: '',
-  contractTermsJson: '', materialChecklistJson: '', extractionSource: '', extractionNote: '',
-  attachmentTextsJson: ''
+  propertyCoowned: false, nonpublicTenantProof: null, nonpublicIntentAgreement: null,
+  extractionSource: '', extractionNote: '',
+  materialRows: []
 })
 const sceneLabel = computed(() => `${scenarioName(scene.value)}预审`)
 // 会话加载序号：新建对话/切换会话后，丢弃迟到的旧请求结果，避免 activeId 被写回
@@ -817,25 +756,11 @@ function applyExtraction(r) {
   extractNote.value = r.note || ''
   if (r.form) {
     for (const [k, v] of Object.entries(r.form)) {
-      if (v !== null && v !== undefined && v !== '') leaseForm.value[k] = v
-    }
-  }
-  if (r.contractTerms) leaseForm.value.contractTermsJson = JSON.stringify(r.contractTerms)
-  if (r.materials) leaseForm.value.materialChecklistJson = JSON.stringify(r.materials)
-  if (r.planItems) {
-    leaseForm.value.materialPlanJson = JSON.stringify(r.planItems)
-    const camel = { location: 'materialPlanLocation', ownership: 'materialPlanOwnership', status: 'materialPlanStatus', reason: 'materialPlanReason', method: 'materialPlanMethod', area: 'materialPlanArea', term: 'materialPlanTerm', price: 'materialPlanPrice', operation: 'materialPlanOperation' }
-    for (const [k, v] of Object.entries(r.planItems)) {
-      if (!camel[k]) continue
-      if (v === 'FOUND') leaseForm.value[camel[k]] = true
-      else if (v === 'MISSING') leaseForm.value[camel[k]] = false
-      else leaseForm.value[camel[k]] = null
+      if (v !== null && v !== undefined && v !== '' && k in leaseForm.value) leaseForm.value[k] = v
     }
   }
   leaseForm.value.extractionSource = r.source || ''
   leaseForm.value.extractionNote = r.note || ''
-  // 附件的可读文本随表单提交，供内容核查规则阅读文件；没有读取附件时为空。
-  leaseForm.value.attachmentTextsJson = JSON.stringify(r.documents || [])
 }
 
 function resultText(result) {

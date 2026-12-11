@@ -30,8 +30,12 @@ import java.util.stream.Collectors;
  *    内联谓词编译存在确定性缺陷（RuleBuildContext.getDialect() NPE，java/mvel方言均复现），
  *    故M1改为内置DSL解释器直接执行同一份JSON DSL。
  *  - 判定语义完全等价且严格确定：同一数据+同一规则必得同一结论（K2原则），无LLM参与；
- *  - DSL算子：eq/neq/gt/gte/lt/lte/in/lt_field（字段间比较）；条件为空视为不命中；
- *  - null字段不命中任何比较条件（guard语义，与原Drools生成逻辑一致）；
+ *  - DSL算子：eq/neq/gt/gte/lt/lte/in/lt_field（字段间比较）；
+ *    submitted/stated（材料核对原语，field固定为declaration_material，事实在派生键
+ *    material:<材料名> / material_content:<材料名>:<内容> 上，见 MaterialRowWriter）；
+ *    条件为空视为不命中；
+ *  - null字段不命中任何比较条件（guard语义，与原Drools生成逻辑一致）；材料核对原语例外：
+ *    行缺失/未确认为 true 即命中（fail-closed，见方案"申报未附该材料即命中"）；
  *  - 后续如需RETE性能优化，可在JDK 21运行时环境下恢复Drools内核，DSL无需变更。
  */
 @Service
@@ -147,11 +151,22 @@ public class DroolsEvalService {
             return List.of();
         }
         for (Map<String, Object> c : conds) {
+            String op = String.valueOf(c.get("op"));
+            if ("submitted".equals(op) || "stated".equals(op)) {
+                String name = c.get("value") == null ? "" : String.valueOf(c.get("value")).trim();
+                String key = "submitted".equals(op)
+                        ? "material:" + name
+                        : "material_content:" + name + ":" + String.valueOf(c.get("content")).trim();
+                if (absent(fact, key)) {
+                    missing.add(key);
+                }
+                continue;
+            }
             String field = String.valueOf(c.get("field"));
             if (absent(fact, field)) {
                 missing.add(field);
             }
-            if ("lt_field".equals(String.valueOf(c.get("op"))) && absent(fact, String.valueOf(c.get("value")))) {
+            if ("lt_field".equals(op) && absent(fact, String.valueOf(c.get("value")))) {
                 missing.add(String.valueOf(c.get("value")));
             }
         }
@@ -166,6 +181,9 @@ public class DroolsEvalService {
         String field = String.valueOf(c.get("field"));
         String op = String.valueOf(c.get("op"));
         Object value = c.get("value");
+        if ("submitted".equals(op) || "stated".equals(op)) {
+            return matchMaterial(c, fact, op, value);
+        }
         Object v = fact.get(field);
         if (v == null) {
             return false;
@@ -187,6 +205,26 @@ public class DroolsEvalService {
             }
             default -> throw new IllegalArgumentException("不支持的算子: " + op);
         };
+    }
+
+    /**
+     * 材料核对原语：submitted=申报未附该材料（行缺失或未确认为已提交）即命中；
+     * stated=材料未写明 content（含整行缺失）即命中。规则数据残缺（value/content 为空）不判定。
+     */
+    private static boolean matchMaterial(Map<String, Object> c, Map<String, Object> fact,
+                                         String op, Object value) {
+        String name = value == null ? "" : String.valueOf(value).trim();
+        if (name.isBlank()) {
+            return false;
+        }
+        if ("submitted".equals(op)) {
+            return !Boolean.TRUE.equals(fact.get("material:" + name));
+        }
+        String content = c.get("content") == null ? "" : String.valueOf(c.get("content")).trim();
+        if (content.isBlank()) {
+            return false;
+        }
+        return !Boolean.TRUE.equals(fact.get("material_content:" + name + ":" + content));
     }
 
     /** 相等比较：数值统一转double比较，其余equals */

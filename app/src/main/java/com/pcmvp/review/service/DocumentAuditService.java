@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
-import com.pcmvp.audit.review.ContentCheckService;
 import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.audit.review.ReviewScope;
 import com.pcmvp.review.domain.BizDocument;
@@ -104,16 +103,12 @@ public class DocumentAuditService {
             fields.addAll(rules.missingFields(rule, Map.of()));
         }
         Map<String, Object> fact = extract(text, fields);
-        List<ContentCheckService.SourceDocument> documents = new ArrayList<>();
         if ("lease".equals(business)) {
             AttachmentExtractionService.Result extracted = attachmentFacts(doc);
             extracted.facts().forEach(fact::putIfAbsent);
-            for (AttachmentExtractionService.Document document : extracted.documents()) {
-                documents.add(new ContentCheckService.SourceDocument(document.name(), document.text()));
-            }
         }
         derive(fact);
-        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage, documents);
+        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
         String summary = scenarioName + "：" + label(verdict.result());
         return save(doc, scenarioName, summary, verdict.result(), readHits(verdict.hitsJson()), verdict.coverage());
     }

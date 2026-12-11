@@ -48,4 +48,8 @@ public class Declaration {
     private String status;          // submitted
 
     private LocalDateTime createdAt;
+
+    /** 提交时随表单带来的材料核对行，经 MaterialRowWriter 写入 declaration_material，不入申报表。 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private java.util.List<MaterialCheckRow> materialRows;
 }

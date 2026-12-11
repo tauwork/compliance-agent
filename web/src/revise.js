@@ -22,12 +22,7 @@ export const FIELDS = {
     ['internalDecisionDone', '内部决策履行'], ['ownershipProofType', '权属证明材料'],
     ['officeAffairsOpinionNo', '机关事务部门意见'], ['qualificationConditions', '是否设置承租资格条件'],
     ['legalReviewNo', '法制机构意见'],
-    ['materialPlanSubmitted', '是否提交出租方案'], ['materialPlanLocation', '出租方案-地理位置'],
-    ['materialPlanOwnership', '出租方案-产权情况'], ['materialPlanStatus', '出租方案-实物现状'],
-    ['materialPlanReason', '出租方案-出租理由'], ['materialPlanMethod', '出租方案-招租方式'],
-    ['materialPlanArea', '出租方案-出租面积'], ['materialPlanTerm', '出租方案-出租期限'],
-    ['materialPlanPrice', '出租方案-月租金评估价或底价'], ['materialPlanOperation', '出租方案-是否委托运营'],
-    ['materialFormSubmitted', '是否提交申报审批表'], ['propertyCoowned', '物业是否共有产权'],
+    ['propertyCoowned', '物业是否共有产权'],
     ['nonpublicTenantProof', '非公开承租方主体证明'], ['nonpublicIntentAgreement', '非公开意向协议']
   ]
 }
@@ -119,11 +114,7 @@ export function showValue(key, value) {
   if (key === 'exemption') return value ? '符合国家规定非公开协议情形' : '无'
   if (key === 'isHoldingSub') return value ? '是' : '否'
   if (key === 'rentAdjustClause' || key === 'subleaseClause' || key === 'qualificationConditions'
-    || key === 'materialPlanSubmitted' || key === 'materialFormSubmitted' || key === 'propertyCoowned'
-    || key === 'nonpublicTenantProof' || key === 'nonpublicIntentAgreement'
-    || key === 'materialPlanLocation' || key === 'materialPlanOwnership' || key === 'materialPlanStatus'
-    || key === 'materialPlanReason' || key === 'materialPlanMethod' || key === 'materialPlanArea'
-    || key === 'materialPlanTerm' || key === 'materialPlanPrice' || key === 'materialPlanOperation') return value ? '是' : '否'
+    || key === 'propertyCoowned' || key === 'nonpublicTenantProof' || key === 'nonpublicIntentAgreement') return value ? '是' : '否'
   if (key === 'leaseMethod') return { PUBLIC: '公开招租', NON_PUBLIC: '非公开招租' }[value] || value
   if (key === 'nonpublicReason') return {
     R1: 'R1 公益/国计民生', R2: 'R2 同层级单位', R3: 'R3 下属单位',

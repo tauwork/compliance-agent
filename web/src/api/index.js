@@ -122,6 +122,10 @@ export const getDeclarations = () => http.get('/declarations').then(r => r.data)
 export const getGuaranteeDeclarations = () => http.get('/guarantee-declarations').then(r => r.data)
 export const getLeaseDeclarations = () => http.get('/lease-declarations').then(r => r.data)
 
+// 申报材料核对模板（聚合 published 规则 dsl 中 declaration_material 的材料行）
+export const getMaterialChecklist = (scenario, includeDrafts = false) =>
+  http.get('/rules/material-checklist', { params: { scenario, includeDrafts } }).then(r => r.data)
+
 // 全量巡检
 export const runInspection = (scenario) => http.post('/inspections', null, { params: { scenario } }).then(r => r.data)
 export const listInspections = () => http.get('/inspections').then(r => r.data)

@@ -245,10 +245,15 @@ function explainDsl(dsl) {
   try {
     const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
     if (!Array.isArray(conds) || !conds.length) return typeof dsl === 'string' ? dsl : ''
-    if (conds.every(c => c.op === 'must_state')) {
-      return conds.map(c => `《${c.field}》应当写明：${c.value}（核查时阅读该文件判断）`).join('，并且')
-    }
-    return conds.map(c => `${FIELD_LABEL[c.field] || c.field}${OP_LABEL[c.op] || c.op}${explainValue(c.op, c.value)}`).join('，并且')
+    return conds.map(c => {
+      if (c.field === 'declaration_material' && c.op === 'stated') {
+        return `材料「${c.value}」应当写明：${c.content}`
+      }
+      if (c.field === 'declaration_material' && c.op === 'submitted') {
+        return `应当提交材料「${c.value}」`
+      }
+      return `${FIELD_LABEL[c.field] || c.field}${OP_LABEL[c.op] || c.op}${explainValue(c.op, c.value)}`
+    }).join('，并且')
   } catch {
     return typeof dsl === 'string' ? dsl : ''
   }
