@@ -100,6 +100,7 @@ public class DecomposeService {
     private final RuleDecomposeGate ruleGate;
     private final com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine;
     private final com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry;
+    private final FieldGuideRegistry fieldGuideRegistry;
     private final ObjectMapper om = new ObjectMapper();
 
     /**
@@ -121,7 +122,8 @@ public class DecomposeService {
                             JdbcTemplate jdbc, PolicyScenarioDetector scenarioDetector,
                             RuleDecomposeGate ruleGate,
                             com.pcmvp.policy.structure.semantic.RuleTemplateEngine ruleTemplateEngine,
-                            com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry) {
+                            com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry lexiconRegistry,
+                            FieldGuideRegistry fieldGuideRegistry) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
@@ -144,6 +146,7 @@ public class DecomposeService {
         this.ruleGate = ruleGate;
         this.ruleTemplateEngine = ruleTemplateEngine;
         this.lexiconRegistry = lexiconRegistry;
+        this.fieldGuideRegistry = fieldGuideRegistry;
     }
 
     /** 触发拆解：同步执行五步。 */
@@ -1273,136 +1276,16 @@ public class DecomposeService {
         return groups;
     }
 
+    /**
+     * 渲染场景字段指南。内容唯一来源是 field-guide.yml（{@link FieldGuideRegistry}），
+     * Java 只管调用；改指南文案 = prompt 变更，须 bump RULE_PROMPT_VERSION 并过快照测试。
+     */
     void appendFieldGuide(StringBuilder sb, String scenario) {
-        String materialPrimitive =
-                "- declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted";
-        if ("lease".equals(scenario)) {
-            sb.append(materialPrimitive)
-                    .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
-            sb.append("- lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」\n");
-            sb.append("- nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED\n");
-            sb.append("- nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING\n");
-            sb.append("- nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；")
-                    .append("命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件")
-                    .append("（非公开可能属于法定例外，只看招租方式会误报）\n");
-            sb.append("- entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)\n");
-            sb.append("- lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120\n");
-            sb.append("- extension_months：数值，原合同延续执行期限（月）\n");
-            sb.append("- monthly_rent：数值，月租金（万元/月）\n");
-            sb.append("- appraised_rent：数值，评估租金/评估价（万元/月）\n");
-            sb.append("- deposit_amount：数值，押金/履约保证金（万元）\n");
-            sb.append("- rent_arrears：数值，拖欠租金金额（万元）\n");
-            sb.append("- rent_adjust_clause：布尔，合同是否约定每年调整租金\n");
-            sb.append("- sublease_clause：布尔，合同是否明确不得转租\n");
-            sb.append("- supervisor_approval_no：字符串，主管部门批复/审批文号，空串表示缺失\n");
-            sb.append("- fiscal_filing_no：字符串，财政部门备案号，空串表示缺失\n");
-            sb.append("- investor_approval_no：字符串，出资单位/指定管理人审批文号，空串表示缺失\n");
-            sb.append("- city_approval_no：字符串，市政府/区政府同意文号，空串表示缺失\n");
-            sb.append("- lease_area_sqm：数值，建筑面积（㎡）\n");
-            sb.append("- annual_rent：数值，年租金（万元）\n");
-            sb.append("- property_status：字符串，NORMAL/SEIZED/DANGEROUS/DISPUTE/COOWNER_REFUSED/OFFICE\n");
-            sb.append("- funding_source：字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER\n");
-            sb.append("- coowner_consent：布尔，共有人是否同意\n");
-            sb.append("- property_use：字符串，OFFICE/COMMERCIAL/RESIDENTIAL/OTHER\n");
-            sb.append("- platform_type：字符串，SZ_PUBLIC/THIRD_PARTY/NONE\n");
-            sb.append("- bid_base_type：字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)\n");
-            sb.append("- appraisal_filing_no：字符串，评估报告备案号\n");
-            sb.append("- bidder_count：数值，报名人数\n");
-            sb.append("- public_notice_days：数值，公示天数\n");
-            sb.append("- original_base_rent：数值，原招租底价（万元/月）\n");
-            sb.append("- price_cut_ratio：数值，单次降价幅度（0.10 表示 10%）\n");
-            sb.append("- cumulative_price_cut：数值，累计降价幅度\n");
-            sb.append("- price_below_explanation：布尔，低于评估价是否有书面说明\n");
-            sb.append("- decision_meeting：字符串，PARTY_GROUP(党组会)/OFFICE_MEETING(办公会)/OTHER\n");
-            sb.append("- sublease_occurred：布尔，是否实际发生转租\n");
-            sb.append("- public_welfare_terms：布尔，合同是否量化公益内容/考核条款\n");
-            sb.append("- annual_filing_no：字符串，公益考核年度备案号\n");
-            sb.append("- contract_end_date：字符串，合同到期日（yyyy-MM-dd）\n");
-            sb.append("- days_to_expiry：数值，距到期天数\n");
-            sb.append("- special_case_note：布尔，租期超过5年是否有特殊情况说明\n");
-            sb.append("- internal_decision_no：字符串，特殊主体内部决策文号\n");
-            sb.append("- change_type：字符串，AREA/PRICE/TERM/OTHER\n");
-            sb.append("- reapproval_no：字符串，变更重新审批号\n");
-            sb.append("- internal_decision_done：字符串，出租前内部决策是否履行，取 DONE/NOT_DONE/UNKNOWN\n");
-            sb.append("- ownership_proof_type：字符串，权属材料类型，取 CERT(权证)/COMMITMENT(承诺函)/NONE(都没有)\n");
-            sb.append("- office_affairs_opinion_no：字符串，事业单位办公用房出租的机关事务管理部门意见文号，空串表示缺失\n");
-            sb.append("- qualification_conditions：布尔，是否对承租方设置资格条件\n");
-            sb.append("- legal_review_no：字符串，资格条件的法制机构意见文号，空串表示缺失\n");
-            sb.append("- property_coowned：布尔，物业是否为共有产权；共有人同意规则需先满足该条件\n");
-            sb.append("- nonpublic_tenant_proof：布尔，非公开招租是否提供意向承租方主体证明（法人证明/营业执照/身份证复印件）\n");
-            sb.append("- nonpublic_intent_agreement：布尔，非公开招租是否提供意向协议\n");
-            sb.append("示例：{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"severity\":\"黄\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\",");
-            sb.append("\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq\",\"value\":\"取值\"}]}\n\n");
-            return;
-        }
-        if ("guarantee".equals(scenario)) {
-            sb.append(materialPrimitive)
-                    .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
-            sb.append("- balance_ratio：数值，担保余额占净资产比例（如 0.5）\n");
-            sb.append("- guarantee_amount：数值，担保金额（万元）\n");
-            sb.append("- guaranteeee_rating：字符串，被担保方评级\n");
-            sb.append("- counter_guarantee：布尔，是否落实反担保\n");
-            sb.append("- is_holding_sub：布尔，是否控股子企业\n");
-            sb.append("- resolution_no：字符串，决议文号，空串表示缺失\n");
-            sb.append("- exemption：布尔\n\n");
-            return;
-        }
-        sb.append(materialPrimitive)
-                .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
-        sb.append("- disposal_mode：字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」\n");
-        sb.append("- exemption：布尔\n");
-        sb.append("- book_value/appraised_value/listing_price/deal_price：数值（万元）\n");
-        sb.append("- resolution_no：字符串，空串表示缺失\n");
-        sb.append("- days_since_assessment：数值（天数）\n");
-        sb.append("- deal_discount：数值（成交价/挂牌价比值，如 0.9）\n");
-        sb.append("示例：{\"itemRef\":\"<itemKey>\",\"name\":\"非公开协议转让未经审批\",\"severity\":\"红\",");
-        sb.append("\"evidenceQuote\":\"应当进场公开转让\",");
-        sb.append("\"dsl\":[{\"field\":\"disposal_mode\",\"op\":\"eq\",\"value\":\"非公开协议转让\"},");
-        sb.append("{\"field\":\"exemption\",\"op\":\"eq\",\"value\":false}]}\n\n");
+        fieldGuideRegistry.render(sb, scenario);
     }
 
-    private static final Set<String> ASSET_FIELDS = Set.of(
-            "declaration_material",
-            "disposal_mode", "exemption", "book_value", "appraised_value", "listing_price",
-            "deal_price", "resolution_no", "days_since_assessment", "deal_discount");
-    private static final Set<String> GUARANTEE_FIELDS = Set.of(
-            "declaration_material",
-            "balance_ratio", "guarantee_amount", "guaranteeee_rating", "counter_guarantee",
-            "is_holding_sub", "resolution_no", "exemption");
-    private static final Set<String> LEASE_FIELDS = Set.of(
-            "declaration_material",
-            "lease_method", "nonpublic_reason", "nonpublic_support", "nonpublic_lawfulness", "entity_type",
-            "lease_term_months", "extension_months", "monthly_rent", "appraised_rent",
-            "deposit_amount", "rent_arrears", "rent_adjust_clause", "sublease_clause",
-            "sublease_occurred", "supervisor_approval_no", "fiscal_filing_no", "investor_approval_no",
-            "city_approval_no", "lease_area_sqm", "annual_rent",
-            "property_status", "funding_source", "coowner_consent", "property_use",
-            "platform_type", "bid_base_type", "appraisal_filing_no",
-            "bidder_count", "public_notice_days", "original_base_rent", "price_cut_ratio",
-            "cumulative_price_cut", "price_below_explanation", "decision_meeting",
-            "public_welfare_terms", "annual_filing_no", "change_type", "reapproval_no",
-            "contract_end_date", "days_to_expiry", "internal_decision_no", "special_case_note",
-            "internal_decision_done", "ownership_proof_type", "office_affairs_opinion_no",
-            "qualification_conditions", "legal_review_no",
-            "property_coowned", "nonpublic_tenant_proof", "nonpublic_intent_agreement");
-    private static final Set<String> ALL_FIELDS = allFields();
-    private static final Set<String> DISPOSAL_MODES = Set.of("进场挂牌转让", "非公开协议转让");
-    private static final Set<String> LEASE_METHODS = Set.of("PUBLIC", "NON_PUBLIC");
-    private static final Set<String> LAWFULNESS = Set.of("LAWFUL", "UNLAWFUL", "UNVERIFIED");
-
-    private static Set<String> allFields() {
-        Set<String> all = new LinkedHashSet<>();
-        all.addAll(ASSET_FIELDS);
-        all.addAll(GUARANTEE_FIELDS);
-        all.addAll(LEASE_FIELDS);
-        return Set.copyOf(all);
-    }
-
-    static Set<String> fieldsFor(String scenario) {
-        if ("lease".equals(scenario)) return LEASE_FIELDS;
-        if ("guarantee".equals(scenario)) return GUARANTEE_FIELDS;
-        if ("asset".equals(scenario)) return ASSET_FIELDS;
-        return ALL_FIELDS;
+    Set<String> fieldsFor(String scenario) {
+        return fieldGuideRegistry.fieldsFor(scenario);
     }
 
     boolean validateDsl(JsonNode dsl) {
@@ -1443,24 +1326,13 @@ public class DecomposeService {
             if (v.isContainerNode()) {
                 return "条件取值必须是标量，不能是对象/数组";
             }
-            if ("disposal_mode".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!DISPOSAL_MODES.contains(v.asText())) return "处置方式取值非法：" + v.asText();
-            }
-            if ("lease_method".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!LEASE_METHODS.contains(v.asText())) return "招租方式取值非法：" + v.asText();
-            }
-            if ("nonpublic_lawfulness".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!LAWFULNESS.contains(v.asText())) return "非公开合法性取值非法：" + v.asText();
-            }
-            if ("nonpublic_reason".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!Set.of("R1", "R2", "R3", "R4", "R5", "R6", "UNSPECIFIED").contains(v.asText())) {
-                    return "非公开理由取值非法：" + v.asText();
-                }
-            }
-            if ("entity_type".equals(field) && ("eq".equals(op) || "neq".equals(op))) {
-                if (!Set.of("GENERAL", "INST_PUBLIC", "UNHOOKED", "INST_ENTERPRISE").contains(v.asText())) {
-                    return "单位类型取值非法：" + v.asText();
-                }
+            // 取值域校验通用化：字段在 field-guide.yml 声明了 values 即按 values 校验 eq/neq，
+            // 拒绝文案 {rejectLabel}取值非法：{value}（逐字保留历史文案）。新字段加枚举不再动 Java；
+            // in/not_in 沿用历史行为，不走取值域校验。
+            FieldGuide.FieldEntry def = fieldGuideRegistry.fieldDef(field);
+            if (def != null && def.hasValues() && ("eq".equals(op) || "neq".equals(op))
+                    && !def.getValues().contains(v.asText())) {
+                return def.getRejectLabel() + "取值非法：" + v.asText();
             }
             if ("must_state".equals(op)) {
                 return "must_state 已由 declaration_material 的 stated 形态取代，新规则禁止使用";
@@ -1703,11 +1575,9 @@ public class DecomposeService {
         return false;
     }
 
-    private static boolean isNumericField(String field) {
-        return Set.of("lease_term_months", "extension_months", "monthly_rent",
-                "appraised_rent", "deposit_amount", "rent_arrears", "lease_area_sqm", "annual_rent",
-                "appraised_value", "book_value", "listing_price", "deal_price", "balance_ratio",
-                "guarantee_amount", "days_since_assessment", "deal_discount").contains(field);
+    /** 数值护栏字段集合由 field-guide.yml 的 thresholdGuard 派生（旧 isNumericField 硬编码已删）。 */
+    private boolean isNumericField(String field) {
+        return fieldGuideRegistry.isThresholdGuarded(field);
     }
 
     private void bindReviewScenario(Policy p, List<Rule> drafts) {

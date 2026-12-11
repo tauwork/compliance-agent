@@ -28,7 +28,8 @@ class FieldGuideConsistencyTest {
     private final DecomposeService service = new DecomposeService(
             null, null, null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null,
-            null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"));
+            null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"),
+            new FieldGuideRegistry("classpath:field-guide.yml"));
 
     private String guide(String scenario) {
         StringBuilder sb = new StringBuilder();

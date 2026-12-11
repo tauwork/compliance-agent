@@ -1,0 +1,122 @@
+package com.pcmvp.agent.service;
+
+import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * prompt 字节级基线：字段指南改由 field-guide.yml 渲染后，输出必须与旧
+ * appendFieldGuide（阶段1修正后的基线，提交 64bd7f5/9e4c385）逐字节一致——
+ * prompt 文本变化会直接改变 LLM 拆解结果，回归成本失控。
+ * 有意修改指南文案时：更新对应基线 + bump DecomposeService.RULE_PROMPT_VERSION。
+ */
+class FieldGuideSnapshotTest {
+
+    private final DecomposeService service = new DecomposeService(
+            null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null,
+            null, new SemanticLexiconRegistry("classpath:semantic-roles.yml"),
+            new FieldGuideRegistry("classpath:field-guide.yml"));
+
+    private String guide(String scenario) {
+        StringBuilder sb = new StringBuilder();
+        service.appendFieldGuide(sb, scenario);
+        return sb.toString();
+    }
+
+    @Test
+    void leaseGuideIsByteIdenticalToBaseline() {
+        assertEquals(LEASE_BASELINE, guide("lease"));
+    }
+
+    @Test
+    void guaranteeGuideIsByteIdenticalToBaseline() {
+        assertEquals(GUARANTEE_BASELINE, guide("guarantee"));
+    }
+
+    @Test
+    void assetGuideIsByteIdenticalToBaseline() {
+        assertEquals(ASSET_BASELINE, guide("asset"));
+    }
+
+    private static final String LEASE_BASELINE = """
+            - declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）
+            - lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」
+            - nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED
+            - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
+            - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）
+            - entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)
+            - lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120
+            - extension_months：数值，原合同延续执行期限（月）
+            - monthly_rent：数值，月租金（万元/月）
+            - appraised_rent：数值，评估租金/评估价（万元/月）
+            - deposit_amount：数值，押金/履约保证金（万元）
+            - rent_arrears：数值，拖欠租金金额（万元）
+            - rent_adjust_clause：布尔，合同是否约定每年调整租金
+            - sublease_clause：布尔，合同是否明确不得转租
+            - supervisor_approval_no：字符串，主管部门批复/审批文号，空串表示缺失
+            - fiscal_filing_no：字符串，财政部门备案号，空串表示缺失
+            - investor_approval_no：字符串，出资单位/指定管理人审批文号，空串表示缺失
+            - city_approval_no：字符串，市政府/区政府同意文号，空串表示缺失
+            - lease_area_sqm：数值，建筑面积（㎡）
+            - annual_rent：数值，年租金（万元）
+            - property_status：字符串，NORMAL/SEIZED/DANGEROUS/DISPUTE/COOWNER_REFUSED/OFFICE
+            - funding_source：字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER
+            - coowner_consent：布尔，共有人是否同意
+            - property_use：字符串，OFFICE/COMMERCIAL/RESIDENTIAL/OTHER
+            - platform_type：字符串，SZ_PUBLIC/THIRD_PARTY/NONE
+            - bid_base_type：字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)
+            - appraisal_filing_no：字符串，评估报告备案号
+            - bidder_count：数值，报名人数
+            - public_notice_days：数值，公示天数
+            - original_base_rent：数值，原招租底价（万元/月）
+            - price_cut_ratio：数值，单次降价幅度（0.10 表示 10%）
+            - cumulative_price_cut：数值，累计降价幅度
+            - price_below_explanation：布尔，低于评估价是否有书面说明
+            - decision_meeting：字符串，PARTY_GROUP(党组会)/OFFICE_MEETING(办公会)/OTHER
+            - sublease_occurred：布尔，是否实际发生转租
+            - public_welfare_terms：布尔，合同是否量化公益内容/考核条款
+            - annual_filing_no：字符串，公益考核年度备案号
+            - contract_end_date：字符串，合同到期日（yyyy-MM-dd）
+            - days_to_expiry：数值，距到期天数
+            - special_case_note：布尔，租期超过5年是否有特殊情况说明
+            - internal_decision_no：字符串，特殊主体内部决策文号
+            - change_type：字符串，AREA/PRICE/TERM/OTHER
+            - reapproval_no：字符串，变更重新审批号
+            - internal_decision_done：字符串，出租前内部决策是否履行，取 DONE/NOT_DONE/UNKNOWN
+            - ownership_proof_type：字符串，权属材料类型，取 CERT(权证)/COMMITMENT(承诺函)/NONE(都没有)
+            - office_affairs_opinion_no：字符串，事业单位办公用房出租的机关事务管理部门意见文号，空串表示缺失
+            - qualification_conditions：布尔，是否对承租方设置资格条件
+            - legal_review_no：字符串，资格条件的法制机构意见文号，空串表示缺失
+            - property_coowned：布尔，物业是否为共有产权；共有人同意规则需先满足该条件
+            - nonpublic_tenant_proof：布尔，非公开招租是否提供意向承租方主体证明（法人证明/营业执照/身份证复印件）
+            - nonpublic_intent_agreement：布尔，非公开招租是否提供意向协议
+            示例：{"itemRef":"<itemKey>","name":"规则名","severity":"黄","evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
+
+            """;
+
+    private static final String GUARANTEE_BASELINE = """
+            - declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）
+            - balance_ratio：数值，担保余额占净资产比例（如 0.5）
+            - guarantee_amount：数值，担保金额（万元）
+            - guaranteeee_rating：字符串，被担保方评级
+            - counter_guarantee：布尔，是否落实反担保
+            - is_holding_sub：布尔，是否控股子企业
+            - resolution_no：字符串，决议文号，空串表示缺失
+            - exemption：布尔
+
+            """;
+
+    private static final String ASSET_BASELINE = """
+            - declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）
+            - disposal_mode：字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」
+            - exemption：布尔
+            - book_value/appraised_value/listing_price/deal_price：数值（万元）
+            - resolution_no：字符串，空串表示缺失
+            - days_since_assessment：数值（天数）
+            - deal_discount：数值（成交价/挂牌价比值，如 0.9）
+            示例：{"itemRef":"<itemKey>","name":"非公开协议转让未经审批","severity":"红","evidenceQuote":"应当进场公开转让","dsl":[{"field":"disposal_mode","op":"eq","value":"非公开协议转让"},{"field":"exemption","op":"eq","value":false}]}
+
+            """;
+}

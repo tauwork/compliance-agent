@@ -1,0 +1,202 @@
+# =============================================================================
+# 字段字典唯一数据源：字段指南渲染、场景白名单、取值域校验全部由本文件派生。
+# 禁止在 Java 里维护字段/取值副本——历史教训（阶段1修正，提交 64bd7f5）：
+#   - 指南承诺 entity_type=INST_PUBLIC 而校验拒绝，重拆草稿流失进 needs；
+#   - 白名单含 15 个指南从未介绍、全库 0 规则引用的死字段；
+#   - asset 示例键名 clauseRef 与解析端 itemRef 不一致，整条草稿被静默丢弃；
+#   - isNumericField 与指南"数值"字段集合漂移。
+# 渲染文本的字节级基线由 FieldGuideSnapshotTest 锁定；改 guide 文案 = prompt 变更，
+# 必须有意为之并 bump DecomposeService.RULE_PROMPT_VERSION。
+#
+# 字段行渲染格式：- {names 用 / 连接}：{guide}\n（与旧 appendFieldGuide 输出逐字节一致）
+# values 语义：声明即校验——eq/neq 的 value 不在 values 内会被 dslRejectReason 拒绝，
+# 拒绝文案为 {rejectLabel}取值非法：{value}。只给"校验本就要拦"的封闭枚举声明 values；
+# 指南散文描述了取值但未声明 values 的字段（如 property_status）暂不校验，与历史行为一致，
+# 后续收紧时补 values 即可（属行为变更，需观察 golden 回归）。
+# thresholdGuard：参与"阈值为 0/负数恒真"护栏的数值字段（派生自旧 isNumericField 精确集合）。
+# =============================================================================
+common:
+  materialField: declaration_material
+  materialPrimitive: "- declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted"
+  materialSuffix: "（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）"
+
+domains:
+
+  lease:
+    fields:
+      - name: lease_method
+        guide: "字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」"
+        values: [PUBLIC, NON_PUBLIC]
+        rejectLabel: 招租方式
+      - name: nonpublic_reason
+        guide: "字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED"
+        values: [R1, R2, R3, R4, R5, R6, UNSPECIFIED]
+        rejectLabel: 非公开理由
+      - name: nonpublic_support
+        guide: "字符串，非公开证明材料，取 COMPLETE 或 MISSING"
+      - name: nonpublic_lawfulness
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）"
+        values: [LAWFUL, UNLAWFUL, UNVERIFIED]
+        rejectLabel: 非公开合法性
+      - name: entity_type
+        guide: "字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)"
+        values: [GENERAL, INST_PUBLIC, UNHOOKED, INST_ENTERPRISE]
+        rejectLabel: 单位类型
+      - name: lease_term_months
+        guide: "数值，租赁期限（月）。5 年填 60，10 年填 120"
+        thresholdGuard: true
+      - name: extension_months
+        guide: "数值，原合同延续执行期限（月）"
+        thresholdGuard: true
+      - name: monthly_rent
+        guide: "数值，月租金（万元/月）"
+        thresholdGuard: true
+      - name: appraised_rent
+        guide: "数值，评估租金/评估价（万元/月）"
+        thresholdGuard: true
+      - name: deposit_amount
+        guide: "数值，押金/履约保证金（万元）"
+        thresholdGuard: true
+      - name: rent_arrears
+        guide: "数值，拖欠租金金额（万元）"
+        thresholdGuard: true
+      - name: rent_adjust_clause
+        guide: "布尔，合同是否约定每年调整租金"
+      - name: sublease_clause
+        guide: "布尔，合同是否明确不得转租"
+      - name: supervisor_approval_no
+        guide: "字符串，主管部门批复/审批文号，空串表示缺失"
+      - name: fiscal_filing_no
+        guide: "字符串，财政部门备案号，空串表示缺失"
+      - name: investor_approval_no
+        guide: "字符串，出资单位/指定管理人审批文号，空串表示缺失"
+      - name: city_approval_no
+        guide: "字符串，市政府/区政府同意文号，空串表示缺失"
+      - name: lease_area_sqm
+        guide: "数值，建筑面积（㎡）"
+        thresholdGuard: true
+      - name: annual_rent
+        guide: "数值，年租金（万元）"
+        thresholdGuard: true
+      - name: property_status
+        guide: "字符串，NORMAL/SEIZED/DANGEROUS/DISPUTE/COOWNER_REFUSED/OFFICE"
+      - name: funding_source
+        guide: "字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER"
+      - name: coowner_consent
+        guide: "布尔，共有人是否同意"
+      - name: property_use
+        guide: "字符串，OFFICE/COMMERCIAL/RESIDENTIAL/OTHER"
+      - name: platform_type
+        guide: "字符串，SZ_PUBLIC/THIRD_PARTY/NONE"
+      - name: bid_base_type
+        guide: "字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)"
+      - name: appraisal_filing_no
+        guide: "字符串，评估报告备案号"
+      - name: bidder_count
+        guide: "数值，报名人数"
+      - name: public_notice_days
+        guide: "数值，公示天数"
+      - name: original_base_rent
+        guide: "数值，原招租底价（万元/月）"
+      - name: price_cut_ratio
+        guide: "数值，单次降价幅度（0.10 表示 10%）"
+      - name: cumulative_price_cut
+        guide: "数值，累计降价幅度"
+      - name: price_below_explanation
+        guide: "布尔，低于评估价是否有书面说明"
+      - name: decision_meeting
+        guide: "字符串，PARTY_GROUP(党组会)/OFFICE_MEETING(办公会)/OTHER"
+      - name: sublease_occurred
+        guide: "布尔，是否实际发生转租"
+      - name: public_welfare_terms
+        guide: "布尔，合同是否量化公益内容/考核条款"
+      - name: annual_filing_no
+        guide: "字符串，公益考核年度备案号"
+      - name: contract_end_date
+        guide: "字符串，合同到期日（yyyy-MM-dd）"
+      - name: days_to_expiry
+        guide: "数值，距到期天数"
+      - name: special_case_note
+        guide: "布尔，租期超过5年是否有特殊情况说明"
+      - name: internal_decision_no
+        guide: "字符串，特殊主体内部决策文号"
+      - name: change_type
+        guide: "字符串，AREA/PRICE/TERM/OTHER"
+      - name: reapproval_no
+        guide: "字符串，变更重新审批号"
+      - name: internal_decision_done
+        guide: "字符串，出租前内部决策是否履行，取 DONE/NOT_DONE/UNKNOWN"
+      - name: ownership_proof_type
+        guide: "字符串，权属材料类型，取 CERT(权证)/COMMITMENT(承诺函)/NONE(都没有)"
+      - name: office_affairs_opinion_no
+        guide: "字符串，事业单位办公用房出租的机关事务管理部门意见文号，空串表示缺失"
+      - name: qualification_conditions
+        guide: "布尔，是否对承租方设置资格条件"
+      - name: legal_review_no
+        guide: "字符串，资格条件的法制机构意见文号，空串表示缺失"
+      - name: property_coowned
+        guide: "布尔，物业是否为共有产权；共有人同意规则需先满足该条件"
+      - name: nonpublic_tenant_proof
+        guide: "布尔，非公开招租是否提供意向承租方主体证明（法人证明/营业执照/身份证复印件）"
+      - name: nonpublic_intent_agreement
+        guide: "布尔，非公开招租是否提供意向协议"
+    exampleRule:
+      itemRef: "<itemKey>"
+      name: 规则名
+      severity: 黄
+      evidenceQuote: 逐字摘自该项原文的依据片段
+      dsl:
+        - field: 字段名
+          op: eq
+          value: 取值
+
+  guarantee:
+    fields:
+      - name: balance_ratio
+        guide: "数值，担保余额占净资产比例（如 0.5）"
+        thresholdGuard: true
+      - name: guarantee_amount
+        guide: "数值，担保金额（万元）"
+        thresholdGuard: true
+      - name: guaranteeee_rating
+        guide: "字符串，被担保方评级"
+      - name: counter_guarantee
+        guide: "布尔，是否落实反担保"
+      - name: is_holding_sub
+        guide: "布尔，是否控股子企业"
+      - name: resolution_no
+        guide: "字符串，决议文号，空串表示缺失"
+      - name: exemption
+        guide: "布尔"
+
+  asset:
+    fields:
+      - name: disposal_mode
+        guide: "字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」"
+        values: [进场挂牌转让, 非公开协议转让]
+        rejectLabel: 处置方式
+      - name: exemption
+        guide: "布尔"
+      - names: [book_value, appraised_value, listing_price, deal_price]
+        guide: "数值（万元）"
+        thresholdGuard: true
+      - name: resolution_no
+        guide: "字符串，空串表示缺失"
+      - name: days_since_assessment
+        guide: "数值（天数）"
+        thresholdGuard: true
+      - name: deal_discount
+        guide: "数值（成交价/挂牌价比值，如 0.9）"
+        thresholdGuard: true
+    exampleRule:
+      itemRef: "<itemKey>"
+      name: 非公开协议转让未经审批
+      severity: 红
+      evidenceQuote: 应当进场公开转让
+      dsl:
+        - field: disposal_mode
+          op: eq
+          value: 非公开协议转让
+        - field: exemption
+          op: eq
+          value: false
