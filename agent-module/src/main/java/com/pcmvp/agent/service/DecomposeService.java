@@ -1077,7 +1077,12 @@ public class DecomposeService {
     }
 
     private ClauseItem resolveItem(List<ClauseItem> batch, Clause clause, JsonNode n) {
-        String ref = n.path("itemRef").asText("");
+        String ref = n.path("itemRef").asText("").trim();
+        // 模型常照抄 prompt 里 "[itemKey] 原文" 的带括号形式（:856 要求"原样返回"），
+        // 剥掉包裹括号再匹配，避免整条规则因键名格式被静默丢弃。
+        if (ref.startsWith("[") && ref.endsWith("]")) {
+            ref = ref.substring(1, ref.length() - 1).trim();
+        }
         for (ClauseItem item : batch) {
             if (ref.equalsIgnoreCase(item.getItemKey())) return item;
         }
