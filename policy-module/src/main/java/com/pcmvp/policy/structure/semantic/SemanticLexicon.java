@@ -29,6 +29,7 @@ public class SemanticLexicon {
     private List<DocumentKind> documentKinds = new ArrayList<>();
     private List<DslCompanionRule> dslCompanionRules = new ArrayList<>();
     private List<DslGroundRule> dslGroundRules = new ArrayList<>();
+    private List<DslNameRule> dslNameRules = new ArrayList<>();
     private ClauseReferenceLexicon clauseReference = new ClauseReferenceLexicon();
 
     public ClauseReferenceLexicon getClauseReference() {
@@ -235,5 +236,13 @@ public class SemanticLexicon {
 
     public void setDslGroundRules(List<DslGroundRule> dslGroundRules) {
         this.dslGroundRules = dslGroundRules == null ? new ArrayList<>() : dslGroundRules;
+    }
+
+    public List<DslNameRule> getDslNameRules() {
+        return dslNameRules;
+    }
+
+    public void setDslNameRules(List<DslNameRule> dslNameRules) {
+        this.dslNameRules = dslNameRules == null ? new ArrayList<>() : dslNameRules;
     }
 }

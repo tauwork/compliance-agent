@@ -30,7 +30,7 @@ import com.pcmvp.policy.service.RuleCoverageService;
 import com.pcmvp.policy.structure.StructureProperties;
 import com.pcmvp.policy.structure.semantic.DslCompanionRule;
 import com.pcmvp.policy.structure.semantic.DslGroundRule;
-import com.pcmvp.policy.structure.semantic.DocumentKind;
+import com.pcmvp.policy.structure.semantic.DslNameRule;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
@@ -45,6 +45,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -67,7 +68,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v2";
+    private static final String RULE_PROMPT_VERSION = "rule-v3";
 
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
@@ -276,6 +277,10 @@ public class DecomposeService {
         return out;
     }
 
+    /** 数值解释器已实现的操作符；含之外操作符的规则发布后无法判定，必须拦在 published 之外。 */
+    private static final Set<String> PUBLISHABLE_OPS = Set.of(
+            "eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "lt_field", "must_state");
+
     @Transactional
     public Map<String, Object> approve(Long policyId, boolean approved, String comment) {
         Policy p = policyMapper.selectById(policyId);
@@ -283,7 +288,15 @@ public class DecomposeService {
         List<Rule> drafts = ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
                 .eq(Rule::getStatus, "draft").like(Rule::getCode, "D-" + policyId + "-"));
         int published = 0;
+        List<String> heldBack = new ArrayList<>();
         for (Rule r : drafts) {
+            if (approved && !publishableDsl(r.getDsl())) {
+                // 消费端暂未实现 submitted/stated 等新操作符：保持草稿态，不进入预审。
+                heldBack.add(r.getCode() == null ? String.valueOf(r.getId()) : r.getCode());
+                log.warn("rule publish held back policyId={} rule={} reason=含未实现的 DSL 操作符 dsl={}",
+                        policyId, r.getCode(), truncate(r.getDsl(), 200));
+                continue;
+            }
             r.setStatus(approved ? "published" : "rejected");
             r.touch();
             ruleMapper.updateById(r);
@@ -291,9 +304,29 @@ public class DecomposeService {
         }
         chain.append("POLICY-" + policyId, "POLICY_DECOMPOSE", approved ? "approve" : "reject",
                 String.valueOf(policyId), Map.of("rules", drafts.size(), "comment", comment == null ? "" : comment));
-        log.info("policy decompose gate policyId={} approved={} rulesHandled={} published={}",
-                policyId, approved, drafts.size(), published);
-        return Map.of("policyId", policyId, "approved", approved, "rulesHandled", drafts.size(), "published", published);
+        log.info("policy decompose gate policyId={} approved={} rulesHandled={} published={} heldBack={}",
+                policyId, approved, drafts.size(), published, heldBack.size());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("policyId", policyId);
+        out.put("approved", approved);
+        out.put("rulesHandled", drafts.size());
+        out.put("published", published);
+        out.put("heldBack", heldBack);
+        out.put("heldBackReason", heldBack.isEmpty() ? null : "部分规则含未实现的 DSL 操作符（submitted/stated），已保持草稿态");
+        return out;
+    }
+
+    private boolean publishableDsl(String dslJson) {
+        try {
+            JsonNode arr = om.readTree(dslJson == null || dslJson.isBlank() ? "[]" : dslJson);
+            if (arr == null || !arr.isArray() || arr.isEmpty()) return false;
+            for (JsonNode c : arr) {
+                if (!PUBLISHABLE_OPS.contains(c.path("op").asText())) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ---------------- ① 全文结构化（确定性） ----------------
@@ -706,36 +739,27 @@ public class DecomposeService {
         sb.append("字段与取值域（value 必须严格取下列枚举值，禁止自造取值）：\n");
         appendFieldGuide(sb, domain);
         sb.append("needs 的每项：{\"itemRef\":\"<itemKey>\",\"neededFact\":\"判定该项所必需、但字段指南里没有的事实，写成一句可用「是/否」回答的话，例如：该文件是否写明了本项要求的内容\",");
-        sb.append("\"severity\":\"红|黄|蓝\",\"document\":\"该项要求某份文件写明某项内容时，填这份文件的名称，只能从文件种类清单里选；其他情况留空\",");
-        sb.append("\"content\":\"这份文件应当写明的内容，逐字摘自该项原文；其他情况留空\",");
-        sb.append("\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
-        List<DocumentKind> kinds = lexiconRegistry.lexicon().getDocumentKinds();
-        sb.append("文件种类清单：");
-        sb.append(kinds.isEmpty() ? "（无）"
-                : kinds.stream().map(DocumentKind::getName).reduce((a, b) -> a + "、" + b).orElse("（无）"));
-        sb.append("。\n");
-        sb.append("某份文件应当载明、写明或包含某项内容的要求（例如「招租方案的主要内容包括：交易条件」），")
-                .append("把该项写进 needs，并在 document 填文件名称、在 content 填应当写明的内容；")
-                .append("同一项包含多项内容时，拆成多条。\n");
-        sb.append("content 是文件里应当出现的那项内容本身，通常是名词短语，逐字摘自该项原文；")
-                .append("「内容包括」「应包括下列条款」这类引出清单的话不是内容，不要当作 content。\n");
-        sb.append("要求单位去做某件事（审议、提交、公示、签订、作出说明等动作），或要求文件符合某种条件、达到某种要求的，")
-                .append("不是文件里要写的内容，不要填 document 和 content。\n");
-        sb.append("判断不出文件名称、或文件种类清单里没有这份文件时，document 和 content 留空，只写 neededFact。\n");
-        sb.append("除上面「某份文件应当写明某项内容」的情况外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
-        sb.append("同一项不能同时出现在 rules 和 needs；needs 只针对 role=VIOLATION/OBLIGATION/CONDITION 的项，")
-                .append("以及 role=OPEN_LIST 的项里「某份文件应当写明某项内容」的情况（这时只填 document 和 content）。\n");
-        sb.append("字段指南里有能表达该项的字段时（哪怕只覆盖该项的一部分内容），必须生成规则，不要写进 needs；")
-                .append("needs 只用于字段指南里完全没有对应字段的项。\n");
+        sb.append("\"severity\":\"红|黄|蓝\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
+        sb.append("【应提交材料类条款的统一表达】\n");
+        sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函时，");
+        sb.append("不要用其他字段表达，也不要自造字段，统一按下面两种形态生成规则：\n");
+        sb.append("1. 要求提交该材料：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"<材料名>\"}]。");
+        sb.append("材料名逐字摘自该项原文；原文没有明确名称时照抄原文指称（如「主管部门或财政部门要求的其他材料」），不得概括、不得编造。\n");
+        sb.append("2. 要求该材料写明某些内容：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"<材料名>\",\"content\":\"<应写明的内容>\"}]。");
+        sb.append("content 逐字摘自该项原文；同一材料的多项内容拆成多条规则，一条 content 一条。\n");
+        sb.append("3. 提交带有条件时（如「公开招租的，提供底价依据」「属事业单位办公用房的，应附…意见」），");
+        sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身。\n");
+        sb.append("4. value 和 content 都必须能在该项原文中逐字找到，找不到的写法会被校验拦截。\n");
+        sb.append("5. 材料类规则禁止使用 must_state；材料名永远写进 value，禁止自造「XX材料是否提交」之类的新字段。\n");
+        sb.append("除上面「应提交材料」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
+        sb.append("同一项不能同时出现在 rules 和 needs；needs 只针对 role=VIOLATION/OBLIGATION/CONDITION 的项。\n");
+        sb.append("字段指南里有能表达该项的字段时（哪怕只覆盖该项的一部分内容），必须生成规则，不要写进 needs；");
+        sb.append("needs 只用于字段指南里完全没有对应字段的项。\n");
         sb.append("neededFact 只写事实本身，不要附带处理建议（如「需人工核查」）。\n");
         sb.append("【关键】规则 DSL 描述的是「违规命中条件」——规则命中即预警。\n");
         sb.append("role=PERMISSION 是合法情形/例外，绝不能生成命中规则；role=DEFINITION/OPEN_LIST/PROCEDURE 也不要生成事实规则。\n");
         sb.append("role=VIOLATION/OBLIGATION/CONDITION 才允许生成规则。\n");
-        sb.append("招租方式、合同变更、延续执行期限分别需要 lease_method/change_type/extension_months；");
-        sb.append("字段指南里没有这些字段时不要用 pricing_mode/is_renewal/lease_term_months 近似，把该项写进 needs。\n");
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
-        sb.append("命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件")
-                .append("（非公开可能属于法定例外，只看招租方式会误报）。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n条款项：\n");
         for (ClauseItem item : batch) {
@@ -883,7 +907,6 @@ public class DecomposeService {
             drafted.add(r.getItemId());
         }
         int kept = 0;
-        int contentRules = 0;
         for (JsonNode n : needs) {
             ClauseItem item = resolveItem(batch, clause, n);
             if (item == null) {
@@ -906,21 +929,6 @@ public class DecomposeService {
                         p.getId(), clause.getClauseNo(), item.getItemKey(), role, grounded);
                 continue;
             }
-            // 开放列举（包括但不限于）里列出的内容同样必须写明，所以这类项也可以生成内容核查规则，
-            // 但只认模型给出了文件种类和内容的情况，不记「缺少事实」。
-            String unknownDoc = null;
-            if (normative || ClauseItem.OPEN_LIST.equals(role)) {
-                Rule content = contentRule(domain, clause, item, n, gaps);
-                if (content != null) {
-                    drafts.add(content);
-                    contentRules++;
-                    continue;
-                }
-                String document = n.path("document").asText("").trim();
-                if (!document.isEmpty() && lexiconRegistry.lexicon().documentKind(document) == null) {
-                    unknownDoc = document;
-                }
-            }
             if (!normative) {
                 log.info("llm need dropped policyId={} clause={} item={} role={} reason=non-normative",
                         p.getId(), clause.getClauseNo(), item.getItemKey(), role);
@@ -931,68 +939,14 @@ public class DecomposeService {
                         p.getId(), clause.getClauseNo(), item.getItemKey(), role, fact.length());
                 continue;
             }
-            String detail = unknownDoc == null
-                    ? "缺少事实：" + fact + "，需人工核查"
-                    : "缺少事实：" + fact + "；文件种类清单里没有「" + unknownDoc + "」，内容核查规则也无法生成";
             gaps.putIfAbsent(item.getId(), new RuleCoverageService.GapInfo("missing_fact",
-                    detail, List.of(fact), null));
+                    "缺少事实：" + fact + "，需人工核查", List.of(fact), null));
             kept++;
         }
-        if (kept > 0 || contentRules > 0) {
-            log.info("llm needs recorded policyId={} clause={} missingFacts={} contentRules={}",
-                    p.getId(), clause.getClauseNo(), kept, contentRules);
+        if (kept > 0) {
+            log.info("llm needs recorded policyId={} clause={} missingFacts={}",
+                    p.getId(), clause.getClauseNo(), kept);
         }
-    }
-
-    /** 内容核查规则里「应当写明的内容」的最大长度，超过的视为模型跑题，丢弃。 */
-    private static final int MAX_CONTENT_CHARS = 120;
-
-    /**
-     * 「某份文件应当写明某项内容」→ 内容核查规则。
-     * 条件写成 {@code {"field":"招租方案","op":"must_state","value":"交易条件"}}，
-     * field 是文件种类清单里的规范名称，value 必须逐字出自该项原文。条件不齐时返回 null，调用方按「缺少事实」处理。
-     */
-    private Rule contentRule(String domain, Clause clause, ClauseItem item, JsonNode n,
-                             Map<Long, RuleCoverageService.GapInfo> gaps) {
-        String document = n.path("document").asText("").trim();
-        String content = cleanFact(n.path("content").asText(""));
-        DocumentKind kind = lexiconRegistry.lexicon().documentKind(document);
-        String source = normalizeForMatch(item.getItemText()) + "\n" + normalizeForMatch(clause.getContent());
-        boolean groundedContent = !content.isEmpty() && content.length() <= MAX_CONTENT_CHARS
-                && source.contains(normalizeForMatch(content));
-        if (kind == null || !groundedContent) {
-            return null;
-        }
-        String severity = n.path("severity").asText("黄");
-        if (!Set.of("红", "黄", "蓝").contains(severity)) {
-            severity = "黄";
-        }
-        ArrayNode dsl = om.createArrayNode();
-        ObjectNode cond = dsl.addObject();
-        cond.put("field", kind.getName());
-        cond.put("op", "must_state");
-        cond.put("value", content);
-        Rule r = new Rule();
-        r.setName(kind.getName() + "未写明：" + content);
-        r.setSeverity(severity);
-        try {
-            r.setDsl(om.writeValueAsString(dsl));
-        } catch (Exception e) {
-            log.warn("serialize content rule failed itemKey={}", item.getItemKey(), e);
-            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
-            return null;
-        }
-        r.setClauseRef(clause.getClauseNo());
-        r.setClauseId(clause.getId());
-        r.setItemId(item.getId());
-        r.setRuleKind("CONTENT");
-        r.setDedupeKey(dedupeKey(domain, r.getDsl()));
-        r.setScenario(domain);
-        r.setStatus("draft");
-        r.setEnabled(true);
-        r.setVersion(1L);
-        r.setEvidenceQuote(n.path("evidenceQuote").asText(""));
-        return r;
     }
 
     private String dedupeKey(String domain, String dsl) {
@@ -1132,10 +1086,29 @@ public class DecomposeService {
         return out;
     }
 
-    /** 去空白、统一中英文标点，用于"证据片段是否落在条款原文里"的比对。 */
+    /**
+     * CJK 部件/兼容字符 → 规范字。政策扫描件里常见（如「部⻔」「⼈⺠」），
+     * 模型输出规范字导致逐字比对失败。遇到新的部件字符时在这里补一行。
+     */
+    private static final Map<String, String> RADICAL_VARIANTS = Map.ofEntries(
+            Map.entry("⻔", "门"), Map.entry("⻅", "见"), Map.entry("⻋", "车"),
+            Map.entry("⻓", "长"), Map.entry("⻉", "贝"), Map.entry("⻢", "马"),
+            Map.entry("⻦", "鸟"), Map.entry("⻚", "页"), Map.entry("⻛", "风"),
+            Map.entry("⻜", "飞"), Map.entry("⻝", "食"), Map.entry("⻟", "食"),
+            Map.entry("⻣", "骨"), Map.entry("⻤", "鬼"), Map.entry("⻥", "鱼"),
+            Map.entry("⻧", "革"), Map.entry("⻨", "麦"), Map.entry("⻰", "龙"),
+            Map.entry("⼈", "人"), Map.entry("⼊", "入"), Map.entry("⼒", "力"),
+            Map.entry("⼝", "口"), Map.entry("⼭", "山"), Map.entry("⼼", "心"),
+            Map.entry("⺠", "民"), Map.entry("⺟", "母"), Map.entry("⺌", "小"));
+
+    /** 去空白、统一中英文标点、归一部件字符，用于"证据片段是否落在条款原文里"的比对。 */
     private static String normalizeForMatch(String s) {
         if (s == null) return "";
-        return s.replaceAll("[\\s\\u3000]", "")
+        String n = Normalizer.normalize(s, Normalizer.Form.NFKC);
+        for (Map.Entry<String, String> e : RADICAL_VARIANTS.entrySet()) {
+            n = n.replace(e.getKey(), e.getValue());
+        }
+        return n.replaceAll("[\\s\\u3000]", "")
                 .replace('“', '"').replace('”', '"')
                 .replace('‘', '\'').replace('’', '\'')
                 .replace('（', '(').replace('）', ')')
@@ -1190,11 +1163,17 @@ public class DecomposeService {
     }
 
     private void appendFieldGuide(StringBuilder sb, String scenario) {
+        String materialPrimitive =
+                "- declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted";
         if ("lease".equals(scenario)) {
-            sb.append("- lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」\n");
+            sb.append(materialPrimitive)
+                    .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
+            sb.append("- lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」；");
             sb.append("- nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED\n");
             sb.append("- nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING\n");
-            sb.append("- nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它\n");
+            sb.append("- nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；")
+                    .append("命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件")
+                    .append("（非公开可能属于法定例外，只看招租方式会误报）\n");
             sb.append("- entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)\n");
             sb.append("- lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120\n");
             sb.append("- extension_months：数值，原合同延续执行期限（月）\n");
@@ -1246,6 +1225,8 @@ public class DecomposeService {
             return;
         }
         if ("guarantee".equals(scenario)) {
+            sb.append(materialPrimitive)
+                    .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
             sb.append("- balance_ratio：数值，担保余额占净资产比例（如 0.5）\n");
             sb.append("- guarantee_amount：数值，担保金额（万元）\n");
             sb.append("- guaranteeee_rating：字符串，被担保方评级\n");
@@ -1255,6 +1236,8 @@ public class DecomposeService {
             sb.append("- exemption：布尔\n\n");
             return;
         }
+        sb.append(materialPrimitive)
+                .append("（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）\n");
         sb.append("- disposal_mode：字符串枚举，只能取「进场挂牌转让」或「非公开协议转让」\n");
         sb.append("- exemption：布尔\n");
         sb.append("- book_value/appraised_value/listing_price/deal_price：数值（万元）\n");
@@ -1378,12 +1361,15 @@ public class DecomposeService {
     }
 
     private static final Set<String> ASSET_FIELDS = Set.of(
+            "declaration_material",
             "disposal_mode", "exemption", "book_value", "appraised_value", "listing_price",
             "deal_price", "resolution_no", "days_since_assessment", "deal_discount");
     private static final Set<String> GUARANTEE_FIELDS = Set.of(
+            "declaration_material",
             "balance_ratio", "guarantee_amount", "guaranteeee_rating", "counter_guarantee",
             "is_holding_sub", "resolution_no", "exemption");
     private static final Set<String> LEASE_FIELDS = Set.of(
+            "declaration_material",
             "lease_method", "nonpublic_reason", "nonpublic_support", "nonpublic_lawfulness", "entity_type",
             "lease_term_months", "extension_months", "monthly_rent", "appraised_rent",
             "deposit_amount", "rent_arrears", "rent_adjust_clause", "sublease_clause",
@@ -1487,6 +1473,14 @@ public class DecomposeService {
                     return "单位类型取值非法：" + v.asText();
                 }
             }
+            if ("must_state".equals(op)) {
+                return "must_state 已由 declaration_material 的 stated 形态取代，新规则禁止使用";
+            }
+            if ("declaration_material".equals(field)) {
+                String materialReject = materialConditionReject(op, v, c, clauseText);
+                if (materialReject != null) return materialReject;
+                continue;
+            }
             if (v.isNull() || v.isMissingNode()) return "条件缺少取值";
             if (isNumericField(field) && isComparison(op) && v.isNumber()) {
                 if (v.asDouble() == 0d) {
@@ -1508,72 +1502,92 @@ public class DecomposeService {
             }
         }
         if (ruleName != null) {
-            boolean hasPricing = hasField(dsl, "pricing_mode");
-            if (hasPricing && (ruleName.contains("公开招租") || ruleName.contains("非公开")
-                    || ruleName.contains("招租方式"))) {
-                return "招租方式需要 lease_method 字段，不能用 pricing_mode 代替";
-            }
-            if (hasField(dsl, "is_renewal") && ruleName.contains("变更")
-                    && !containsAny(ruleName, "续租", "续签")) {
-                return "合同变更需要 change_type/reapproval_no 字段，不能用 is_renewal 代替";
-            }
-            if (hasField(dsl, "lease_term_months") && containsAny(ruleName, "延续", "继续执行", "超期继续")) {
-                return "延续执行期限需要 extension_months 字段，不能用 lease_term_months 代替";
-            }
-            if (containsAny(ruleName, "调租", "租金调整", "调整租金", "未约定租金")) {
-                return "租金调整条款需要 rent_adjust_clause 字段，不能用 lease_term_months 单独判定";
-            }
-            if (hasField(dsl, "investor_approval_no") && !hasField(dsl, "entity_type")) {
-                return "特殊主体规则缺少 entity_type 条件，会命中普通单位";
-            }
-            if (hasField(dsl, "lease_method") && containsAny(ruleName, "公开招租", "非公开")
-                    && !hasField(dsl, "nonpublic_lawfulness")) {
-                return "非公开合法性需要 nonpublic_lawfulness 条件，不能只看招租方式";
-            }
-            if (hasField(dsl, "sublease_clause") && hasValue(dsl, "sublease_clause", true)) {
-                return "sublease_clause=true 表示合同已约定不得转租，不是违规；违规应为 false";
-            }
+            String nameReject = nameRuleReject(ruleName, dsl, clauseText);
+            if (nameReject != null) return nameReject;
             String groundReject = fieldGroundReject(dsl, clauseText);
             if (groundReject != null) return groundReject;
-            if (containsAny(ruleName, "降低", "减免") && hasField(dsl, "market_rent_ref")) {
-                return "租金降低需要合同原租金/约定租金字段，不能用市场参考租金代替";
-            }
-            if (containsAny(ruleName, "降低", "减免")
-                    && !hasField(dsl, "original_base_rent") && !hasField(dsl, "reapproval_no")) {
-                return "租金降低/减免需要原合同租金或重新审批条件";
-            }
-            if (ruleName.contains("变更") && clauseText.contains("变更") && !hasField(dsl, "change_type")) {
-                return "合同变更需要 change_type/变更前后字段，不能用审批/备案文号单独判定";
-            }
-            if (ruleName.contains("变更") && hasField(dsl, "change_type")
-                    && !hasField(dsl, "reapproval_no") && !hasField(dsl, "supervisor_approval_no")) {
-                return "变更规则需要审批/备案条件，不能只判断变更类型";
-            }
-            if (hasValueText(dsl, "property_status", "COOWNER_REFUSED")) {
-                return "共有人未同意请使用 coowner_consent 字段";
-            }
-            if (hasValueText(dsl, "property_status", "OFFICE")) {
-                return "办公用房请使用 property_use=OFFICE + entity_type 条件";
-            }
-            if (hasField(dsl, "property_status") && arrayValueContains(dsl, "property_status",
-                    "COOWNER_REFUSED", "OFFICE")) {
-                return "禁止出租情形必须逐项规则，不能用 property_status 数组概括";
-            }
-            if (hasValueText(dsl, "property_use", "OFFICE") && !hasField(dsl, "entity_type")) {
-                return "办公用房规则需要 entity_type 条件";
-            }
             String companionReject = companionRuleReject(ruleName, dsl, clauseText);
             if (companionReject != null) return companionReject;
-            if ((hasField(dsl, "price_cut_ratio") || hasField(dsl, "cumulative_price_cut"))
-                    && !hasField(dsl, "lease_method")) {
-                return "降价规则需要 lease_method 条件，避免命中非公开招租";
-            }
-            if (ruleName.contains("唯一报名者") && !hasField(dsl, "lease_method")) {
-                return "唯一报名者规则需要招租方式条件";
-            }
         }
         String nameMismatch = nameThresholdMismatch(ruleName, dsl);
         if (nameMismatch != null) return nameMismatch;
+        return null;
+    }
+
+    /**
+     * 规则名护栏，声明在 semantic-roles.yml 的 dslNameRules。
+     * 按「字段语义」触发，不绑定政策或条款号；触发链（名字 → 条款原文 → 字段/取值 → 要求字段缺失）
+     * 见 {@link DslNameRule} 注释。新增或调整判定形状只改配置，不改 Java。
+     */
+    private String nameRuleReject(String ruleName, JsonNode dsl, String clauseText) {
+        String name = normalizeForMatch(ruleName);
+        String ground = normalizeForMatch(clauseText);
+        for (DslNameRule g : lexiconRegistry.lexicon().getDslNameRules()) {
+            if (g.getReason() == null) continue;
+            if (!g.getNamePhrases().isEmpty()
+                    && !containsAny(name, g.getNamePhrases().toArray(new String[0]))) continue;
+            if (!g.getExcludeNamePhrases().isEmpty()
+                    && containsAny(name, g.getExcludeNamePhrases().toArray(new String[0]))) continue;
+            if (!g.getClausePhrases().isEmpty()
+                    && !containsAny(ground, g.getClausePhrases().toArray(new String[0]))) continue;
+            if (g.getField() != null && !hasField(dsl, g.getField())) continue;
+            if (!g.getForbidValues().isEmpty() && g.getField() != null
+                    && !scalarValueIn(dsl, g.getField(), g.getForbidValues())) continue;
+            if (!g.getArrayContainsValues().isEmpty() && g.getField() != null
+                    && !arrayValueContains(dsl, g.getField(), g.getArrayContainsValues().toArray(new String[0]))) continue;
+            if (g.getRequireField() != null && hasField(dsl, g.getRequireField())) continue;
+            if (!g.getRequireAnyFields().isEmpty() && hasAnyField(dsl, g.getRequireAnyFields())) continue;
+            return g.getReason();
+        }
+        return null;
+    }
+
+    /** field 的标量取值是否等于列表中任一值。 */
+    private static boolean scalarValueIn(JsonNode dsl, String field, List<String> values) {
+        if (dsl == null || !dsl.isArray()) return false;
+        for (JsonNode c : dsl) {
+            if (!field.equals(c.path("field").asText())) continue;
+            JsonNode v = c.path("value");
+            if (v.isArray() || v.isContainerNode()) continue;
+            for (String value : values) {
+                if (value.equals(v.asText())) return true;
+            }
+        }
+        return false;
+    }
+
+    /** DSL 里是否包含列表中的任一字段。 */
+    private static boolean hasAnyField(JsonNode dsl, List<String> fields) {
+        for (String field : fields) {
+            if (hasField(dsl, field)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 材料核对原语条件校验：op 只允许 submitted/stated，材料名与应写明内容必须逐字出自条款原文。
+     * 材料名是政策原文的数据值，模型概括或编造名称（如「公共文件」）一律拦截。
+     */
+    private String materialConditionReject(String op, JsonNode v, JsonNode cond, String clauseText) {
+        if (!"submitted".equals(op) && !"stated".equals(op)) {
+            return "declaration_material 只允许 submitted/stated 操作符：" + op;
+        }
+        if (v.isNull() || v.isMissingNode() || v.asText("").isBlank()) {
+            return "材料核对条件缺少材料名";
+        }
+        String ground = normalizeForMatch(clauseText);
+        if (!ground.contains(normalizeForMatch(v.asText()))) {
+            return "材料名必须在条款原文中逐字出现，不得概括或编造：" + v.asText();
+        }
+        if ("stated".equals(op)) {
+            String content = cond.path("content").asText("");
+            if (content.isBlank()) {
+                return "stated 条件缺少 content（该材料应写明的内容）";
+            }
+            if (!ground.contains(normalizeForMatch(content))) {
+                return "应写明的内容必须在条款原文中逐字出现：" + content;
+            }
+        }
         return null;
     }
 
@@ -1630,27 +1644,6 @@ public class DecomposeService {
         if (dsl == null || !dsl.isArray()) return false;
         for (JsonNode c : dsl) {
             if (field.equals(c.path("field").asText())) return true;
-        }
-        return false;
-    }
-
-    private static boolean hasValue(JsonNode dsl, String field, boolean value) {
-        if (dsl == null || !dsl.isArray()) return false;
-        for (JsonNode c : dsl) {
-            if (field.equals(c.path("field").asText()) && c.path("value").isBoolean()
-                    && c.path("value").asBoolean() == value) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasValueText(JsonNode dsl, String field, String value) {
-        if (dsl == null || !dsl.isArray()) return false;
-        for (JsonNode c : dsl) {
-            if (field.equals(c.path("field").asText()) && value.equals(c.path("value").asText())) {
-                return true;
-            }
         }
         return false;
     }
