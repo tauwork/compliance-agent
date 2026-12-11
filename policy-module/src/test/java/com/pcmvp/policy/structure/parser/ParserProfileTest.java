@@ -5,11 +5,12 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * profile 外置验证：同一份文本，只换 profile，不改 Java。
+ * 加强版 default profile 验证：中文括号项与数字括号项统一由唯一通用 profile 识别，
+ * 不存在按政策定制的 profile。
  */
 class ParserProfileTest {
 
@@ -24,23 +25,15 @@ class ParserProfileTest {
                 .map(DocumentNode::marker).toList();
     }
 
+    private final ParserProfileRegistry registry = new ParserProfileRegistry(
+            "classpath:parser-profiles.yml", "lease-default");
+
     @Test
-    void defaultProfileDoesNotRecognizeNumericParenItems() {
+    void defaultProfileRecognizesNumericParenItems() {
         List<DocumentNode> nodes = parser.parse(clause("""
                 （1）第一项条件；
                 （2）第二项条件；
-                """));
-
-        assertTrue(markers(nodes, DocumentNode.ITEM).isEmpty());
-        assertFalse(nodes.stream().anyMatch(n -> "（1）".equals(n.marker())));
-    }
-
-    @Test
-    void numericParenProfileRecognizesNumericItemsWithoutJavaChange() {
-        List<DocumentNode> nodes = parser.parse(clause("""
-                （1）第一项条件；
-                （2）第二项条件；
-                """), ParserProfile.leaseNumericParen());
+                """), registry.defaultProfile());
 
         assertEquals(List.of("（1）", "（2）"), markers(nodes, DocumentNode.ITEM));
         assertEquals(List.of(1, 2), nodes.stream()
@@ -50,41 +43,33 @@ class ParserProfileTest {
     }
 
     @Test
-    void circledProfileRecognizesCircledSubItems() {
+    void defaultProfileStillRecognizesChineseParenItemsAndSubItems() {
         List<DocumentNode> nodes = parser.parse(clause("""
-                （一）可以采取以下方式：
-                ①第一种方式；
-                ②第二种方式。
-                """), ParserProfile.leaseCircled());
+                （一）出租方应履行下列义务：
+                1.按期交付房屋；
+                2.保证房屋适租。
+                （二）承租方应按期支付租金。
+                """), registry.defaultProfile());
 
-        assertEquals(List.of("（一）"), markers(nodes, DocumentNode.ITEM));
-        assertEquals(List.of("①", "②"), markers(nodes, DocumentNode.SUBITEM));
-        assertEquals(List.of(1, 2), nodes.stream()
-                .filter(n -> DocumentNode.SUBITEM.equals(n.nodeType()))
-                .map(DocumentNode::markerSeq).toList());
+        assertEquals(List.of("（一）", "（二）"), markers(nodes, DocumentNode.ITEM));
+        assertEquals(List.of("1.", "2."), markers(nodes, DocumentNode.SUBITEM));
     }
 
     @Test
-    void articleItemProfileRecognizesArticleStyleItems() {
-        List<DocumentNode> nodes = parser.parse(clause("""
-                第一项 条件一；
-                第二项 条件二。
-                """), ParserProfile.leaseArticleItem());
-
-        assertEquals(List.of("第一项", "第二项"), markers(nodes, DocumentNode.ITEM));
-        assertEquals(List.of(1, 2), nodes.stream()
-                .filter(n -> DocumentNode.ITEM.equals(n.nodeType()))
-                .map(DocumentNode::markerSeq).toList());
+    void registryExposesOnlyTheGenericDefaultProfile() {
+        assertEquals(List.of("lease-default"), registry.codes());
+        assertEquals("lease-default", registry.resolve(null).getCode());
+        assertThrows(IllegalArgumentException.class,
+                () -> registry.resolve("lease-numeric-paren"));
     }
 
     @Test
-    void registryLoadsExternalProfiles() {
-        ParserProfileRegistry registry = new ParserProfileRegistry(
-                "classpath:parser-profiles.yml", "lease-default");
+    void numericParenItemReferenceIsRecognized() {
+        ParserProfile profile = registry.defaultProfile();
+        List<java.util.regex.Pattern> patterns = profile.getItemReferenceRegexes().stream()
+                .map(java.util.regex.Pattern::compile).toList();
 
-        assertEquals(List.of("lease-default", "lease-numeric-paren", "lease-circled",
-                "lease-article-item", "lease-combined"), registry.codes());
-        assertEquals("lease-numeric-paren",
-                registry.resolve("lease-numeric-paren").getCode());
+        assertTrue(patterns.stream().anyMatch(p -> p.matcher("（1）").find()));
+        assertTrue(patterns.stream().anyMatch(p -> p.matcher("（三）").find()));
     }
 }

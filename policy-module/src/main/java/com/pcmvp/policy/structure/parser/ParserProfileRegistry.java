@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * 解析 profile 注册表。
  *
- * <p>内置 5 个租赁 profile 兜底；启动时从 {@code app.structure.parser.profiles-file}
+ * <p>内置 1 个通用租赁 profile 兜底；启动时从 {@code app.structure.parser.profiles-file}
  * 读取 YAML，同名 code 覆盖内置。新增编号体例只改 YAML，不改 Java。
  */
 @Component
@@ -60,11 +60,7 @@ public class ParserProfileRegistry {
 
     private void addBuiltins() {
         for (ParserProfile p : List.of(
-                ParserProfile.leaseDefault(),
-                ParserProfile.leaseNumericParen(),
-                ParserProfile.leaseCircled(),
-                ParserProfile.leaseArticleItem(),
-                ParserProfile.leaseCombined())) {
+                ParserProfile.leaseDefault())) {
             profiles.put(p.getCode(), p);
         }
     }

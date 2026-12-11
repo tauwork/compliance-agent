@@ -13,6 +13,7 @@ import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.search.ChunkIndexer;
 import com.pcmvp.policy.structure.Hashes;
 import com.pcmvp.policy.structure.parser.DocumentNode;
+import com.pcmvp.policy.structure.parser.ParserProfileRegistry;
 import com.pcmvp.policy.structure.parser.ShadowParseResult;
 import com.pcmvp.policy.structure.parser.ShadowParseService;
 import com.pcmvp.policy.structure.semantic.persist.SemanticPersistService;
@@ -36,14 +37,13 @@ import java.util.Set;
  * 本管线不再写规则，避免双管线并存造成同义规则重复。
  *
  * <p>不删除行。消失的 chunk 只停用，消失的条款项只标 inactive。已发布规则不动。
- * 新文档进配置里的子库就走这套，编号体例不同时只改 document-cut.yml。
+ * 所有政策统一走本管线，编号体例由通用 default profile 表达，禁止按政策/政策 ID 定制。
  */
 @Service
 public class LeaseDocumentCutter {
 
     private static final Logger log = LoggerFactory.getLogger(LeaseDocumentCutter.class);
 
-    private final DocumentCutConfig config;
     private final PolicyMapper policyMapper;
     private final ClauseMapper clauseMapper;
     private final ClauseItemMapper itemMapper;
@@ -51,16 +51,17 @@ public class LeaseDocumentCutter {
     private final RulePredicateMapper predicateMapper;
     private final SemanticLexiconRegistry lexiconRegistry;
     private final ShadowParseService parseService;
+    private final ParserProfileRegistry profileRegistry;
     private final LeaseSemanticAnalyzer analyzer;
     private final SemanticPersistService semanticPersist;
     private final ChunkIndexer indexer;
 
-    public LeaseDocumentCutter(DocumentCutConfig config, PolicyMapper policyMapper, ClauseMapper clauseMapper,
+    public LeaseDocumentCutter(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                                ClauseItemMapper itemMapper, PolicyChunkMapper chunkMapper,
                                RulePredicateMapper predicateMapper, SemanticLexiconRegistry lexiconRegistry,
-                               ShadowParseService parseService, LeaseSemanticAnalyzer analyzer,
+                               ShadowParseService parseService, ParserProfileRegistry profileRegistry,
+                               LeaseSemanticAnalyzer analyzer,
                                SemanticPersistService semanticPersist, ChunkIndexer indexer) {
-        this.config = config;
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
         this.itemMapper = itemMapper;
@@ -68,22 +69,17 @@ public class LeaseDocumentCutter {
         this.predicateMapper = predicateMapper;
         this.lexiconRegistry = lexiconRegistry;
         this.parseService = parseService;
+        this.profileRegistry = profileRegistry;
         this.analyzer = analyzer;
         this.semanticPersist = semanticPersist;
         this.indexer = indexer;
     }
 
-    public boolean covers(Long policyId) {
-        return config.covers(policyMapper.selectById(policyId));
-    }
-
-    public List<CutSummary> cutConfigured() {
+    public List<CutSummary> cutAllPolicies() {
         List<CutSummary> out = new ArrayList<>();
         List<Policy> policies = policyMapper.selectList(new LambdaQueryWrapper<Policy>().orderByAsc(Policy::getId));
         for (Policy policy : policies) {
-            if (config.covers(policy)) {
-                out.add(cut(policy.getId()));
-            }
+            out.add(cut(policy.getId()));
         }
         return out;
     }
@@ -94,10 +90,7 @@ public class LeaseDocumentCutter {
         if (policy == null) {
             throw new IllegalArgumentException("policy not found: " + policyId);
         }
-        if (!config.covers(policy)) {
-            throw new IllegalArgumentException("policy " + policyId + " is not in document-cut.yml");
-        }
-        String profile = config.profileFor(policyId);
+        String profile = profileRegistry.defaultCode();
         semanticPersist.persist(policyId, profile);
         ShadowParseResult parsed = parseService.parsePolicy(policyId, profile);
         SemanticResult semantic = analyzer.analyze(parsed.nodes());

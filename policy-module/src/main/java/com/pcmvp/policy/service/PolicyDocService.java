@@ -92,7 +92,7 @@ public class PolicyDocService {
 
     /**
      * 重建。先跑结构层保证 clause 与基础 chunk（chapter/preamble/table 等），
-     * document-cut.yml 覆盖的政策再做条内节点精化；v2 关闭时回退整条重切。
+     * 再做条内节点精化（cutter 管线已转正，所有政策统一走）；v2 关闭时回退整条重切。
      * <p>cutter 只消费 clause 不生产，必须后置于结构层，否则新政策 clause 为空会静默切出 0 分片。
      */
     @Transactional
@@ -110,11 +110,8 @@ public class PolicyDocService {
                 policyId, doc.structureMode(), doc.clauses().size(), doc.chunks().size(),
                 r.clausesInserted(), r.chunksInserted(), r.clausesUpdated(), r.chunksUpdated(),
                 r.clausesObsolete(), r.chunksDisabled(), r.protectedChunks(), r.aiQasDeleted());
-        if (cutter.covers(policyId)) {
-            cutter.cut(policyId);
-            return visibleChunks(policyId);
-        }
-        return listChunks(policyId);
+        cutter.cut(policyId);
+        return visibleChunks(policyId);
     }
 
     /** 旧实现：delete-all 后按“第X条”/空行重切。只给开关关闭时使用，v2 回填后不要再用。 */

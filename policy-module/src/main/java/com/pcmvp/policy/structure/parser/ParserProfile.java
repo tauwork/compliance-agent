@@ -52,74 +52,14 @@ public class ParserProfile {
         p.version = "1";
         p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
                 "^\\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\\s*", "num", "literal"));
+        p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
+                "^\\s*(（(?<num>\\d{1,2})）)\\s*", "num", "literal"));
         p.subItemRules.add(new MarkerRule(DocumentNode.SUBITEM,
                 "^\\s*((?<num>\\d{1,2})[.、](?!\\d))\\s*", "num", "arabic"));
         p.itemReferenceRegexes.add("(（(?<num>[一二三四五六七八九十]{1,3})）)");
+        p.itemReferenceRegexes.add("(（(?<num>\\d{1,2})）)");
         p.articleReferenceRegexes.add("第([一二三四五六七八九十百零]{1,8})条");
         p.provisoRegexes.add("(但是?|除[^。；;]{0,40}外)");
-        return p;
-    }
-
-    /** 18 号政策体例：数字括号项 {@code （1）}。 */
-    public static ParserProfile leaseNumericParen() {
-        ParserProfile p = leaseDefault().copy();
-        p.code = "lease-numeric-paren";
-        p.name = "租赁政策数字括号项";
-        p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(（(?<num>\\d{1,2})）)\\s*", "num", "literal"));
-        p.itemReferenceRegexes.add("(（(?<num>\\d{1,2})）)");
-        return p;
-    }
-
-    /** 圆圈数字目 {@code ①}。 */
-    public static ParserProfile leaseCircled() {
-        ParserProfile p = leaseDefault().copy();
-        p.code = "lease-circled";
-        p.name = "租赁政策圆圈数字目";
-        p.subItemRules.add(new MarkerRule(DocumentNode.SUBITEM,
-                "^\\s*((?<num>[①-⑳]))\\s*", "num", "literal"));
-        return p;
-    }
-
-    /** 中文“第X项”体例。 */
-    public static ParserProfile leaseArticleItem() {
-        ParserProfile p = leaseDefault().copy();
-        p.code = "lease-article-item";
-        p.name = "租赁政策第X项";
-        p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(第(?<num>[一二三四五六七八九十]{1,3})项)\\s*", "num", "literal"));
-        p.itemReferenceRegexes.add("(第(?<num>[一二三四五六七八九十]{1,3})项)");
-        return p;
-    }
-
-    /** 组合体例：同时支持中文括号、数字括号、圆圈数字、第X项。 */
-    public static ParserProfile leaseCombined() {
-        ParserProfile p = leaseDefault().copy();
-        p.code = "lease-combined";
-        p.name = "租赁政策组合体例";
-        p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(（(?<num>\\d{1,2})）)\\s*", "num", "literal"));
-        p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(第(?<num>[一二三四五六七八九十]{1,3})项)\\s*", "num", "literal"));
-        p.subItemRules.add(new MarkerRule(DocumentNode.SUBITEM,
-                "^\\s*((?<num>[①-⑳]))\\s*", "num", "literal"));
-        p.itemReferenceRegexes.add("(（(?<num>\\d{1,2})）)");
-        p.itemReferenceRegexes.add("(第(?<num>[一二三四五六七八九十]{1,3})项)");
-        return p;
-    }
-
-    public ParserProfile copy() {
-        ParserProfile p = new ParserProfile();
-        p.code = code;
-        p.name = name;
-        p.family = family;
-        p.version = version;
-        p.itemRules = new ArrayList<>(itemRules);
-        p.subItemRules = new ArrayList<>(subItemRules);
-        p.itemReferenceRegexes = new ArrayList<>(itemReferenceRegexes);
-        p.articleReferenceRegexes = new ArrayList<>(articleReferenceRegexes);
-        p.provisoRegexes = new ArrayList<>(provisoRegexes);
-        p.sentenceEndChars = sentenceEndChars;
         return p;
     }
 
