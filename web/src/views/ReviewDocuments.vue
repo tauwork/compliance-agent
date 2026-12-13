@@ -93,9 +93,18 @@
         <p v-if="rulesMissing" class="hint">「{{ rulesMissingName }}」规则集还没有已发布的可执行规则，这次不能给出红、黄、绿。请先到<router-link to="/rules">规则集</router-link>发布规则后再审核。</p>
         <div v-for="item in leaseAuditResult" :key="item.recordId" class="audit-card">
           <b>{{ item.scenarioName || '审核' }} · {{ resultLabel(item.result) }}</b>
-          <div v-for="(h, i) in item.hits || []" :key="i" class="hint">
-            <template v-if="h.status === 'hit'">{{ h.code }} {{ h.name }}：{{ h.advice }}<span v-if="h.clauseRef"> 依据：{{ h.clauseRef }}</span></template>
-            <template v-else>{{ h.advice }}</template>
+          <p v-if="!(item.hits || []).some(h => h.status === 'hit')" class="basis">
+            已对照已发布规则。解释使用规则上挂接的条款原文，没有再调用模型检索知识库。
+          </p>
+          <div v-for="(h, i) in item.hits || []" :key="i" class="basis">
+            <template v-if="h.status === 'hit'">
+              <div>{{ h.code }} {{ h.name }}</div>
+              <div>{{ h.advice }}</div>
+              <div>依据：{{ h.clauseRef || '依据未挂接' }}</div>
+              <div v-if="h.quote">原文：{{ h.quote }}</div>
+              <div v-else>没有挂接条款原文，这条不计入红、黄。</div>
+            </template>
+            <div v-else>{{ h.advice }}</div>
           </div>
         </div>
         <el-tabs v-model="auditTab" class="audit-tabs">
@@ -538,7 +547,7 @@ function briefSummary(text) {
       }
     } catch (e) { /* 保留原文 */ }
   }
-  return raw.length > 80 ? raw.slice(0, 80) + '…' : raw
+  return raw.length > 240 ? raw.slice(0, 240) + '…' : raw
 }
 </script>
 

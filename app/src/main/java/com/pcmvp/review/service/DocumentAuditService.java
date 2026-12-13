@@ -149,12 +149,14 @@ public class DocumentAuditService {
         tellStep(progress, "facts", factsLabel, "done", factsDetail);
         tellStep(progress, "judge", "对照已发布规则判定", "run", scenarioName);
         AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
-        String summary = "UNCONFIGURED".equals(verdict.result())
+        List<Map<String, Object>> hits = readHits(verdict.hitsJson());
+        String result = groundResult(verdict.result(), hits);
+        String summary = "UNCONFIGURED".equals(result)
                 ? scenarioName + "：规则集还没有已发布的可执行规则"
-                : scenarioName + "：" + label(verdict.result());
-        tellStep(progress, "judge", "对照已发布规则判定", "done", label(verdict.result()));
+                : scenarioName + "：" + label(result);
+        tellStep(progress, "judge", "对照已发布规则判定", "done", label(result));
         tellStep(progress, "save", "写入审核记录", "run", null);
-        Map<String, Object> saved = save(doc, scenarioName, summary, verdict.result(), readHits(verdict.hitsJson()), verdict.coverage(),
+        Map<String, Object> saved = save(doc, scenarioName, summary, result, hits, verdict.coverage(),
                 formIncluded || attachmentIncluded);
         tellStep(progress, "save", "写入审核记录", "done", "已写入审核记录");
         return saved;
@@ -622,11 +624,56 @@ public class DocumentAuditService {
         };
     }
 
+    /**
+     * 颜色只计算挂接了条款原文的命中。原文缺失的命中不升成红或黄，也避免在没有其他命中时记成绿。
+     * 解释使用规则上已有的条款，不在结论之后再检索知识库。
+     */
+    static String groundResult(String result, List<Map<String, Object>> hits) {
+        if ("UNCONFIGURED".equals(result)) return result;
+        boolean red = false;
+        boolean yellow = false;
+        boolean loose = false;
+        boolean gap = false;
+        for (Map<String, Object> hit : hits) {
+            String status = String.valueOf(hit.get("status"));
+            if ("gap".equals(status)) {
+                gap = true;
+                continue;
+            }
+            if (!"hit".equals(status)) continue;
+            if (cited(hit)) {
+                String severity = String.valueOf(hit.get("severity"));
+                if ("红".equals(severity)) red = true;
+                else if ("黄".equals(severity)) yellow = true;
+            } else {
+                loose = true;
+            }
+        }
+        if (red) return "RED";
+        if (yellow) return "YELLOW";
+        if (loose || gap || "UNDETERMINED".equals(result)) return "UNDETERMINED";
+        return "PASS";
+    }
+
+    private static boolean cited(Map<String, Object> hit) {
+        Object quote = hit.get("quote");
+        return quote != null && !String.valueOf(quote).isBlank();
+    }
+
     private static String detail(List<Map<String, Object>> hits, List<String> coverage) {
         StringBuilder sb = new StringBuilder();
         for (Map<String, Object> hit : hits) {
             if (!"hit".equals(hit.get("status"))) continue;
             sb.append(" ").append(hit.get("code")).append(" ").append(hit.get("advice"));
+            Object clauseRef = hit.get("clauseRef");
+            if (clauseRef != null && !String.valueOf(clauseRef).isBlank()) {
+                sb.append(" 依据：").append(clauseRef);
+            }
+            if (cited(hit)) {
+                sb.append(" 原文：").append(hit.get("quote"));
+            } else {
+                sb.append(" 没有挂接条款原文，这条不计入红、黄");
+            }
         }
         for (Map<String, Object> hit : hits) {
             if ("gap".equals(hit.get("status")) && hit.get("name") != null) {
