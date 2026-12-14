@@ -40,6 +40,12 @@ public class Rule {
 
     private String ruleKind;       // FACT/PREDICATE/AGGREGATE/PROCEDURE/MANUAL
 
+    /** 规则挂接的判定点（目录见 lease-decision-view.yml，纯域词汇；发布时必选，lease 场景） */
+    private String decisionPoint;
+
+    /** 判定点下的角色（如门槛/到期/登记等，可空） */
+    private String decisionRole;
+
     private String dedupeKey;      // scenario + normalized dsl，用于重复规则识别
 
     private String status;        // draft/trial/published/rejected

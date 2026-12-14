@@ -1,0 +1,130 @@
+<template>
+  <div class="dv" v-if="view">
+    <div class="dv-meta">
+      <span>主体：<b>{{ subjectLabel }}</b></span>
+      <span>路径：<b>{{ pathLabel }}</b></span>
+      <span>在场政策：<b>{{ (view.policies || []).length ? view.policies.join('、') : '—' }}</b></span>
+    </div>
+    <div class="dv-hits">
+      <div class="dv-hits-h" :class="{ none: !hitRules.length }">
+        命中规则 · {{ hitRules.length }} 条
+      </div>
+      <div v-for="r in hitRules" :key="r.code" class="dv-rule">
+        <div class="dv-rule-h">
+          <el-tag :type="sevTag(r.severity)" size="small">{{ r.severity }}</el-tag>
+          <b>{{ r.code }}</b>
+          <span>{{ r.name }}</span>
+          <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
+          <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
+        </div>
+      </div>
+      <div v-if="!hitRules.length" class="dv-none">本单没有命中规则</div>
+    </div>
+    <div class="dv-steps">
+      <button v-for="p in view.points" :key="p.code" type="button" class="dv-step"
+              :class="['dv-' + p.status.toLowerCase(), { on: open === p.code }]"
+              :title="`${p.name}：${pointText(p)}`"
+              @click="open = open === p.code ? null : p.code">
+        <span class="dv-dot">{{ icon(p.status) }}</span>
+        <span class="dv-name">{{ p.name }}</span>
+      </button>
+    </div>
+    <div v-if="openPoint" class="dv-detail">
+      <div class="dv-detail-h">
+        <b>{{ openPoint.name }}</b>
+        <el-tag size="small" :type="pointTag(openPoint)">{{ pointText(openPoint) }}</el-tag>
+        <span v-if="openPoint.status === 'NOT_APPLICABLE'" class="hint">
+          原因：{{ reasonLabel(openPoint.reason) }}
+        </span>
+      </div>
+      <div v-if="!openPoint.rules.length" class="dv-none">
+        {{ openPoint.status === 'NO_RULE' ? '这一关下没有在场政策的规则，如实呈现。' : '这一关不适用于本次申报。' }}
+      </div>
+      <div v-for="r in openPoint.rules" :key="r.code" class="dv-rule">
+        <div class="dv-rule-h">
+          <el-tag :type="sevTag(r.severity)" size="small">{{ r.severity }}</el-tag>
+          <b>{{ r.code }}</b>
+          <span>{{ r.name }}</span>
+          <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
+          <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
+          <span class="dv-verdict" :class="{ hit: r.hit, miss: !r.hit && (r.missing || []).length }">
+            {{ r.hit ? '命中' : (r.missing || []).length ? '缺字段' : '未命中' }}
+          </span>
+        </div>
+        <div v-if="(r.missing || []).length" class="dv-missing">缺字段：{{ r.missing.join('、') }}</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+
+const props = defineProps({ view: { type: Object, default: null } })
+const open = ref(null)
+
+const dvSubjects = { GOV_UNIT: '市本级单位', GOVERNMENT_UNIT: '市本级单位', COLLECTIVE: '集体企业', ZHONGGUAN: '众冠公司' }
+const dvPaths = {
+  PLATFORM_REQUIRED: '应上平台',
+  OFF_PLATFORM_AGREEMENT: '协议路径',
+  DIRECT_SINGLE_SOURCE: '平台内单一来源',
+  AFTER_SOLICITATION: '征集后成交',
+  SINGLE_BID_AGREEMENT: '单一报价协议',
+  UNKNOWN: '无法判定'
+}
+
+const subjectLabel = computed(() => dvSubjects[props.view?.subject] || props.view?.subject || '—')
+const pathLabel = computed(() => dvPaths[props.view?.path] || props.view?.path || '—')
+const hitRules = computed(() => (props.view?.points || [])
+  .flatMap(p => p.rules || []).filter(r => r.hit))
+const openPoint = computed(() => (props.view?.points || []).find(p => p.code === open.value))
+
+function icon(status) {
+  return { HIT: '●', PASS: '✓', UNDETERMINED: '？', NO_RULE: '○', NOT_APPLICABLE: '—' }[status] || '·'
+}
+function pointText(p) {
+  return { HIT: '命中', PASS: '通过', UNDETERMINED: '待补字段', NO_RULE: '无在场规则', NOT_APPLICABLE: '不适用' }[p.status] || p.status
+}
+function pointTag(p) {
+  if (p.status === 'HIT') return p.rules.some(r => r.severity === '红') ? 'danger' : 'warning'
+  if (p.status === 'PASS') return 'success'
+  return 'info'
+}
+function sevTag(sev) {
+  return sev === '红' ? 'danger' : sev === '蓝' ? 'info' : 'warning'
+}
+function reasonLabel(reason) {
+  return { path: '路径', role: '角色', document_type: '文档类型', bid_base_type: '定价方式' }[reason] || reason
+}
+</script>
+
+<style scoped>
+.dv { margin-top: 10px; border-top: 1px solid #eef1f6; padding-top: 8px; }
+.dv-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #5d6f88; margin-bottom: 8px; }
+.dv-meta b { color: #3d4d63; }
+.dv-hits { background: #fdf6f5; border: 1px solid #f0d9d5; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.dv-hits-h { font-size: 12.5px; font-weight: 700; color: #b4321f; margin-bottom: 4px; }
+.dv-hits-h.none { color: #1E9E6A; }
+.dv-none { margin-top: 4px; font-size: 12px; color: #5d6f88; }
+.dv-steps { display: flex; flex-wrap: wrap; gap: 6px; }
+.dv-step { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #e1e9f5; background: #fff;
+  border-radius: 999px; padding: 3px 10px; font-size: 12px; color: #46566d; cursor: pointer; }
+.dv-step:hover { background: #f2f6fb; }
+.dv-step.on { border-color: #1e4e8c; color: #1e4e8c; font-weight: 700; }
+.dv-step.dv-hit { border-color: #f0b7b1; color: #b4321f; }
+.dv-step.dv-pass { border-color: #bfe6d2; color: #1E9E6A; }
+.dv-step.dv-undetermined { border-style: dashed; color: #8a94a6; }
+.dv-step.dv-no_rule { border-style: dotted; color: #8a94a6; background: #fafbfd; }
+.dv-step.dv-not_applicable { color: #b0b8c4; background: #f6f8fb; text-decoration: line-through; }
+.dv-dot { font-size: 11px; }
+.dv-detail { margin-top: 8px; border: 1px solid #e6edf7; background: #f8fbff; border-radius: 8px; padding: 10px 12px; }
+.dv-detail-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.dv-rule { padding: 7px 0; border-top: 1px dashed #e1e9f5; font-size: 13px; }
+.dv-rule:first-of-type { border-top: none; }
+.dv-rule-h { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dv-verdict { margin-left: auto; font-size: 12px; }
+.dv-verdict.hit { color: #c0392b; font-weight: 700; }
+.dv-verdict.miss { color: #b7791f; }
+.dv-missing { margin-top: 2px; font-size: 12px; color: #5d6f88; }
+.hint { font-size: 12px; color: #8b97a8; }
+</style>

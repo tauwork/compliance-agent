@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.DecisionViewAssembler;
 import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.audit.review.ReviewScope;
 import com.pcmvp.review.domain.BizDocument;
@@ -51,12 +52,14 @@ public class DocumentAuditService {
     private final JdbcTemplate jdbc;
     private final DocumentReviewService reviews;
     private final AttachmentExtractionService attachments;
+    private final DecisionViewAssembler decisionView;
     private final ObjectMapper om = new ObjectMapper();
 
     public DocumentAuditService(BizDocumentMapper documents, ReviewRecordMapper records,
                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
                                 DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
-                                DocumentReviewService reviews, AttachmentExtractionService attachments) {
+                                DocumentReviewService reviews, AttachmentExtractionService attachments,
+                                DecisionViewAssembler decisionView) {
         this.documents = documents;
         this.records = records;
         this.scenarios = scenarios;
@@ -66,6 +69,7 @@ public class DocumentAuditService {
         this.jdbc = jdbc;
         this.reviews = reviews;
         this.attachments = attachments;
+        this.decisionView = decisionView;
     }
 
     @Transactional
@@ -162,6 +166,9 @@ public class DocumentAuditService {
         tellStep(progress, "save", "写入审核记录", "run", null);
         Map<String, Object> saved = save(doc, scenarioName, summary, result, hits, verdict.coverage(),
                 formIncluded || attachmentIncluded);
+        if (lease) {
+            saved.put("decisionView", decisionView.assemble(fact, verdict, verdict.hits()));
+        }
         tellStep(progress, "save", "写入审核记录", "done", "已写入审核记录");
         return saved;
     }

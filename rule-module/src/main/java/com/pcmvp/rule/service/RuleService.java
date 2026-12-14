@@ -34,14 +34,16 @@ public class RuleService {
     private final RuleSetMapper setMapper;
     private final RuleSourceMapper sourceMapper;
     private final DroolsEvalService evalService;
+    private final DecisionViewCatalog catalog;
 
     public RuleService(RuleMapper mapper, RuleCategoryMapper categoryMapper, RuleSetMapper setMapper,
-                       RuleSourceMapper sourceMapper, DroolsEvalService evalService) {
+                       RuleSourceMapper sourceMapper, DroolsEvalService evalService, DecisionViewCatalog catalog) {
         this.mapper = mapper;
         this.categoryMapper = categoryMapper;
         this.setMapper = setMapper;
         this.sourceMapper = sourceMapper;
         this.evalService = evalService;
+        this.catalog = catalog;
     }
 
     public List<Map<String, Object>> tree() {
@@ -238,7 +240,7 @@ public class RuleService {
 
     /** 草稿状态流转：trial试跑 / publish发布 / reject驳回（发布须人工审批，M2接入门禁记录） */
     @Transactional
-    public Rule transition(Long id, String action) {
+    public Rule transition(Long id, String action, String decisionPoint, String decisionRole) {
         Rule r = get(id);
         String target = switch (action) {
             case "trial" -> "trial";
@@ -246,6 +248,11 @@ public class RuleService {
             case "reject" -> "rejected";
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的动作: " + action);
         };
+        if ("published".equals(target) && catalog.covers(r.getScenario())) {
+            // 发布校验：受目录约束的场景发布时必须归点，保证增量规则与存量一致自洽
+            r.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
+            r.setDecisionRole(catalog.normalizeRole(decisionRole));
+        }
         r.setStatus(target);
         r.touch();
         mapper.updateById(r);

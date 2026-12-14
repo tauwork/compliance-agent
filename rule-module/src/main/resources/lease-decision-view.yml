@@ -1,0 +1,56 @@
+# decisionView 判定点目录：纯域词汇，不含任何 policyId / 规则 code。
+# 新政策、新规则进入系统后自动适配：数据事实（规则↔判定点/角色）存 rule 表两列，发布时人工归点。
+
+# 目录适用的业务场景（规则 scenario 字段）
+scenario: lease
+
+# 主体显示分组：subject_type 取值 → 组名，不含政策
+subjectGroups:
+  GOV_UNIT:   { match: [GOV_UNIT, INST_PUBLIC] }
+  COLLECTIVE: { match: [COLLECTIVE_ENTERPRISE, COOP_COMPANY] }
+  ZHONGGUAN:  { match: [ZHONGGUAN] }
+
+# 归点时可选择的判定角色词汇（前端下拉）
+roles:
+  - { code: THRESHOLD,   name: 平台门槛 }
+  - { code: EXPIRY,      name: 临近到期 }
+  - { code: REGISTRATION, name: 登记立项 }
+  - { code: CORE_CHANGE, name: 核心变动 }
+  - { code: TRANSITION,  name: 过渡衔接 }
+
+# 18 个判定点，顺序即审核叙事顺序
+points:
+  - { code: ADMISSION,        name: 标的是否禁止出租 }
+  - { code: PATH_GATE,        name: 该上平台却没上 }
+  - { code: BELOW_THRESHOLD,  name: 门槛以下是否登记立项 }
+  - { code: EXCEPTION,        name: 离开公开路径的理由是否成立 }
+  - { code: SCHEME,           name: 方案有无及法定内容 }
+  - { code: PRICE,            name: 作价依据与价格底线 }
+  - { code: APPRAISAL,        name: 评估手续 }
+  - { code: DECISION,         name: 内部决策是否履行 }
+  - { code: SCHEME_PUBLICITY, name: 方案公示期限 }
+  - { code: APPROVAL,         name: 主管部门是否批准 }
+  - { code: FILING,           name: 备案是否完成 }
+  - { code: PLATFORM_NOTICE,  name: 进规定平台且公告满期 }
+  - { code: AWARD,            name: 征集后方式与流拍处理 }
+  - { code: CONTRACT,         name: 期限、转租约定、合同签订 }
+  - { code: COLLECTION,       name: 欠租与租金收缴 }
+  - { code: PERFORMANCE,      name: 违约处置与报备 }
+  - { code: IDLE,             name: 闲置物业盘活 }
+  - { code: COMPANY_SYSTEM,   name: 租赁制度审议报备 }
+
+# 路径推导：只认规则角色与事实字段，不做 DSL 重算，按声明顺序匹配，全不匹配则 UNKNOWN
+paths:
+  PLATFORM_REQUIRED:      { roleHit: THRESHOLD }
+  OFF_PLATFORM_AGREEMENT: { factIn: { platform_type: [NONE, THIRD_PARTY, DISTRICT_SYSTEM] } }
+  DIRECT_SINGLE_SOURCE:   { factEq: { platform_type: SZ_PUBLIC }, factGte: { bidder_count: 2 } }
+  AFTER_SOLICITATION:     { factGte: { bidder_count: 1 } }
+  SINGLE_BID_AGREEMENT:   { factEq: { bidder_count: 1 } }
+
+# 点级适用条件；条件不符时该点标记 NOT_APPLICABLE，reason 取字段/维度名
+pointApplicability:
+  PLATFORM_NOTICE:  { paths: [PLATFORM_REQUIRED, DIRECT_SINGLE_SOURCE, SINGLE_BID_AGREEMENT] }
+  BELOW_THRESHOLD:  { roleRequired: REGISTRATION }
+  APPRAISAL:        { factEq: { bid_base_type: APPRAISAL } }
+  IDLE:             { documentTypes: [asset_ledger] }
+  COMPANY_SYSTEM:   { documentTypes: [company_system] }

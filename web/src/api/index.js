@@ -41,8 +41,11 @@ export const renameRuleCategory = (id, name) => http.put(`/rules/categories/${id
 export const deleteRuleCategory = (id) => http.delete(`/rules/categories/${id}`)
 export const createRuleSet = (body) => http.post('/rules/sets', body).then(r => r.data)
 export const assignRuleSet = (id, setId) => http.put(`/rules/${id}/set`, { setId }).then(r => r.data)
-export const ruleTransition = (id, action) => http.post(`/rules/${id}/transition`, null, { params: { action } }).then(r => r.data)
+export const ruleTransition = (id, action, decisionPoint, decisionRole) =>
+  http.post(`/rules/${id}/transition`, { decisionPoint, decisionRole }, { params: { action } }).then(r => r.data)
 export const toggleRule = (id) => http.put(`/rules/${id}/toggle`).then(r => r.data)
+// 判定点目录（纯域词汇）：审批发布归点下拉
+export const getDecisionPoints = () => http.get('/rules/decision-points').then(r => r.data)
 
 // 政策
 export const getPolicyTree = () => http.get('/policies/tree').then(r => r.data)
@@ -74,8 +77,8 @@ export const getLegalReferences = (id) => http.get(`/policies/${id}/legal-refere
 export const getClauseItems = (id) => http.get(`/policies/${id}/clause-items`).then(r => r.data)
 export const getRuleReviews = (policyId, status = 'pending') =>
   http.get('/rules/reviews', { params: { ...(policyId ? { policyId } : {}), status } }).then(r => r.data)
-export const resolveRuleReview = (id, resolution) =>
-  http.post(`/rules/reviews/${id}/resolve`, { resolution })
+export const resolveRuleReview = (id, resolution, decisionPoint, decisionRole) =>
+  http.post(`/rules/reviews/${id}/resolve`, { resolution, decisionPoint, decisionRole })
 export const decompose = (id) => http.post(`/agent/decompose/${id}`, null, { timeout: 180000 }).then(r => r.data)
 
 // 政策多格式摄取：fileId 是草稿，确认后才生成 policy。FormData 不要手设 Content-Type

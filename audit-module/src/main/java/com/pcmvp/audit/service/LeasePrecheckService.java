@@ -6,6 +6,7 @@ import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.mapper.LeaseDeclarationMapper;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.DecisionViewAssembler;
 import com.pcmvp.audit.review.NonpublicLawfulness;
 import com.pcmvp.rule.model.RuleHit;
 import org.slf4j.Logger;
@@ -34,14 +35,16 @@ public class LeasePrecheckService {
     private final AuditEngine engine;
     private final PrecheckSupport support;
     private final MaterialRowWriter materialRows;
+    private final DecisionViewAssembler decisionView;
 
     public LeasePrecheckService(LeaseDeclarationMapper declMapper,
                                 AuditEngine engine, PrecheckSupport support,
-                                MaterialRowWriter materialRows) {
+                                MaterialRowWriter materialRows, DecisionViewAssembler decisionView) {
         this.declMapper = declMapper;
         this.engine = engine;
         this.support = support;
         this.materialRows = materialRows;
+        this.decisionView = decisionView;
     }
 
     @Transactional
@@ -73,6 +76,7 @@ public class LeasePrecheckService {
         out.put("declaration", d);
         out.put("opinion", opinion);
         out.put("hits", hits);
+        out.put("decisionView", decisionView.assemble(fact, verdict, hits));
         return out;
     }
 

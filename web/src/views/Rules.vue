@@ -220,13 +220,33 @@
         <el-button type="primary" @click="addSet">创建</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="pointDlg.visible" title="发布前归点" width="560px">
+      <p class="hint" style="margin: 0 0 10px">发布规则必须挂到判定点上（审核叙事的固定关卡）；门槛/变动/过渡类可再选角色。</p>
+      <div v-for="(row, ri) in pointDlg.rows" :key="row.id" class="point-row">
+        <div class="point-label">{{ row.label }}</div>
+        <div class="point-selects">
+          <el-select v-model="row.point" placeholder="判定点（必选）" filterable style="width: 260px">
+            <el-option v-for="p in points" :key="p.code" :label="`${p.name}（${p.code}）`" :value="p.code" />
+          </el-select>
+          <el-select v-model="row.role" placeholder="角色（选填）" clearable filterable style="width: 180px">
+            <el-option v-for="r in roles" :key="r.code" :label="`${r.name}（${r.code}）`" :value="r.code" />
+          </el-select>
+        </div>
+        <div v-if="pointDlg.rows.length > 1" class="point-index">{{ ri + 1 }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="pointDlg.visible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPoints">确认发布</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 
 const tree = ref([])
@@ -251,6 +271,12 @@ const renameName = ref('')
 const setDlg = ref(false)
 const catName = ref('')
 const setForm = ref({ categoryId: null, name: '', description: '' })
+
+// 归点：发布前必选判定点（目录 = lease-decision-view.yml 纯域词汇）
+const points = ref([])
+const roles = ref([])
+const pointDlg = ref({ visible: false, rows: [] })
+const PUBLISH_RESOLUTIONS = ['approve', 'pick_left', 'pick_right']
 
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${setName.value || '规则集'}`)
 const inSet = computed(() => rules.value.filter(r => r.setId === setId.value))
@@ -354,14 +380,52 @@ async function loadReviews() {
   pendingReviews.value = await getRuleReviews(null, 'pending')
 }
 async function resolveReview(item, action) {
+  if (PUBLISH_RESOLUTIONS.includes(action.resolution)) {
+    openPointDlg([item], action.resolution, 'review')
+    return
+  }
   await resolveRuleReview(item.id, action.resolution)
   ElMessage.success('已处理')
   await Promise.all([loadReviews(), load()])
 }
 async function approveNewRules() {
   const rows = pendingReviews.value.filter(item => item.decisionType === 'new_rule')
-  for (const item of rows) await resolveRuleReview(item.id, 'approve')
-  ElMessage.success(`已通过 ${rows.length} 条新规则`)
+  if (!rows.length) return
+  openPointDlg(rows, 'approve', 'review')
+}
+function openPointDlg(items, resolution, mode) {
+  pointDlg.value.rows = items.map(item => ({
+    id: item.id,
+    label: `${item.proposedName || (item.right && item.right.name) || (item.left && item.left.name) || '规则'}（${item.decisionType === 'new_rule' ? '新规则' : item.decisionType === 'conflict' ? '冲突采用' : '发布'}）`,
+    resolution,
+    mode,
+    point: '',
+    role: ''
+  }))
+  pointDlg.value.visible = true
+}
+async function confirmPoints() {
+  const missing = pointDlg.value.rows.filter(row => !row.point)
+  if (missing.length) {
+    ElMessage.warning('每条规则都要选择判定点')
+    return
+  }
+  for (const row of pointDlg.value.rows) {
+    try {
+      if (row.mode === 'transition') {
+        await ruleTransition(row.id, 'publish', row.point, row.role || null)
+      } else {
+        await resolveRuleReview(row.id, row.resolution, row.point, row.role || null)
+      }
+    } catch (e) {
+      ElMessage.error(e.response?.data?.message || e.response?.data || '发布失败')
+      await Promise.all([loadReviews(), load()])
+      return
+    }
+  }
+  const count = pointDlg.value.rows.length
+  pointDlg.value = { visible: false, rows: [] }
+  ElMessage.success(`已发布 ${count} 条规则`)
   await Promise.all([loadReviews(), load()])
 }
 
@@ -409,15 +473,16 @@ async function toggle(row) {
   }
 }
 async function transit(row, action) {
-  const publish = action === 'publish'
+  if (action === 'publish') {
+    openPointDlg([{ id: row.id, proposedName: row.name, right: { name: row.name }, decisionType: 'draft' }], null, 'transition')
+    return
+  }
   try {
-    await ElMessageBox.confirm(
-      publish ? `发布「${row.name}」后，预审和巡检会按这条规则判定。` : `驳回「${row.name}」后，它不会参与判定。`,
-      publish ? '发布规则' : '驳回规则')
+    await ElMessageBox.confirm(`驳回「${row.name}」后，它不会参与判定。`, '驳回规则')
   } catch { return }
   try {
     await ruleTransition(row.id, action)
-    ElMessage.success(publish ? '已发布' : '已驳回')
+    ElMessage.success('已驳回')
     await load()
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '操作失败')
@@ -492,7 +557,20 @@ async function addSet() {
   if (category && set) pick(category, set)
 }
 
-onMounted(load)
+async function loadPoints() {
+  try {
+    const data = await getDecisionPoints()
+    points.value = data.points || []
+    roles.value = data.roles || []
+  } catch {
+    // 目录接口不可用时，发布动作会被后端校验拦住
+  }
+}
+
+onMounted(() => {
+  load()
+  loadPoints()
+})
 </script>
 
 <style scoped>
@@ -514,6 +592,10 @@ onMounted(load)
 .review-text { color: #3d4d63; line-height: 1.6; margin: 6px 0; }
 .review-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
 .ops { display: flex; gap: 8px; }
+.point-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed #eef1f6; }
+.point-label { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.point-selects { display: flex; gap: 8px; flex: none; }
+.point-index { color: #8b99ad; font-size: 12px; width: 16px; text-align: right; }
 .kpi .k { color: #7b8aa0; font-size: 12px; }
 .kpi .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .bar { display: flex; align-items: center; gap: 12px; }

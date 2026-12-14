@@ -93,19 +93,22 @@
         <p v-if="rulesMissing" class="hint">「{{ rulesMissingName }}」规则集还没有已发布的可执行规则，这次不能给出红、黄、绿。请先到<router-link to="/rules">规则集</router-link>发布规则后再审核。</p>
         <div v-for="item in leaseAuditResult" :key="item.recordId" class="audit-card">
           <b>{{ item.scenarioName || '审核' }} · {{ resultLabel(item.result) }}</b>
-          <p v-if="!(item.hits || []).some(h => h.status === 'hit')" class="basis">
-            已对照已发布规则。解释使用规则上挂接的条款原文，没有再调用模型检索知识库。
-          </p>
-          <div v-for="(h, i) in item.hits || []" :key="i" class="basis">
-            <template v-if="h.status === 'hit'">
-              <div>{{ h.code }} {{ h.name }}</div>
-              <div>{{ h.advice }}</div>
-              <div>依据：{{ h.clauseRef || '依据未挂接' }}</div>
-              <div v-if="h.quote">原文：{{ h.quote }}</div>
-              <div v-else>没有挂接条款原文，这条不计入红、黄。</div>
-            </template>
-            <div v-else>{{ h.advice }}</div>
-          </div>
+          <DecisionView v-if="item.decisionView" :view="item.decisionView" />
+          <template v-else>
+            <p v-if="!(item.hits || []).some(h => h.status === 'hit')" class="basis">
+              已对照已发布规则。解释使用规则上挂接的条款原文，没有再调用模型检索知识库。
+            </p>
+            <div v-for="(h, i) in item.hits || []" :key="i" class="basis">
+              <template v-if="h.status === 'hit'">
+                <div>{{ h.code }} {{ h.name }}</div>
+                <div>{{ h.advice }}</div>
+                <div>依据：{{ h.clauseRef || '依据未挂接' }}</div>
+                <div v-if="h.quote">原文：{{ h.quote }}</div>
+                <div v-else>没有挂接条款原文，这条不计入红、黄。</div>
+              </template>
+              <div v-else>{{ h.advice }}</div>
+            </div>
+          </template>
         </div>
         <el-tabs v-model="auditTab" class="audit-tabs">
           <el-tab-pane label="审核契约" name="contract">
@@ -174,6 +177,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import LeaseDocumentForm from './LeaseDocumentForm.vue'
+import DecisionView from '../components/DecisionView.vue'
 import {
   addReviewRecord, auditReviewDocument, createDocumentCategory, createReviewDocument, deleteDocumentCategory,
   deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getReviewDocument, getReviewDocuments,

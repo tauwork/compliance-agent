@@ -63,6 +63,13 @@
                   <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
                   <div v-else-if="m.result === 'UNCONFIGURED'" class="plaw">这个场景没有可执行的已发布规则，不能记绿。</div>
                   <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段或有待确认的事项，整单不能记绿。</div>
+                  <template v-if="m.decisionView">
+                    <DecisionView :view="m.decisionView" />
+                    <button type="button" class="dv-raw-head" @click="m.rawOpen = !m.rawOpen">
+                      原始结果（hits / 意见单明细）<span class="src-hint">{{ m.rawOpen ? '收起' : '展开' }}</span>
+                    </button>
+                  </template>
+                  <div v-show="!m.decisionView || m.rawOpen">
                   <div v-for="(h, hi) in m.hits" :key="hi" class="phit">
                     <div v-if="h.status === 'hit'">
                       <el-tag :type="h.severity === '红' ? 'danger' : 'warning'" size="small">{{ h.severity }}</el-tag>
@@ -80,6 +87,7 @@
                       <span class="pv"><s>{{ row.before }}</s> {{ row.after }}</span>
                     </div>
                     <el-button size="small" type="primary" plain @click="applyRevision(m)">按建议再预审</el-button>
+                  </div>
                   </div>
                 </div>
                 <div v-else-if="m.mode === 'no-hit'" class="nohit">{{ m.text }}</div>
@@ -493,6 +501,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chat, deleteConversation, extractLeaseAttachments, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
 import MaterialChecklist from '../components/MaterialChecklist.vue'
+import DecisionView from '../components/DecisionView.vue'
 import { session } from '../session'
 import { reviseForm, revisionRows, scenarioName } from '../revise'
 
@@ -824,6 +833,8 @@ async function runPrecheck() {
       result: r.opinion?.result || 'PASS',
       hits,
       rows,
+      decisionView: id === 'lease' ? r.decisionView : null,
+      rawOpen: false,
       changed: rows.some(row => row.changed),
       next: reviseForm(id, snapshot, hits).next
     })
@@ -844,6 +855,8 @@ function parseHits(raw) {
     return []
   }
 }
+
+// ===== decisionView 判定点视图：渲染交给共享组件 DecisionView.vue =====
 
 function newChat() {
   convLoadSeq++
@@ -1028,6 +1041,9 @@ watch(() => session.user?.id, () => {
 .pcard-pass { color: #1E9E6A; }
 .phit { padding: 8px 0; border-top: 1px solid #f0f3f8; }
 .phit b { margin-left: 6px; }
+/* decisionView 判定点视图：样式在共享组件 DecisionView.vue 内 */
+.dv-raw-head { margin-top: 8px; width: 100%; text-align: left; border: none; background: #f6f8fb; color: #7b8aa0;
+  font-size: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
 .plaw { margin-top: 4px; font-size: 12px; color: #5d6f88; }
 .prevs { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e8f3ec; }
 .prevs-h { font-size: 12px; color: #5d8f78; margin-bottom: 4px; }

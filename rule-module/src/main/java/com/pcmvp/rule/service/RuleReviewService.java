@@ -27,12 +27,15 @@ public class RuleReviewService {
     private final RuleBasisMapper bases;
     private final RuleMapper rules;
     private final DroolsEvalService eval;
+    private final DecisionViewCatalog catalog;
 
-    public RuleReviewService(RuleReviewMapper reviews, RuleBasisMapper bases, RuleMapper rules, DroolsEvalService eval) {
+    public RuleReviewService(RuleReviewMapper reviews, RuleBasisMapper bases, RuleMapper rules,
+                             DroolsEvalService eval, DecisionViewCatalog catalog) {
         this.reviews = reviews;
         this.bases = bases;
         this.rules = rules;
         this.eval = eval;
+        this.catalog = catalog;
     }
 
     public Set<String> resolvedFingerprints() {
@@ -112,8 +115,9 @@ public class RuleReviewService {
         return out;
     }
 
+    /** resolution 触发发布时，受目录约束的场景必须带判定点（decisionPoint），角色选填。 */
     @Transactional
-    public RuleReview resolve(Long id, String resolution) {
+    public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole) {
         RuleReview row = reviews.selectById(id);
         if (row == null || "memory".equals(row.getDecisionType())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在");
@@ -122,9 +126,9 @@ public class RuleReviewService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "这张待办已经处理过");
         }
         switch (row.getDecisionType()) {
-            case "conflict" -> resolveConflict(row, resolution);
+            case "conflict" -> resolveConflict(row, resolution, decisionPoint, decisionRole);
             case "update" -> resolveUpdate(row, resolution);
-            case "new_rule" -> resolveNew(row, resolution);
+            case "new_rule" -> resolveNew(row, resolution, decisionPoint, decisionRole);
             case "add_basis" -> resolveBasis(row, resolution);
             case "coverage" -> resolveCoverage(row, resolution);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的待办");
@@ -137,15 +141,15 @@ public class RuleReviewService {
         return row;
     }
 
-    private void resolveConflict(RuleReview row, String resolution) {
+    private void resolveConflict(RuleReview row, String resolution, String decisionPoint, String decisionRole) {
         Rule left = must(row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId());
         Rule right = must(row.getOtherRuleId() != null ? row.getOtherRuleId() : row.getDraftRuleId());
         if ("pick_left".equals(resolution)) {
-            publish(left);
+            publish(left, decisionPoint, decisionRole);
             retire(right);
             rememberReject(row, right);
         } else if ("pick_right".equals(resolution)) {
-            publish(right);
+            publish(right, decisionPoint, decisionRole);
             retire(left);
             rememberReject(row, left);
         } else {
@@ -172,10 +176,10 @@ public class RuleReviewService {
         rules.updateById(published);
     }
 
-    private void resolveNew(RuleReview row, String resolution) {
+    private void resolveNew(RuleReview row, String resolution, String decisionPoint, String decisionRole) {
         Rule draft = must(row.getDraftRuleId());
         if ("approve".equals(resolution)) {
-            publish(draft);
+            publish(draft, decisionPoint, decisionRole);
         } else if ("reject".equals(resolution)) {
             retire(draft);
         } else {
@@ -239,7 +243,12 @@ public class RuleReviewService {
         reviews.insert(memory);
     }
 
-    private void publish(Rule rule) {
+    /** 发布动作：受目录约束的场景（lease）必须先归点，判定点必须在目录内。 */
+    private void publish(Rule rule, String decisionPoint, String decisionRole) {
+        if (catalog.covers(rule.getScenario())) {
+            rule.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
+            rule.setDecisionRole(catalog.normalizeRole(decisionRole));
+        }
         rule.setStatus("published");
         rule.setEnabled(true);
         rule.touch();
