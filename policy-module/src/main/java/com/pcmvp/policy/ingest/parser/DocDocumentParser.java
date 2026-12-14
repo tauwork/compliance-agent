@@ -25,7 +25,8 @@ public class DocDocumentParser implements DocumentParser {
 
     @Override
     public String parserVersion() {
-        return "doc-lo-1";
+        // doc-lo-2：随 docx-2 升级（新增 Word 自动编号还原）
+        return "doc-lo-2";
     }
 
     @Override

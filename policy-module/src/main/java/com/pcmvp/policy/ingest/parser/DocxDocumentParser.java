@@ -39,7 +39,8 @@ public class DocxDocumentParser implements DocumentParser {
 
     @Override
     public String parserVersion() {
-        return "docx-1";
+        // docx-2：新增 Word 自动编号还原（WordListNumbering），编号段落文本可能变化
+        return "docx-2";
     }
 
     @Override
@@ -57,13 +58,17 @@ public class DocxDocumentParser implements DocumentParser {
         BlockCollector collector = new BlockCollector(props.getMaxChars());
         String headerFooter;
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes))) {
+            WordListNumbering numbering = WordListNumbering.of(doc);
             int seq = 0;
             for (IBodyElement el : doc.getBodyElements()) {
                 seq++;
                 if (el instanceof XWPFParagraph p) {
                     String styleId = p.getStyle();
                     boolean heading = isHeading(doc, styleId, p);
-                    collector.add(p.getText(), heading ? DocBlock.KIND_HEADING : DocBlock.KIND_PARAGRAPH,
+                    String raw = p.getText();
+                    String prefix = numbering.prefix(p);
+                    String text = (prefix == null ? "" : prefix) + (raw == null ? "" : raw);
+                    collector.add(text, heading ? DocBlock.KIND_HEADING : DocBlock.KIND_PARAGRAPH,
                             null, seq, styleId, null);
                 } else if (el instanceof XWPFTable t) {
                     for (XWPFTableRow row : t.getRows()) {
