@@ -2,6 +2,8 @@ package com.pcmvp.audit.review;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pcmvp.policy.domain.Policy;
+import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
@@ -30,14 +32,16 @@ public class DecisionViewAssembler {
 
     private final RuleMapper ruleMapper;
     private final RuleSourceMapper sourceMapper;
+    private final PolicyMapper policyMapper;
     private final DroolsEvalService eval;
     private final DecisionViewCatalog catalog;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecisionViewAssembler(RuleMapper ruleMapper, RuleSourceMapper sourceMapper,
-                                 DroolsEvalService eval, DecisionViewCatalog catalog) {
+                                 PolicyMapper policyMapper, DroolsEvalService eval, DecisionViewCatalog catalog) {
         this.ruleMapper = ruleMapper;
         this.sourceMapper = sourceMapper;
+        this.policyMapper = policyMapper;
         this.eval = eval;
         this.catalog = catalog;
     }
@@ -63,7 +67,8 @@ public class DecisionViewAssembler {
     }
 
     /** 在场规则：已发布且启用的目录场景规则，经 rule_source 过滤出 policyId ∈ 在场政策。
-     *  主体/地域留空时引擎跑全部规则（legacy 路径，policyIds 为空），视图同样不过滤，保持与命中一致。 */
+     *  在场政策由 LeaseRuleScope 给出（公共政策全量在场 + 字号命中的企业制度）；
+     *  无当事人时引擎跑全部公共政策规则（legacy 路径，policyIds 只含公共政策），视图不过滤，保持与命中一致。 */
     Scoped inScopeRules(List<Long> policyIds) {
         List<Rule> all = eval.selectRules(catalog.scenario(), null);
         if (all.isEmpty()) {
@@ -137,12 +142,53 @@ public class DecisionViewAssembler {
             points.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("subject", catalog.subjectGroupOf(fact == null ? null : str(fact.get("subject_type"))).orElse("UNKNOWN"));
-        out.put("policies", v == null || v.policyIds() == null ? List.of() : v.policyIds());
+        List<Map<String, Object>> institutionHits = v == null || v.institutionHits() == null
+                ? List.of() : v.institutionHits();
+        // 主体展示已下线（subject_type 是杜撰字段）；在场政策改为名称列表 + 企业制度命中证据
+        out.put("policies", policyRows(v == null || v.policyIds() == null ? List.of() : v.policyIds(),
+                institutionHits));
+        out.put("applicableSystems", institutionHits);
         out.put("path", path);
         out.put("platform", fact == null ? "" : str(fact.get("platform_type")));
         out.put("points", points);
         return out;
+    }
+
+    /** 在场政策行：{id, name, evidence}，命中企业制度的条目带当事人命中证据。 */
+    List<Map<String, Object>> policyRows(List<Long> policyIds, List<Map<String, Object>> institutionHits) {
+        Map<Long, List<Map<String, Object>>> evidenceByPolicy = new HashMap<>();
+        for (Map<String, Object> hit : institutionHits) {
+            Object id = hit.get("policyId");
+            if (id instanceof Number n) {
+                evidenceByPolicy.computeIfAbsent(n.longValue(), k -> new ArrayList<>()).add(hit);
+            }
+        }
+        Map<Long, String> names = policyNames(policyIds);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Long id : policyIds) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            row.put("name", names.getOrDefault(id, "政策 #" + id));
+            row.put("evidence", evidenceByPolicy.getOrDefault(id, List.of()));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** 政策名只在真实库存里取；连不上库（单测）时回落为 ID 占位。 */
+    private Map<Long, String> policyNames(List<Long> policyIds) {
+        if (policyIds.isEmpty() || policyMapper == null) {
+            return Map.of();
+        }
+        try {
+            Map<Long, String> out = new HashMap<>();
+            for (Policy p : policyMapper.selectList(new LambdaQueryWrapper<Policy>().in(Policy::getId, policyIds))) {
+                out.put(p.getId(), p.getTitle());
+            }
+            return out;
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
     }
 
     /** 路径推导：按目录声明顺序匹配（角色命中 / 事实字段 in/eq/gte），全不匹配 → UNKNOWN。 */

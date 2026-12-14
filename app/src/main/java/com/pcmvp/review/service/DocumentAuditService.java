@@ -212,12 +212,40 @@ public class DocumentAuditService {
         if (sign.contains("续")) fact.put("is_renewal", true);
         else if (sign.contains("新")) fact.put("is_renewal", false);
         String exchange = text(form.get("onExchange"));
-        if (exchange.contains("否") || exchange.contains("未达到")) fact.put("platform_type", "NONE");
-        else {
+        if (exchange.contains("否") || exchange.contains("未达到")) {
+            fact.put("platform_type", "NONE");
+            // 未上公共资源交易平台即未公开招租；二次流拍后自行组织招租的合法情形
+            // 由 nonpublic_lawfulness 后续扩展承载（当前未建，见 R1–R6 枚举）
+            fact.put("lease_method", "NON_PUBLIC");
+        } else {
             String platform = mapPlatform(exchange);
             if (platform != null) fact.put("platform_type", platform);
         }
+        // 当事人进 fact：只供企业制度在场匹配用，不进任何规则 DSL
+        List<String> partyNames = new ArrayList<>();
+        List<String> partyRoles = new ArrayList<>();
+        collectParty(form, "partiesA", "LESSOR", partyNames, partyRoles);
+        collectParty(form, "partiesB", "LESSEE", partyNames, partyRoles);
+        collectParty(form, "partiesC", "THIRD", partyNames, partyRoles);
+        if (!partyNames.isEmpty()) {
+            fact.put("party_names", partyNames);
+            fact.put("party_roles", partyRoles);
+        }
         return true;
+    }
+
+    /** 从表单当事人名单取 name，跳过空值；roles 与 names 平行。 */
+    private static void collectParty(Map<String, Object> form, String key, String role,
+                                     List<String> names, List<String> roles) {
+        Object value = form.get(key);
+        if (!(value instanceof List<?> list)) return;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            String name = text(row.get("name"));
+            if (name.isBlank()) continue;
+            names.add(name);
+            roles.add(role);
+        }
     }
 
     private static String text(Object value) {

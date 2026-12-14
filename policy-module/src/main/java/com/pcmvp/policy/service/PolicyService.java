@@ -17,6 +17,7 @@ import com.pcmvp.policy.mapper.ObligationMapper;
 import com.pcmvp.policy.mapper.PolicyCategoryMapper;
 import com.pcmvp.policy.mapper.PolicyLibraryMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.policy.owner.CompanyNameParser;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
@@ -197,6 +198,14 @@ public class PolicyService {
         p.setVersion(p.getVersion() == null ? "v1" : p.getVersion());
         // 正文指纹只在这里算一次：粘贴创建与文件确认入库都会经过
         dedupService.fillFingerprint(p);
+        // 企业制度归属解析：从标题提取归属企业与核心字号；公共政策（解析不出）留空待人工补填
+        if (p.getOwnerCompany() == null && p.getOwnerCompanyKey() == null) {
+            CompanyNameParser.Result owner = CompanyNameParser.parseInstitution(p.getTitle());
+            if (owner != null) {
+                p.setOwnerCompany(owner.ownerCompany());
+                p.setOwnerCompanyKey(owner.coreKey());
+            }
+        }
         if (p.getLibraryId() == null) {
             PolicyLibrary fallback = libraryMapper.selectOne(new LambdaQueryWrapper<PolicyLibrary>()
                     .eq(PolicyLibrary::getName, "未归类").last("LIMIT 1"));
@@ -243,6 +252,9 @@ public class PolicyService {
         policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
                 .eq(Policy::getId, id)
                 .set(Policy::getExpireDate, in.getExpireDate())
+                // 归属企业允许人工编辑修正，请求体透传这两列
+                .set(in.getOwnerCompany() != null, Policy::getOwnerCompany, in.getOwnerCompany())
+                .set(in.getOwnerCompanyKey() != null, Policy::getOwnerCompanyKey, in.getOwnerCompanyKey())
                 .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId()));
         if (libraryChanged && !"composite".equals(existing.getClassification())) {
             syncRelatedRules(id, targetSet, scenario);

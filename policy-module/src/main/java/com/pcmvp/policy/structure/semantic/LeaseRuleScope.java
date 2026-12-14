@@ -2,51 +2,63 @@ package com.pcmvp.policy.structure.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.policy.domain.Clause;
+import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.ClauseMapper;
+import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
- * 预审在主体或地域有值时，只跑适用政策上的规则。
- * 两个都空则保持原样，避免没有范围字段的旧申报被清空。
+ * 本单允许执行的规则集 + 在场政策 ID + 企业制度命中证据。
+ * <p>公共政策（owner_company 为空）一律在场，不过滤；企业制度（owner_company 非空）
+ * 只在当事人字号命中时并入允许集，未命中的企业制度一律排除。
+ * fact 无当事人（legacy 路径）时放行范围只覆盖公共政策，企业制度永远受字号门控。
  */
 @Service
 public class LeaseRuleScope {
 
-    private final ApplicabilityCatalog catalog;
     private final ClauseMapper clauseMapper;
+    private final PolicyMapper policyMapper;
+    private final InstitutionScopeResolver institutions;
 
-    public LeaseRuleScope(ApplicabilityCatalog catalog, ClauseMapper clauseMapper) {
-        this.catalog = catalog;
+    public LeaseRuleScope(ClauseMapper clauseMapper, PolicyMapper policyMapper,
+                          InstitutionScopeResolver institutions) {
         this.clauseMapper = clauseMapper;
+        this.policyMapper = policyMapper;
+        this.institutions = institutions;
     }
 
     public Decision apply(List<Rule> rules, Map<String, Object> fact) {
         List<Rule> source = rules == null ? List.of() : rules;
-        String subject = text(fact, "subject_type");
-        String jurisdiction = text(fact, "jurisdiction");
-        if (subject.isBlank() && jurisdiction.isBlank()) {
-            return new Decision(source, List.of());
-        }
-        String property = text(fact, "property_scope");
-        if (property.isBlank()) {
-            property = switch (subject) {
-                case "COLLECTIVE_ENTERPRISE" -> "COLLECTIVE_PROPERTY";
-                case "GOVERNMENT_UNIT" -> "GOVERNMENT_PROPERTY";
-                default -> "";
-            };
-        }
-        List<Long> policyIds = ApplicabilityResolver.resolve(new ScopeFacts(
-                        blankToNull(subject), blankToNull(property), "LEASE", blankToNull(jurisdiction), null),
-                catalog.policies()).stream().map(PolicyScope::policyId).distinct().sorted().toList();
         Map<Long, Long> clausePolicy = clausePolicies(source);
-        return new Decision(keep(source, clausePolicy, Set.copyOf(policyIds)), policyIds);
+        Set<Long> referenced = new HashSet<>(clausePolicy.values());
+        if (referenced.isEmpty()) {
+            return new Decision(source, List.of(), List.of());
+        }
+        List<Policy> policies = policyMapper.selectList(new LambdaQueryWrapper<Policy>()
+                .in(Policy::getId, referenced));
+        List<Policy> institutionPolicies = new ArrayList<>();
+        Set<Long> allowed = new TreeSet<>();
+        for (Policy policy : policies) {
+            if (policy.getOwnerCompanyKey() == null || policy.getOwnerCompanyKey().isBlank()) {
+                allowed.add(policy.getId());
+            } else {
+                institutionPolicies.add(policy);
+            }
+        }
+        InstitutionScopeResolver.Result hit = institutions.resolve(
+                institutionPolicies, partyNames(fact), partyRoles(fact));
+        allowed.addAll(hit.policyIds());
+        return new Decision(keep(source, clausePolicy, allowed),
+                List.copyOf(allowed), hit.hits());
     }
 
     static List<Rule> keep(List<Rule> rules, Map<Long, Long> clausePolicy, Set<Long> allowed) {
@@ -73,17 +85,30 @@ public class LeaseRuleScope {
         return out;
     }
 
-    private static String text(Map<String, Object> fact, String key) {
-        if (fact == null || fact.get(key) == null) {
-            return "";
+    private static List<String> partyNames(Map<String, Object> fact) {
+        return strings(fact, "party_names");
+    }
+
+    private static List<String> partyRoles(Map<String, Object> fact) {
+        return strings(fact, "party_roles");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> strings(Map<String, Object> fact, String key) {
+        if (fact == null || !(fact.get(key) instanceof List<?> list)) {
+            return List.of();
         }
-        return String.valueOf(fact.get(key)).trim();
+        List<String> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null && !String.valueOf(item).isBlank()) {
+                out.add(String.valueOf(item).trim());
+            }
+        }
+        return out;
     }
 
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value;
-    }
-
-    public record Decision(List<Rule> rules, List<Long> policyIds) {
+    /** 命中证据复用 {@link InstitutionScopeResolver.Hit}（给判定视图 applicableSystems 用）。 */
+    public record Decision(List<Rule> rules, List<Long> policyIds,
+                           List<InstitutionScopeResolver.Hit> institutionHits) {
     }
 }

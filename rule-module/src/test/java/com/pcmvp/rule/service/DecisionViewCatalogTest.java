@@ -41,15 +41,6 @@ class DecisionViewCatalogTest {
     }
 
     @Test
-    void subjectGroups() {
-        assertEquals("GOV_UNIT", catalog.subjectGroupOf("GOV_UNIT").orElseThrow());
-        assertEquals("GOV_UNIT", catalog.subjectGroupOf("INST_PUBLIC").orElseThrow());
-        assertEquals("COLLECTIVE", catalog.subjectGroupOf("COLLECTIVE_ENTERPRISE").orElseThrow());
-        assertTrue(catalog.subjectGroupOf("WHOEVER").isEmpty());
-        assertTrue(catalog.subjectGroupOf("").isEmpty());
-    }
-
-    @Test
     void pointApplicabilityLoaded() {
         DecisionViewCatalog.ApplicabilityBean platformNotice = catalog.applicabilityOf("PLATFORM_NOTICE");
         assertEquals(List.of("PLATFORM_REQUIRED", "DIRECT_SINGLE_SOURCE", "SINGLE_BID_AGREEMENT"), platformNotice.getPaths());

@@ -61,6 +61,12 @@ public class Policy {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String dedupReason;
 
+    /** 归属企业全称：企业租赁制度类政策专用，公共政策为 NULL；由标题解析填充，允许人工修正 */
+    private String ownerCompany;
+
+    /** 归属企业核心字号（解析产物），企业制度在场匹配用 */
+    private String ownerCompanyKey;
+
     /** paste/md/txt/docx/pdf/ocr，粘贴入库为 paste */
     private String sourceType;
 

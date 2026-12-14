@@ -2,9 +2,9 @@ package com.pcmvp.agent.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.policy.domain.Clause;
+import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.ClauseMapper;
-import com.pcmvp.policy.structure.semantic.ApplicabilityCatalog;
-import com.pcmvp.policy.structure.semantic.PolicyScope;
+import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.structure.semantic.ScopeOverlap;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleReview;
@@ -26,14 +26,14 @@ public class RuleDecomposeGate {
     private final RuleMapper rules;
     private final ClauseMapper clauses;
     private final RuleReviewService reviews;
-    private final ApplicabilityCatalog applicability;
+    private final PolicyMapper policies;
 
     public RuleDecomposeGate(RuleMapper rules, ClauseMapper clauses, RuleReviewService reviews,
-                             ApplicabilityCatalog applicability) {
+                             PolicyMapper policies) {
         this.rules = rules;
         this.clauses = clauses;
         this.reviews = reviews;
-        this.applicability = applicability;
+        this.policies = policies;
     }
 
     public RuleAdmission.Result classify(long policyId, List<Rule> incoming) {
@@ -61,9 +61,15 @@ public class RuleDecomposeGate {
                 clausePolicy.put(clause.getId(), clause.getPolicyId());
             }
         }
-        Map<Long, PolicyScope> scopes = new HashMap<>();
-        for (PolicyScope scope : applicability.policies()) {
-            scopes.put(scope.policyId(), scope);
+        // 重叠提示直接以 policy 表为准：title + 生效/失效日期拼文案，静态适用范围维度已下线
+        Map<Long, ScopeOverlap.Scope> scopes = new HashMap<>();
+        Set<Long> policyIds = new HashSet<>(clausePolicy.values());
+        policyIds.add(policyId);
+        if (!policyIds.isEmpty()) {
+            for (Policy policy : policies.selectList(new LambdaQueryWrapper<Policy>().in(Policy::getId, policyIds))) {
+                scopes.put(policy.getId(), new ScopeOverlap.Scope(policy.getId(), policy.getTitle(),
+                        policy.getEffectDate(), policy.getExpireDate()));
+            }
         }
         return RuleAdmission.classify(policyId, incoming, published, reviews.resolvedFingerprints(), clausePolicy,
                 (left, right) -> scopeLabel(scopes, left, right));
@@ -77,16 +83,15 @@ public class RuleDecomposeGate {
         reviews.replacePending(policyId, rows);
     }
 
-    private static String scopeLabel(Map<Long, PolicyScope> scopes, Long left, Long right) {
+    private static String scopeLabel(Map<Long, ScopeOverlap.Scope> scopes, Long left, Long right) {
         if (left == null || right == null) {
             return null;
         }
         if (left.equals(right)) {
-            PolicyScope scope = scopes.get(left);
-            return scope == null ? "本文档" : ScopeOverlap.label(scope, scope);
+            return "本文档";
         }
-        PolicyScope a = scopes.get(left);
-        PolicyScope b = scopes.get(right);
+        ScopeOverlap.Scope a = scopes.get(left);
+        ScopeOverlap.Scope b = scopes.get(right);
         if (!ScopeOverlap.together(a, b)) {
             return null;
         }

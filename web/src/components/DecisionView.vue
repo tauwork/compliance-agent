@@ -1,9 +1,16 @@
 <template>
   <div class="dv" v-if="view">
     <div class="dv-meta">
-      <span>主体：<b>{{ subjectLabel }}</b></span>
       <span>路径：<b>{{ pathLabel }}</b></span>
-      <span>在场政策：<b>{{ (view.policies || []).length ? view.policies.join('、') : '—' }}</b></span>
+      <span class="dv-policies">
+        在场政策：<b v-if="!policyRows.length">—</b>
+        <template v-for="p in policyRows" :key="p.id">
+          <span class="dv-policy"><b>{{ p.name }}</b></span>
+          <span v-for="(ev, i) in p.evidence" :key="i" class="dv-evidence">
+            {{ ev.matchedParty }}（{{ roleLabel(ev.matchedPartyRole) }}）命中字号「{{ ev.ownerCompanyKey || ev.ownerCompany }}」
+          </span>
+        </template>
+      </span>
     </div>
     <div class="dv-hits">
       <div class="dv-hits-h" :class="{ none: !hitRules.length }">
@@ -63,7 +70,6 @@ import { computed, ref } from 'vue'
 const props = defineProps({ view: { type: Object, default: null } })
 const open = ref(null)
 
-const dvSubjects = { GOV_UNIT: '市本级单位', GOVERNMENT_UNIT: '市本级单位', COLLECTIVE: '集体企业', ZHONGGUAN: '众冠公司' }
 const dvPaths = {
   PLATFORM_REQUIRED: '应上平台',
   OFF_PLATFORM_AGREEMENT: '协议路径',
@@ -72,12 +78,17 @@ const dvPaths = {
   SINGLE_BID_AGREEMENT: '单一报价协议',
   UNKNOWN: '无法判定'
 }
+const dvRoles = { LESSOR: '出租方', LESSEE: '承租方', THIRD: '第三方' }
 
-const subjectLabel = computed(() => dvSubjects[props.view?.subject] || props.view?.subject || '—')
+const policyRows = computed(() => props.view?.policies || [])
 const pathLabel = computed(() => dvPaths[props.view?.path] || props.view?.path || '—')
 const hitRules = computed(() => (props.view?.points || [])
   .flatMap(p => p.rules || []).filter(r => r.hit))
 const openPoint = computed(() => (props.view?.points || []).find(p => p.code === open.value))
+
+function roleLabel(role) {
+  return dvRoles[role] || role || '当事人'
+}
 
 function icon(status) {
   return { HIT: '●', PASS: '✓', UNDETERMINED: '？', NO_RULE: '○', NOT_APPLICABLE: '—' }[status] || '·'
@@ -102,6 +113,9 @@ function reasonLabel(reason) {
 .dv { margin-top: 10px; border-top: 1px solid #eef1f6; padding-top: 8px; }
 .dv-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #5d6f88; margin-bottom: 8px; }
 .dv-meta b { color: #3d4d63; }
+.dv-policies { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.dv-policy:not(:first-child)::before { content: '、'; color: #8b97a8; margin-right: 6px; }
+.dv-evidence { font-size: 12px; color: #1e4e8c; background: #eef4fb; border-radius: 4px; padding: 1px 6px; margin-left: 4px; }
 .dv-hits { background: #fdf6f5; border: 1px solid #f0d9d5; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .dv-hits-h { font-size: 12.5px; font-weight: 700; color: #b4321f; margin-bottom: 4px; }
 .dv-hits-h.none { color: #1E9E6A; }

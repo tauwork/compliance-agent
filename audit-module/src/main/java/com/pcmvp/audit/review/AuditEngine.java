@@ -1,6 +1,7 @@
 package com.pcmvp.audit.review;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pcmvp.policy.structure.semantic.InstitutionScopeResolver;
 import com.pcmvp.policy.structure.semantic.LeaseRuleScope;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.model.RuleHit;
@@ -62,7 +63,10 @@ public class AuditEngine {
         List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
         String result = verdict(rules.isEmpty(), hits, gaps);
         String hitsJson = composer.render(hits, fact, scope, gaps, coverage);
-        return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage, decision.policyIds());
+        List<Map<String, Object>> institutionHits = decision.institutionHits() == null ? List.of()
+                : decision.institutionHits().stream().map(InstitutionScopeResolver.Hit::toMap).toList();
+        return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage,
+                decision.policyIds(), institutionHits);
     }
 
     private ReviewScope resolve(String businessScenario) {

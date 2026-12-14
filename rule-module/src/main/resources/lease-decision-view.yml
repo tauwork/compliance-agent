@@ -4,12 +4,6 @@
 # 目录适用的业务场景（规则 scenario 字段）
 scenario: lease
 
-# 主体显示分组：subject_type 取值 → 组名，不含政策
-subjectGroups:
-  GOV_UNIT:   { match: [GOV_UNIT, INST_PUBLIC] }
-  COLLECTIVE: { match: [COLLECTIVE_ENTERPRISE, COOP_COMPANY] }
-  ZHONGGUAN:  { match: [ZHONGGUAN] }
-
 # 归点时可选择的判定角色词汇（前端下拉）
 roles:
   - { code: THRESHOLD,   name: 平台门槛 }
@@ -40,6 +34,9 @@ points:
   - { code: COMPANY_SYSTEM,   name: 租赁制度审议报备 }
 
 # 路径推导：只认规则角色与事实字段，不做 DSL 重算，按声明顺序匹配，全不匹配则 UNKNOWN
+# 字段维度定案（2026-12-14，勿翻案）：区集体资产综合监管系统是登记/备案载体、不是交易平台，
+# 其登记立项的合规协议出租 platform_type 仍=NONE；DISTRICT_SYSTEM 属字段域从未产出过的
+# 幽灵取值，待清理——依据见 docs/资产租赁规则拆解与判定-设计稿.md §5.1。
 paths:
   PLATFORM_REQUIRED:      { roleHit: THRESHOLD }
   OFF_PLATFORM_AGREEMENT: { factIn: { platform_type: [NONE, THIRD_PARTY, DISTRICT_SYSTEM] } }

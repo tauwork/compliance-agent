@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -227,27 +226,6 @@ class LeaseSemanticAnalyzerTest {
         assertEquals(1.0, ratio(factMatched, factPredicted), 0.0001);
         assertEquals(1.0, ratio(factHit, factTotal), 0.0001);
         assertTrue(roleTotal >= 15);
-    }
-
-    @Test
-    void collectiveEnterpriseDoesNotGetMunicipalGovernmentPolicy() {
-        ApplicabilityCatalog catalog = new ApplicabilityCatalog("classpath:applicability-policies.yml");
-        List<Long> collective = ApplicabilityResolver.resolve(new ScopeFacts(
-                "COLLECTIVE_ENTERPRISE", "COLLECTIVE_PROPERTY", "LEASE", "南山区",
-                LocalDate.of(2026, 6, 1)), catalog.policies())
-                .stream().map(PolicyScope::policyId).toList();
-        assertEquals(List.of(17L, 20L), collective);
-        List<Long> government = ApplicabilityResolver.resolve(new ScopeFacts(
-                "GOVERNMENT_UNIT", "GOVERNMENT_PROPERTY", "LEASE", "深圳市本级",
-                LocalDate.of(2026, 6, 1)), catalog.policies())
-                .stream().map(PolicyScope::policyId).toList();
-        assertEquals(List.of(16L), government);
-        PolicyScope expired = new PolicyScope(17L, "过期", "区级", 2, "南山区",
-                List.of("南山区"), List.of("COLLECTIVE_ENTERPRISE"), List.of("COLLECTIVE_PROPERTY"),
-                List.of("LEASE"), null, LocalDate.of(2020, 1, 1));
-        assertFalse(ApplicabilityResolver.matches(new ScopeFacts(
-                "COLLECTIVE_ENTERPRISE", "COLLECTIVE_PROPERTY", "LEASE", "南山区",
-                LocalDate.of(2026, 6, 1)), expired));
     }
 
     @Test

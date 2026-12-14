@@ -119,6 +119,9 @@ public class LeaseDocumentService {
         if (!llmForm.containsKey("partiesB") || !(llmForm.get("partiesB") instanceof List<?> list) || list.isEmpty()) {
             llmForm.put("partiesB", ruleForm.get("partiesB"));
         }
+        if (!llmForm.containsKey("partiesC") || !(llmForm.get("partiesC") instanceof List<?> listC) || listC.isEmpty()) {
+            llmForm.put("partiesC", ruleForm.get("partiesC"));
+        }
         return llmForm;
     }
 
@@ -170,6 +173,15 @@ public class LeaseDocumentService {
             row.put("idNo", labelValue(cleaned, "证件号码"));
             row.put("phone", labelValue(cleaned, "联系电话"));
             form.put("partiesB", List.of(row));
+        }
+        String partyC = labelValue(cleaned, "丙方");
+        if (!partyC.isBlank()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", partyC);
+            row.put("idType", "");
+            row.put("idNo", "");
+            row.put("phone", "");
+            form.put("partiesC", List.of(row));
         }
         form.put("contractNo", labelValue(cleaned, "合同编号"));
         String located = first(cleaned, "位于\\s*([^，。\\n]{6,80})");

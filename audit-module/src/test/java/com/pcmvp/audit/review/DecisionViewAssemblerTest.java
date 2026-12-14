@@ -7,6 +7,7 @@ import com.pcmvp.rule.service.DroolsEvalService;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -15,14 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * decisionView 装配（不连库）：目录 + 固定 fact/hits，覆盖实施方案第十节场景 1-8 中
- * 装配器相关部分。hits 与 opinion 不被装配器改动（回归）。
+ * decisionView 装配（不连库）：目录 + 固定 fact/hits。主体展示已下线，
+ * 在场政策为名称列表 + 企业制度命中证据（applicableSystems / policies.evidence）。
  */
 class DecisionViewAssemblerTest {
 
     private final DecisionViewCatalog catalog = new DecisionViewCatalog("classpath:lease-decision-view.yml");
     private final DecisionViewAssembler assembler =
-            new DecisionViewAssembler(null, null, new DroolsEvalService(null, null), catalog);
+            new DecisionViewAssembler(null, null, null, new DroolsEvalService(null, null), catalog);
 
     private static Rule rule(long id, String code, String name, String severity,
                              String point, String role, String clauseRef, String dsl) {
@@ -38,12 +39,29 @@ class DecisionViewAssemblerTest {
         return r;
     }
 
+    private static Map<String, Object> hit(long policyId, String policyName, String party, String role) {
+        Map<String, Object> h = new LinkedHashMap<>();
+        h.put("policyId", policyId);
+        h.put("policyName", policyName);
+        h.put("ownerCompany", "云溪股份有限公司");
+        h.put("ownerCompanyKey", "云溪");
+        h.put("matchedParty", party);
+        h.put("matchedPartyRole", role);
+        return h;
+    }
+
     private Map<String, Object> build(Map<String, Object> fact, List<Rule> rules, List<RuleHit> hits) {
+        return build(fact, rules, hits, List.of());
+    }
+
+    private Map<String, Object> build(Map<String, Object> fact, List<Rule> rules, List<RuleHit> hits,
+                                      List<Map<String, Object>> institutionHits) {
         Map<Long, Long> policyOf = new HashMap<>();
         for (Rule r : rules) {
             policyOf.put(r.getId(), r.getId() % 2 == 0 ? 2L : 3L);
         }
-        AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(), List.of(2L, 3L));
+        AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
+                List.of(2L, 3L), institutionHits);
         return assembler.build(fact, v, hits, rules, policyOf);
     }
 
@@ -56,14 +74,13 @@ class DecisionViewAssemblerTest {
     @Test
     void scenario1CollectiveAboveThresholdOffPlatform() {
         Map<String, Object> fact = new HashMap<>();
-        fact.put("subject_type", "COLLECTIVE_ENTERPRISE");
         fact.put("platform_type", "NONE");
         Rule d21 = rule(1, "D-2-1", "区属门槛", "黄", "PATH_GATE", "THRESHOLD", "办法第十一条", null);
         Rule d31 = rule(2, "D-3-1", "集体门槛", "黄", "PATH_GATE", "THRESHOLD", "细则第二条", null);
         Rule d41 = rule(3, "D-4-1", "禁止标的", "红", "ADMISSION", null, "办法第五条", null);
         List<RuleHit> hits = List.of(new RuleHit("D-3-1", "集体门槛", "黄", 0));
         Map<String, Object> view = build(fact, List.of(d41, d21, d31), hits);
-        assertEquals("COLLECTIVE", view.get("subject"));
+        assertFalse(view.containsKey("subject"));
         assertEquals("PLATFORM_REQUIRED", view.get("path"));
         Map<String, Object> pathGate = point(view, "PATH_GATE");
         assertEquals("HIT", pathGate.get("status"));
@@ -78,10 +95,8 @@ class DecisionViewAssemblerTest {
     @Test
     void scenario2GovUnitNoSchemePublicityRule() {
         Map<String, Object> fact = new HashMap<>();
-        fact.put("subject_type", "GOV_UNIT");
         Rule d46 = rule(1, "D-4-6", "门槛上平台", "黄", "PATH_GATE", "THRESHOLD", "办法第十一条", null);
         Map<String, Object> view = build(fact, List.of(d46), List.of());
-        assertEquals("GOV_UNIT", view.get("subject"));
         assertEquals("NO_RULE", point(view, "SCHEME_PUBLICITY").get("status"));
         assertTrue(((List<?>) point(view, "SCHEME_PUBLICITY").get("rules")).isEmpty());
         List<Map<String, Object>> pathGateRules = (List<Map<String, Object>>) point(view, "PATH_GATE").get("rules");
@@ -91,7 +106,6 @@ class DecisionViewAssemblerTest {
     @Test
     void scenario3SpecialSubjectThirdPartyPlatform() {
         Map<String, Object> fact = new HashMap<>();
-        fact.put("subject_type", "GOV_UNIT");
         fact.put("platform_type", "THIRD_PARTY");
         Rule d422 = rule(1, "D-4-22", "特殊主体上平台", "黄", "PATH_GATE", "THRESHOLD", "办法第十一条", null);
         List<RuleHit> hits = List.of(new RuleHit("D-4-22", "特殊主体上平台", "黄", 0));
@@ -159,15 +173,45 @@ class DecisionViewAssemblerTest {
     }
 
     @Test
-    void scenario8UnknownSubjectAndPathKeepsPointsIntact() {
+    void scenario8UnknownPathKeepsPointsIntact() {
         Map<String, Object> fact = new HashMap<>();
-        fact.put("subject_type", "WHOEVER");
+        fact.put("platform_type", "WHOEVER");
         Rule d218 = rule(1, "D-2-18", "公告满期", "黄", "PLATFORM_NOTICE", null, "办法第十五条", null);
         Map<String, Object> view = build(fact, List.of(d218), List.of());
-        assertEquals("UNKNOWN", view.get("subject"));
         assertEquals("UNKNOWN", view.get("path"));
         // 全不匹配路径 → PLATFORM_NOTICE 无可用路径匹配 → 仍不适用（reason path）
         assertEquals("NOT_APPLICABLE", point(view, "PLATFORM_NOTICE").get("status"));
+    }
+
+    @Test
+    void applicableSystemsCarryInstitutionEvidence() {
+        Map<String, Object> fact = new HashMap<>();
+        Rule d46 = rule(1, "D-4-6", "门槛上平台", "黄", "PATH_GATE", "THRESHOLD", "办法第十一条", null);
+        List<Map<String, Object>> institutionHits =
+                List.of(hit(2L, "云溪股份有限公司物业租赁管理制度", "海城市云溪股份有限公司", "LESSOR"));
+        Map<String, Object> view = build(fact, List.of(d46), List.of(), institutionHits);
+        assertEquals(institutionHits, view.get("applicableSystems"));
+        // 在场政策为行列表，命中企业制度的条目带证据
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) view.get("policies");
+        assertEquals(List.of(2L, 3L), rows.stream().map(r -> r.get("id")).toList());
+        Map<String, Object> institutionRow = rows.stream()
+                .filter(r -> Long.valueOf(2L).equals(r.get("id"))).findFirst().orElseThrow();
+        assertEquals(1, ((List<?>) institutionRow.get("evidence")).size());
+        Map<String, Object> publicRow = rows.stream()
+                .filter(r -> Long.valueOf(3L).equals(r.get("id"))).findFirst().orElseThrow();
+        assertTrue(((List<?>) publicRow.get("evidence")).isEmpty());
+        // 单测不连库：政策名回落为 ID 占位
+        assertEquals("政策 #2", institutionRow.get("name"));
+    }
+
+    @Test
+    void factWithoutPartiesShowsNoEvidence() {
+        Map<String, Object> fact = new HashMap<>();
+        Rule d46 = rule(1, "D-4-6", "门槛上平台", "黄", "PATH_GATE", "THRESHOLD", "办法第十一条", null);
+        Map<String, Object> view = build(fact, List.of(d46), List.of());
+        assertTrue(((List<?>) view.get("applicableSystems")).isEmpty());
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) view.get("policies");
+        assertTrue(rows.stream().allMatch(r -> ((List<?>) r.get("evidence")).isEmpty()));
     }
 
     @Test

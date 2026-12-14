@@ -13,17 +13,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
- * decisionView 判定点目录：纯域词汇（18 个判定点、角色、主体分组、路径语义、点级适用条件）。
+ * decisionView 判定点目录：纯域词汇（18 个判定点、角色、路径语义、点级适用条件）。
  * 配置里不出现 policyId、不出现规则 code；新政策、新规则进入系统，视图自动适配，零配置变更。
+ * 主体展示分组已下线（subject_type 为杜撰字段）；在场政策与命中证据由装配器按库存政策装配。
  */
 @Component
 public class DecisionViewCatalog {
 
     private final String scenario;
-    private final Map<String, List<String>> subjectGroups;
     private final List<NamedCode> roles;
     private final List<NamedCode> points;
     private final Map<String, PathBean> paths;
@@ -41,14 +40,6 @@ public class DecisionViewCatalog {
                 throw new IllegalStateException("decision view catalog invalid: scenario/points required");
             }
             this.scenario = file.getScenario().trim();
-            Map<String, List<String>> groups = new LinkedHashMap<>();
-            if (file.getSubjectGroups() != null) {
-                for (Map.Entry<String, GroupBean> e : file.getSubjectGroups().entrySet()) {
-                    groups.put(e.getKey(), e.getValue() == null || e.getValue().getMatch() == null
-                            ? List.of() : List.copyOf(e.getValue().getMatch()));
-                }
-            }
-            this.subjectGroups = Map.copyOf(groups);
             this.roles = file.getRoles() == null ? List.of() : List.copyOf(file.getRoles());
             this.points = List.copyOf(file.getPoints());
             Map<String, PathBean> pathMap = new LinkedHashMap<>();
@@ -93,18 +84,6 @@ public class DecisionViewCatalog {
     /** 该业务场景的规则是否受本目录约束（发布归点校验的适用范围）。 */
     public boolean covers(String ruleScenario) {
         return scenario.equals(ruleScenario);
-    }
-
-    public Optional<String> subjectGroupOf(String subjectType) {
-        if (subjectType == null || subjectType.isBlank()) {
-            return Optional.empty();
-        }
-        for (Map.Entry<String, List<String>> e : subjectGroups.entrySet()) {
-            if (e.getValue().contains(subjectType.trim())) {
-                return Optional.of(e.getKey());
-            }
-        }
-        return Optional.empty();
     }
 
     public List<NamedCode> points() {
@@ -161,13 +140,6 @@ public class DecisionViewCatalog {
         public void setName(String name) { this.name = name; }
     }
 
-    public static class GroupBean {
-        private List<String> match = new ArrayList<>();
-
-        public List<String> getMatch() { return match; }
-        public void setMatch(List<String> match) { this.match = match; }
-    }
-
     public static class PathBean {
         private String roleHit;
         private Map<String, List<Object>> factIn;
@@ -202,7 +174,6 @@ public class DecisionViewCatalog {
 
     public static class File {
         private String scenario;
-        private Map<String, GroupBean> subjectGroups = new LinkedHashMap<>();
         private List<NamedCode> roles = new ArrayList<>();
         private List<NamedCode> points = new ArrayList<>();
         private Map<String, PathBean> paths = new LinkedHashMap<>();
@@ -210,8 +181,6 @@ public class DecisionViewCatalog {
 
         public String getScenario() { return scenario; }
         public void setScenario(String scenario) { this.scenario = scenario; }
-        public Map<String, GroupBean> getSubjectGroups() { return subjectGroups; }
-        public void setSubjectGroups(Map<String, GroupBean> subjectGroups) { this.subjectGroups = subjectGroups; }
         public List<NamedCode> getRoles() { return roles; }
         public void setRoles(List<NamedCode> roles) { this.roles = roles; }
         public List<NamedCode> getPoints() { return points; }
