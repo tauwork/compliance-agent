@@ -57,6 +57,25 @@ public class DroolsEvalService {
         // no-op：内置解释器无编译缓存
     }
 
+    /**
+     * 该规则是否为材料判定规则：dsl 任一条件 field=declaration_material。
+     * 结构性判定（不识别政策号/条款号/规则 id）。材料核对事实只存在于申报单域
+     * （declaration_material 行，经 MaterialRowWriter 派生），缺少该上下文的判定入口
+     * （如文档影子审查）应据此跳过此类规则，避免 fail-closed 全量误报。
+     */
+    public boolean isMaterialRule(Rule rule) {
+        if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) {
+            return false;
+        }
+        try {
+            List<Map<String, Object>> conds = om.readValue(rule.getDsl(),
+                    new TypeReference<List<Map<String, Object>>>() {});
+            return conds.stream().anyMatch(c -> "declaration_material".equals(String.valueOf(c.get("field"))));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** 对一批事实执行全部已发布规则（全场景，遗留兼容） */
     public List<RuleHit> eval(List<Map<String, Object>> facts) {
         return eval(facts, null);

@@ -759,8 +759,26 @@ function applyExtraction(r) {
       if (v !== null && v !== undefined && v !== '' && k in leaseForm.value) leaseForm.value[k] = v
     }
   }
+  applyMaterialRows(r)
   leaseForm.value.extractionSource = r.source || ''
   leaseForm.value.extractionNote = r.note || ''
+}
+
+// 抽取三态预填材料核对行：材料名/内容名 exact match 模板（后端已按域级中文名索引），
+// 匹配不上忽略（不预填即保持 null，提交后由 fail-closed 语义判定）。FOUND/MISSING 直接写入勾选。
+function applyMaterialRows(r) {
+  const byName = r.materialsByName || {}
+  const planByName = r.planItemsByName || {}
+  for (const row of leaseForm.value.materialRows || []) {
+    const st = byName[row.materialName]
+    if (st === 'FOUND') row.submitted = true
+    else if (st === 'MISSING') row.submitted = false
+    for (const c of row.contents || []) {
+      const cst = planByName[c.content]
+      if (cst === 'FOUND') c.present = true
+      else if (cst === 'MISSING') c.present = false
+    }
+  }
 }
 
 function resultText(result) {

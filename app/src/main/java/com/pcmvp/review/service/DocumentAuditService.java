@@ -123,7 +123,11 @@ public class DocumentAuditService {
     private Map<String, Object> one(BizDocument doc, String text, String business, ReviewScope scope,
                                     String scenarioName, List<String> coverage, Consumer<Map<String, Object>> progress) {
         List<Long> setIds = scope.usesRuleSets() ? scope.ruleSetIds() : null;
-        List<Rule> selected = rules.selectRules(business, setIds);
+        // 文档影子审查没有申报材料核对行上下文（declaration_material 行只在申报单域存在），
+        // 材料判定规则在此不适用，跳过以免 fail-closed 全量误报；其 material:* 派生键也不进抽取字段清单。
+        List<Rule> selected = rules.selectRules(business, setIds).stream()
+                .filter(r -> !rules.isMaterialRule(r))
+                .toList();
         Set<String> fields = new LinkedHashSet<>();
         for (Rule rule : selected) {
             fields.addAll(rules.missingFields(rule, Map.of()));

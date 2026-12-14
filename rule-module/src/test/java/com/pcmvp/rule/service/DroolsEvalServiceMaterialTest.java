@@ -1,5 +1,6 @@
 package com.pcmvp.rule.service;
 
+import com.pcmvp.rule.domain.Rule;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -71,5 +72,30 @@ class DroolsEvalServiceMaterialTest {
         assertFalse(service.match(conditional,
                 Map.of("lease_method", "NON_PUBLIC", "material:出租物业租金评估报告", true)));
         assertTrue(service.match(conditional, Map.of("lease_method", "NON_PUBLIC")));
+    }
+
+    @Test
+    void isMaterialRuleDetectsDeclarationMaterialCondition() {
+        var material = new Rule();
+        material.setDsl("[{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"出租方案\"}]");
+        assertTrue(service.isMaterialRule(material));
+        var mixed = new Rule();
+        mixed.setDsl("[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"},"
+                + "{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"出租方案\",\"content\":\"产权情况\"}]");
+        assertTrue(service.isMaterialRule(mixed));
+    }
+
+    @Test
+    void isMaterialRuleFalseForPlainRulesAndBadDsl() {
+        var plain = new Rule();
+        plain.setDsl("[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"PUBLIC\"}]");
+        assertFalse(service.isMaterialRule(plain));
+        var bad = new Rule();
+        bad.setDsl("not-json");
+        assertFalse(service.isMaterialRule(bad));
+        var blank = new Rule();
+        blank.setDsl(null);
+        assertFalse(service.isMaterialRule(blank));
+        assertFalse(service.isMaterialRule(null));
     }
 }

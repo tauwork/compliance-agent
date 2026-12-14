@@ -62,14 +62,14 @@ public class AttachmentExtractionService {
         CONTRACT_TERMS.put("law", "合同的法律适用");
 
         MATERIALS.put("material_plan", "出租方案");
-        MATERIALS.put("material_form", "行政事业单位政府物业出租申报审批表");
+        MATERIALS.put("material_form", "申报审批表");
         MATERIALS.put("material_base_proof", "公开招租底价依据 / 非公开评估报告备案");
         MATERIALS.put("material_ownership", "房屋所有权证、土地使用权证或权属承诺函");
         MATERIALS.put("material_coowner", "共有人同意证明、意向承租方主体证明、意向协议");
         MATERIALS.put("material_office_affairs", "事业单位办公用房出租的机关事务管理部门意见");
         MATERIALS.put("material_qualification", "承租资格条件说明及法制机构意见");
 
-        PLAN_ITEMS.put("location", "拟出租物业的地理位置");
+        PLAN_ITEMS.put("location", "拟出租物业地理位置");
         PLAN_ITEMS.put("ownership", "产权情况");
         PLAN_ITEMS.put("status", "实物现状");
         PLAN_ITEMS.put("reason", "出租理由");
@@ -231,7 +231,9 @@ public class AttachmentExtractionService {
                     if (value != null) facts.put(e.getKey(), value);
                 });
             }
-            String note = root.path("note").asText("");            return new Result(facts, terms, materials, planItems, evidence, "LLM",
+            String note = root.path("note").asText("");
+            applyTermSummary(facts, terms);
+            return new Result(facts, terms, materials, planItems, evidence, "LLM",
                     note.isBlank() ? null : note, List.of());
         } catch (Exception e) {
             log.warn("attachment extract via LLM failed: {}", e.getMessage());
@@ -269,7 +271,29 @@ public class AttachmentExtractionService {
         if (text.contains("非公开")) facts.put("lease_method", "NON_PUBLIC");
         else if (text.contains("公开招租") || text.contains("公开竞价")) facts.put("lease_method", "PUBLIC");
         if (text.contains("机关事务")) facts.put("internal_decision_done", "DONE");
+        applyTermSummary(facts, terms);
         return new Result(facts, terms, materials, planItems, evidence, "RULE", null, List.of());
+    }
+
+    /**
+     * 合同必备条款完整性汇总（供前端「合同缺少必备条款」告警）。
+     * 只产出 contract_terms_complete/missing 两个汇总键；逐条 contract_term_* 布尔随
+     * declaration_material 原语落地已退役（V56），若未来规则引用由解释器 fail-closed 暴露。
+     */
+    private void applyTermSummary(Map<String, Object> facts, Map<String, String> terms) {
+        List<String> missing = new ArrayList<>();
+        boolean anyUnknown = false;
+        for (Map.Entry<String, String> e : terms.entrySet()) {
+            String status = e.getValue();
+            if ("MISSING".equals(status)) missing.add(CONTRACT_TERMS.get(e.getKey()));
+            if ("UNKNOWN".equals(status)) anyUnknown = true;
+        }
+        if (!missing.isEmpty()) {
+            facts.put("contract_terms_complete", false);
+            facts.put("contract_terms_missing", String.join("、", missing));
+        } else if (!anyUnknown) {
+            facts.put("contract_terms_complete", true);
+        }
     }
 
     private String prompt(String text) {

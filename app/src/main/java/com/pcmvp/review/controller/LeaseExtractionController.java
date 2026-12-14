@@ -52,6 +52,9 @@ public class LeaseExtractionController {
         out.put("contractTerms", result.contractTerms());
         out.put("materials", result.materials());
         out.put("planItems", result.planItems());
+        // 按材料名/内容名（域级中文名，与材料核对模板逐字同源）索引的三态，供前端 exact-match 预填材料核对行。
+        out.put("materialsByName", byDisplayName(result.materials(), AttachmentExtractionService.MATERIALS));
+        out.put("planItemsByName", byDisplayName(result.planItems(), AttachmentExtractionService.PLAN_ITEMS));
         out.put("evidence", result.evidence());
         out.put("contractTermsComplete", result.facts().get("contract_terms_complete"));
         out.put("contractTermsMissing", result.facts().getOrDefault("contract_terms_missing", ""));
@@ -59,6 +62,15 @@ public class LeaseExtractionController {
         out.put("note", result.note());
         // 附件的可读文本：提交预审时原样带回，供内容核查规则阅读文件。
         out.put("documents", result.documents());
+        return out;
+    }
+
+    private static Map<String, String> byDisplayName(Map<String, String> statuses, Map<String, String> displayNames) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : statuses.entrySet()) {
+            String name = displayNames.get(e.getKey());
+            if (name != null) out.put(name, e.getValue());
+        }
         return out;
     }
 
