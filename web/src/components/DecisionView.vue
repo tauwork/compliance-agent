@@ -17,12 +17,21 @@
         命中规则 · {{ hitRules.length }} 条
       </div>
       <div v-for="r in hitRules" :key="r.code" class="dv-rule">
-        <div class="dv-rule-h">
+        <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
           <el-tag :type="sevTag(r.severity)" size="small">{{ r.severity }}</el-tag>
           <b>{{ r.code }}</b>
           <span>{{ r.name }}</span>
           <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
           <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
+          <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
+        </div>
+        <div v-if="hitOpen === r.code && (r.evidence || []).length" class="dv-ev">
+          <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
+          <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
+            <span class="dv-ev-check">✓</span>
+            <span>{{ e.label }}：{{ e.actual }}</span>
+            <span class="dv-ev-req">要求 {{ e.opLabel }} {{ e.expected }}</span>
+          </div>
         </div>
       </div>
       <div v-if="!hitRules.length" class="dv-none">本单没有命中规则</div>
@@ -48,7 +57,7 @@
         {{ openPoint.status === 'NO_RULE' ? '这一关下没有在场政策的规则，如实呈现。' : '这一关不适用于本次申报。' }}
       </div>
       <div v-for="r in openPoint.rules" :key="r.code" class="dv-rule">
-        <div class="dv-rule-h">
+        <div class="dv-rule-h" :class="{ clickable: r.hit && (r.evidence || []).length }" @click="r.hit && toggleHit(r.code)">
           <el-tag :type="sevTag(r.severity)" size="small">{{ r.severity }}</el-tag>
           <b>{{ r.code }}</b>
           <span>{{ r.name }}</span>
@@ -57,6 +66,15 @@
           <span class="dv-verdict" :class="{ hit: r.hit, miss: !r.hit && (r.missing || []).length }">
             {{ r.hit ? '命中' : (r.missing || []).length ? '缺字段' : '未命中' }}
           </span>
+          <span v-if="r.hit && (r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
+        </div>
+        <div v-if="hitOpen === r.code && r.hit && (r.evidence || []).length" class="dv-ev">
+          <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
+          <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
+            <span class="dv-ev-check">✓</span>
+            <span>{{ e.label }}：{{ e.actual }}</span>
+            <span class="dv-ev-req">要求 {{ e.opLabel }} {{ e.expected }}</span>
+          </div>
         </div>
         <div v-if="(r.missing || []).length" class="dv-missing">缺字段：{{ r.missing.join('、') }}</div>
       </div>
@@ -69,6 +87,11 @@ import { computed, ref } from 'vue'
 
 const props = defineProps({ view: { type: Object, default: null } })
 const open = ref(null)
+const hitOpen = ref(null)
+
+function toggleHit(code) {
+  hitOpen.value = hitOpen.value === code ? null : code
+}
 
 const dvPaths = {
   PLATFORM_REQUIRED: '应上平台',
@@ -140,5 +163,12 @@ function reasonLabel(reason) {
 .dv-verdict.hit { color: #c0392b; font-weight: 700; }
 .dv-verdict.miss { color: #b7791f; }
 .dv-missing { margin-top: 2px; font-size: 12px; color: #5d6f88; }
+.dv-rule-h.clickable { cursor: pointer; }
+.dv-arrow { font-size: 11px; color: #b4321f; }
+.dv-ev { margin-top: 4px; background: #fff; border: 1px solid #f0d9d5; border-radius: 6px; padding: 6px 10px; }
+.dv-ev-h { font-size: 12px; color: #8a94a6; margin-bottom: 3px; }
+.dv-ev-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; padding: 1px 0; }
+.dv-ev-check { color: #1E9E6A; font-weight: 700; }
+.dv-ev-req { margin-left: auto; font-size: 12px; color: #5d6f88; }
 .hint { font-size: 12px; color: #8b97a8; }
 </style>

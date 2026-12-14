@@ -22,8 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DecisionViewAssemblerTest {
 
     private final DecisionViewCatalog catalog = new DecisionViewCatalog("classpath:lease-decision-view.yml");
+    private final DroolsEvalService eval = new DroolsEvalService(null, null);
     private final DecisionViewAssembler assembler =
-            new DecisionViewAssembler(null, null, null, new DroolsEvalService(null, null), catalog);
+            new DecisionViewAssembler(null, null, null, eval, catalog, new RuleHitEvidence(eval));
 
     private static Rule rule(long id, String code, String name, String severity,
                              String point, String role, String clauseRef, String dsl) {
@@ -224,5 +225,39 @@ class DecisionViewAssemblerTest {
         assertEquals(1, hits.size());
         assertEquals("D-3-1", hits.get(0).getCode());
         assertEquals("黄", hits.get(0).getSeverity());
+    }
+
+    @Test
+    void hitRuleCarriesEvidenceWhileOthersDoNot() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("lease_method", "NON_PUBLIC");
+        fact.put("lease_area_sqm", 4500);
+        Rule hitRule = rule(1, "D-2-1", "大面积非公开", "黄", "PATH_GATE", "THRESHOLD", "细则第五条",
+                "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000},"
+                        + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]");
+        Rule notHitRule = rule(2, "D-2-3", "底价未公开", "黄", "PATH_GATE", null, "细则第五条",
+                "[{\"field\":\"monthly_rent\",\"op\":\"gte\",\"value\":50}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-2-1", "大面积非公开", "黄", 0));
+        Map<String, Object> view = build(fact, List.of(hitRule, notHitRule), hits);
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) point(view, "PATH_GATE").get("rules");
+        Map<String, Object> hitRow = rows.stream().filter(r -> "D-2-1".equals(r.get("code"))).findFirst().orElseThrow();
+        List<Map<String, Object>> evidence = (List<Map<String, Object>>) hitRow.get("evidence");
+        assertEquals(2, evidence.size());
+        assertEquals("面积（㎡）", evidence.get(0).get("label"));
+        assertEquals("大于等于", evidence.get(0).get("opLabel"));
+        assertEquals("3000", evidence.get(0).get("expected"));
+        assertEquals("4500", evidence.get(0).get("actual"));
+        assertEquals(Boolean.TRUE, evidence.get(0).get("pass"));
+        assertEquals("招租方式", evidence.get(1).get("label"));
+        assertEquals("NON_PUBLIC（非公开）", evidence.get(1).get("expected"));
+        assertEquals("NON_PUBLIC（非公开）", evidence.get(1).get("actual"));
+        // 未命中行不带 evidence
+        Map<String, Object> notHitRow = rows.stream().filter(r -> "D-2-3".equals(r.get("code"))).findFirst().orElseThrow();
+        assertFalse(notHitRow.containsKey("evidence"));
+        // 事实缺值：未命中行也不产生 evidence 键
+        Map<String, Object> emptyView = build(new HashMap<>(), List.of(hitRule), List.of());
+        Map<String, Object> emptyRow = (Map<String, Object>) ((List<Map<String, Object>>)
+                point(emptyView, "PATH_GATE").get("rules")).get(0);
+        assertFalse(emptyRow.containsKey("evidence"));
     }
 }

@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -129,6 +130,63 @@ public class DroolsEvalService {
         log.debug("rule eval completed scenario={} facts={} rules={} hits={} cost={}ms",
                 scenario, facts.size(), rules.size(), hits.size(), System.currentTimeMillis() - start);
         return hits;
+    }
+
+    /**
+     * 逐条件对照（decisionView 命中明细用）：DSL 解析与 evalRules 同源（含生效版本选择），
+     * pass 复用 matchOne 同一比较语义，展示结论与命中结论不可能漂移。
+     * 输出结构化行 {field, op, value, actual, pass}；lt_field 另带 actualOther（另一字段当时取值）；
+     * submitted/stated 的 actual 取派生键 material:<名> / material_content:<名>:<内容> 的核对结果。
+     * 文案翻译由展示层（audit-module RuleHitEvidence）负责，本方法不做任何中文映射。
+     */
+    public List<Map<String, Object>> explain(Rule rule, Map<String, Object> fact) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank() || fact == null) {
+            return out;
+        }
+        List<Map<String, Object>> conds;
+        try {
+            String dsl = RuleVersionSelector.effectiveDsl(rule.getDsl(),
+                    loadVersions(List.of(rule)).getOrDefault(rule.getId(), List.of()), LocalDateTime.now());
+            conds = om.readValue(dsl, new TypeReference<List<Map<String, Object>>>() {});
+        } catch (Exception e) {
+            log.warn("rule explain dsl parse failed code={}", rule.getCode(), e);
+            return out;
+        }
+        for (Map<String, Object> c : conds) {
+            String field = String.valueOf(c.get("field"));
+            String op = String.valueOf(c.get("op"));
+            Object value = c.get("value");
+            boolean pass;
+            Object actual;
+            if ("submitted".equals(op) || "stated".equals(op)) {
+                String name = value == null ? "" : String.valueOf(value).trim();
+                if ("submitted".equals(op)) {
+                    actual = fact.get("material:" + name);
+                } else {
+                    String content = c.get("content") == null ? "" : String.valueOf(c.get("content")).trim();
+                    actual = fact.get("material_content:" + name + ":" + content);
+                }
+                pass = matchMaterial(c, fact, op, value);
+            } else {
+                actual = fact.get(field);
+                pass = matchOne(c, fact);
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("field", field);
+            row.put("op", op);
+            row.put("value", value);
+            if ("stated".equals(op)) {
+                row.put("content", c.get("content") == null ? "" : String.valueOf(c.get("content")).trim());
+            }
+            row.put("actual", actual);
+            if ("lt_field".equals(op) && value != null) {
+                row.put("actualOther", fact.get(String.valueOf(value)));
+            }
+            row.put("pass", pass);
+            out.add(row);
+        }
+        return out;
     }
 
     private Map<Long, List<RuleVersion>> loadVersions(List<Rule> rules) {

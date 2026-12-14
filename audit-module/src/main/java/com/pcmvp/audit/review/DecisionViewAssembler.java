@@ -35,15 +35,18 @@ public class DecisionViewAssembler {
     private final PolicyMapper policyMapper;
     private final DroolsEvalService eval;
     private final DecisionViewCatalog catalog;
+    private final RuleHitEvidence evidence;
     private final ObjectMapper om = new ObjectMapper();
 
     public DecisionViewAssembler(RuleMapper ruleMapper, RuleSourceMapper sourceMapper,
-                                 PolicyMapper policyMapper, DroolsEvalService eval, DecisionViewCatalog catalog) {
+                                 PolicyMapper policyMapper, DroolsEvalService eval, DecisionViewCatalog catalog,
+                                 RuleHitEvidence evidence) {
         this.ruleMapper = ruleMapper;
         this.sourceMapper = sourceMapper;
         this.policyMapper = policyMapper;
         this.eval = eval;
         this.catalog = catalog;
+        this.evidence = evidence;
     }
 
     /** 启动校验：已发布且启用的目录场景规则必须已归点，否则启动失败并列出 code。 */
@@ -133,6 +136,12 @@ public class DecisionViewAssembler {
                 List<String> missing = hit ? List.of() : eval.missingFields(r, fact);
                 item.put("hit", hit);
                 item.put("missing", missing);
+                if (hit) {
+                    List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
+                    if (!ev.isEmpty()) {
+                        item.put("evidence", ev);
+                    }
+                }
                 anyHit |= hit;
                 anyMissing |= !missing.isEmpty();
                 ruleRows.add(item);

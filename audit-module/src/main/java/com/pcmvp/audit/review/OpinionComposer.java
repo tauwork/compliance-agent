@@ -96,7 +96,8 @@ public class OpinionComposer {
             Map.entry("nonpublic_tenant_proof", "非公开-承租方主体证明"),
             Map.entry("nonpublic_intent_agreement", "非公开-意向协议"));
 
-    private static final Map<String, String> OP_LABEL = Map.of(
+    /** 算子中文文案；decisionView 命中明细（RuleHitEvidence）与本类共用同一口径。 */
+    public static final Map<String, String> OP_LABEL = Map.of(
             "eq", "等于",
             "neq", "不等于",
             "gt", "大于",
@@ -267,11 +268,13 @@ public class OpinionComposer {
         return label(field);
     }
 
-    private static String label(String field) {
+    /** 字段中文名；命中明细与本类共用同一口径。 */
+    public static String label(String field) {
         return FIELD_LABEL.getOrDefault(field, field);
     }
 
-    private static String show(String field, Object value) {
+    /** 取值展示（布尔是/否、空值未填）；命中明细与本类共用同一口径。 */
+    public static String show(String field, Object value) {
         if (value == null || "".equals(value)) return "未填";
         if (value instanceof Boolean b) {
             if ("exemption".equals(field)) return b ? "符合豁免" : "无";
