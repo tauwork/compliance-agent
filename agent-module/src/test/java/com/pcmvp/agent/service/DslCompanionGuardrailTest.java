@@ -62,6 +62,34 @@ class DslCompanionGuardrailTest {
         assertNull(reject(clause, "租期超过5年", dsl), "条款没声明特殊情况要求，不得拦截");
     }
 
+    /** 面积分档条款：原文声明了用途类别（接地词「用途」）。 */
+    private static final String AREA_TIER_CLAUSE = "集体企业财产对外招租符合以下标准之一的，原则上应当通过公共资源交易平台公开招租："
+            + "（一）商业金融信息类、住宅类用途的财产，单宗或者一次性招租面积在3000平方米以上的；"
+            + "（二）工业交通仓储类、其他类用途的财产，单宗或者一次性招租面积在5000平方米以上的。";
+
+    @Test
+    void areaTierRuleWithoutUseConditionRejected() throws Exception {
+        String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]";
+        assertEquals("按用途类别分档的面积规则需要 property_use 条件，不同用途类别的财产会互相误报",
+                reject(AREA_TIER_CLAUSE, "大面积财产未公开招租", dsl));
+    }
+
+    @Test
+    void areaTierRuleWithUseConditionPasses() throws Exception {
+        String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000},"
+                + "{\"field\":\"property_use\",\"op\":\"in\",\"value\":[\"COMMERCIAL\",\"RESIDENTIAL\"]}]";
+        assertNull(reject(AREA_TIER_CLAUSE, "商业住宅类用途大面积财产未公开招租", dsl),
+                "已带用途条件，放行");
+    }
+
+    @Test
+    void clauseWithoutUseTierPasses() throws Exception {
+        String clause = "单宗或者一次性招租的财产，月租金底价拟在50万元以上的，应当通过公共资源交易平台公开招租。";
+        String dsl = "[{\"field\":\"monthly_rent\",\"op\":\"gte\",\"value\":50}]";
+        assertNull(reject(clause, "月租金底价50万元以上财产未公开招租", dsl),
+                "条款没按用途类别分档，不得拦截");
+    }
+
     private String reject(String clauseText, String ruleName, String dsl) throws Exception {
         Clause clause = new Clause();
         clause.setContent(clauseText);

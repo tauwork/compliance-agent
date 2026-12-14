@@ -75,7 +75,7 @@ class FieldGuideSnapshotTest {
             - property_status：字符串，NORMAL/SEIZED/DANGEROUS/DISPUTE/COOWNER_REFUSED/OFFICE
             - funding_source：字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER
             - coowner_consent：布尔，共有人是否同意
-            - property_use：字符串，OFFICE/COMMERCIAL/RESIDENTIAL/OTHER
+            - property_use：字符串，物业用途：OFFICE(办公)/COMMERCIAL(商业)/RESIDENTIAL(住宅)/OTHER(工业、仓储、物流等)；条款按用途类别对面积等阈值分档时，每档规则必须同时加 property_use 条件——列举档用 in 列出该档类别，其余档用 not_in 排除已列举类别，否则不同用途类别的单据会互相误报
             - platform_type：字符串，SZ_PUBLIC/THIRD_PARTY/NONE
             - bid_base_type：字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)
             - appraisal_filing_no：字符串，评估报告备案号

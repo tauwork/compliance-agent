@@ -222,6 +222,10 @@ public class DroolsEvalService {
                 if (!(value instanceof List<?> vals)) yield true;
                 yield vals.stream().anyMatch(x -> eq(v, x));
             }
+            case "not_in" -> {
+                if (!(value instanceof List<?> vals)) yield true;
+                yield vals.stream().noneMatch(x -> eq(v, x));
+            }
             default -> throw new IllegalArgumentException("不支持的算子: " + op);
         };
     }

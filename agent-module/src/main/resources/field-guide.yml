@@ -17,6 +17,8 @@
 # thresholdGuard：参与"阈值为 0/负数恒真"护栏的数值字段（派生自旧 isNumericField 精确集合）。
 # 字段维度定案（2026-12-14，勿翻案）：lease_method 承载「是否经公共资源交易平台公开招租」
 # （程序公开性与平台进场合一）；platform_type 为过渡字段拟退役，新拆解规则不得引用；
+# 面积分档规则的用途档位：列举档用 in、其余档用 not_in 排除已列举类别（not_in 由判定引擎支持），
+# OTHER 只做展示语义、不进档位判断；property_use 事实侧只产 OFFICE/COMMERCIAL/RESIDENTIAL。
 # 依据与挂账清单见 docs/资产租赁规则拆解与判定-设计稿.md §5「字段维度定案」。
 # =============================================================================
 common:
@@ -89,7 +91,7 @@ domains:
       - name: coowner_consent
         guide: "布尔，共有人是否同意"
       - name: property_use
-        guide: "字符串，OFFICE/COMMERCIAL/RESIDENTIAL/OTHER"
+        guide: "字符串，物业用途：OFFICE(办公)/COMMERCIAL(商业)/RESIDENTIAL(住宅)/OTHER(工业、仓储、物流等)；条款按用途类别对面积等阈值分档时，每档规则必须同时加 property_use 条件——列举档用 in 列出该档类别，其余档用 not_in 排除已列举类别，否则不同用途类别的单据会互相误报"
       - name: platform_type
         guide: "字符串，SZ_PUBLIC/THIRD_PARTY/NONE"
       - name: bid_base_type

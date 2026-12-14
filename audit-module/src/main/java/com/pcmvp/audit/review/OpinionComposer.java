@@ -104,6 +104,7 @@ public class OpinionComposer {
             "lt", "小于",
             "lte", "小于等于",
             "in", "属于",
+            "not_in", "不属于",
             "lt_field", "低于");
 
     private final RuleMapper rules;
