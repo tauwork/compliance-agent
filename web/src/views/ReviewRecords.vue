@@ -9,7 +9,7 @@
       <el-radio-button value="manual">手工登记</el-radio-button>
     </el-radio-group>
     <el-card shadow="never">
-      <el-table :data="rows" stripe>
+      <el-table :data="rows" stripe @row-click="openRecord" :row-class-name="() => 'clickable'">
         <el-table-column prop="id" label="记录 ID" width="90" />
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
@@ -29,20 +29,44 @@
         </el-table-column>
       </el-table>
     </el-card>
+    <el-dialog v-model="dvVisible" :title="dvTitle" width="860px" top="6vh">
+      <div v-if="dvLoading" class="pdesc">读取判定视图…</div>
+      <DecisionView v-else-if="dvView" :view="dvView" />
+      <div v-else class="pdesc">这条记录没有存档判定视图（视图上线前的旧记录，或该场景不产生判定视图）。</div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { getReviewRecords } from '../api'
+import { getReviewRecords, getRecordDecisionView } from '../api'
+import DecisionView from '../components/DecisionView.vue'
 
 const type = ref('all')
 const rows = ref([])
+const dvVisible = ref(false)
+const dvLoading = ref(false)
+const dvView = ref(null)
+const dvTitle = ref('判定视图')
 
 onMounted(load)
 
 async function load() {
   rows.value = await getReviewRecords(type.value)
+}
+
+async function openRecord(row) {
+  dvTitle.value = `判定视图 · ${row.documentName || row.externalNo || '记录 ' + row.id}`
+  dvVisible.value = true
+  dvView.value = null
+  dvLoading.value = true
+  try {
+    dvView.value = await getRecordDecisionView(row.id)
+  } catch (e) {
+    dvView.value = null
+  } finally {
+    dvLoading.value = false
+  }
 }
 function formatTime(v) {
   if (!v) return ''
@@ -76,3 +100,7 @@ function briefSummary(text) {
   return raw.length > 120 ? raw.slice(0, 120) + '…' : raw
 }
 </script>
+
+<style scoped>
+:deep(.clickable) { cursor: pointer; }
+</style>

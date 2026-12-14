@@ -3,6 +3,7 @@ package com.pcmvp.review.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.audit.review.DocumentReviewSink;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.pcmvp.review.domain.BizDocument;
 import com.pcmvp.review.domain.BizDocumentFile;
 import com.pcmvp.review.domain.BizDocumentVersion;
@@ -333,7 +334,7 @@ public class DocumentReviewService implements DocumentReviewSink {
     @Override
     @Transactional
     public void record(String reviewType, String externalNo, String name, String scenario,
-                       String reviewText, String result, String summary, String sourceRef) {
+                       String reviewText, String result, String summary, String sourceRef, String decisionViewJson) {
         if (externalNo == null || externalNo.isBlank() || sourceRef == null || sourceRef.isBlank()) {
             return;
         }
@@ -362,6 +363,7 @@ public class DocumentReviewService implements DocumentReviewSink {
         row.setResult(result);
         row.setSummary(blankToNull(summary));
         row.setSourceRef(sourceRef);
+        row.setDecisionView(blankToNull(decisionViewJson));
         row.setCreatedAt(LocalDateTime.now());
         records.insert(row);
     }
@@ -372,6 +374,19 @@ public class DocumentReviewService implements DocumentReviewSink {
             throw new IllegalArgumentException("单据不存在");
         }
         return doc;
+    }
+
+    /** 审核记录存档的判定视图；没有存档（旧记录或非租赁场景）返回 null。 */
+    public Map<String, Object> decisionViewOf(long recordId) {
+        ReviewRecord row = records.selectById(recordId);
+        if (row == null || row.getDecisionView() == null || row.getDecisionView().isBlank()) {
+            return null;
+        }
+        try {
+            return om.readValue(row.getDecisionView(), new TypeReference<Map<String, Object>>() { });
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private Map<String, Object> brief(BizDocument doc, Map<Long, String> libraryNames) {

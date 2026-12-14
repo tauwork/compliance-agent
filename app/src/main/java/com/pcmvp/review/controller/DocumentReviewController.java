@@ -244,6 +244,12 @@ public class DocumentReviewController {
         return reviews.listRecords(type);
     }
 
+    /** 审核记录存档的判定视图，点击记录行回看命中全貌；无存档返回 null。 */
+    @GetMapping("/records/{recordId}/decision-view")
+    public Object recordDecisionView(@PathVariable long recordId) {
+        return reviews.decisionViewOf(recordId);
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException ex) {
         return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));

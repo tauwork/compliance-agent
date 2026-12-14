@@ -164,10 +164,20 @@ public class DocumentAuditService {
                 : scenarioName + "：" + label(result);
         tellStep(progress, "judge", "对照已发布规则判定", "done", label(result));
         tellStep(progress, "save", "写入审核记录", "run", null);
-        Map<String, Object> saved = save(doc, scenarioName, summary, result, hits, verdict.coverage(),
-                formIncluded || attachmentIncluded);
+        Map<String, Object> dv = null;
+        String dvJson = null;
         if (lease) {
-            saved.put("decisionView", decisionView.assemble(fact, verdict, verdict.hits()));
+            dv = decisionView.assemble(fact, verdict, verdict.hits());
+            try {
+                dvJson = om.writeValueAsString(dv);
+            } catch (Exception e) {
+                dvJson = null;
+            }
+        }
+        Map<String, Object> saved = save(doc, scenarioName, summary, result, hits, verdict.coverage(),
+                formIncluded || attachmentIncluded, dvJson);
+        if (dv != null) {
+            saved.put("decisionView", dv);
         }
         tellStep(progress, "save", "写入审核记录", "done", "已写入审核记录");
         return saved;
@@ -233,17 +243,19 @@ public class DocumentAuditService {
 
     private Map<String, Object> save(BizDocument doc, String scenarioName, String summary, String result,
                                      List<Map<String, Object>> hits, List<String> coverage) {
-        return save(doc, scenarioName, summary, result, hits, coverage, false);
+        return save(doc, scenarioName, summary, result, hits, coverage, false, null);
     }
 
     private Map<String, Object> save(BizDocument doc, String scenarioName, String summary, String result,
-                                     List<Map<String, Object>> hits, List<String> coverage, boolean filesIncluded) {
+                                     List<Map<String, Object>> hits, List<String> coverage, boolean filesIncluded,
+                                     String decisionViewJson) {
         ReviewRecord row = new ReviewRecord();
         row.setDocumentId(doc.getId());
         row.setReviewType("document");
         row.setResult(result);
         row.setSummary(trim(summary + detail(hits, coverage), 1000));
         row.setSourceRef("document:" + doc.getId() + ":" + System.nanoTime());
+        row.setDecisionView(decisionViewJson);
         row.setCreatedAt(LocalDateTime.now());
         records.insert(row);
         Map<String, Object> view = new LinkedHashMap<>();

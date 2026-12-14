@@ -29,6 +29,8 @@ public class ReviewRecord {
 
     private String sourceRef;
 
+    private String decisionView;
+
     private LocalDateTime createdAt;
 
     @TableField(exist = false)

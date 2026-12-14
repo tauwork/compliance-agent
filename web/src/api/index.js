@@ -280,3 +280,4 @@ function parseAuditEvent(chunk) {
   }
 }
 export const getReviewRecords = (type) => http.get('/review/records', { params: { type } }).then(r => r.data)
+export const getRecordDecisionView = (recordId) => http.get(`/review/records/${recordId}/decision-view`).then(r => r.data)

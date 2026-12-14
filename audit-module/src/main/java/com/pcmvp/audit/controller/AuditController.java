@@ -203,7 +203,7 @@ public class AuditController {
             String declNo = declNoOf(decl);
             if (declNo == null) return;
             sink.record("precheck", declNo, name, scenario, reviewText, op.getResult(),
-                    summarize(out.get("hits")), "precheck:" + scenario + ":" + op.getId());
+                    summarize(out.get("hits")), "precheck:" + scenario + ":" + op.getId(), decisionViewJson(out.get("decisionView")));
         } catch (RuntimeException ex) {
             log.warn("预审写入审核记录失败: {}", ex.getMessage());
         }
@@ -227,7 +227,7 @@ public class AuditController {
                         "存量扫描。对象：" + subject,
                         text(finding.get("result")),
                         summarize(finding.get("hits")),
-                        "stock:" + run.getId() + ":" + scenario + ":" + declNo);
+                        "stock:" + run.getId() + ":" + scenario + ":" + declNo, null);
             }
         } catch (RuntimeException ex) {
             log.warn("存量扫描写入审核记录失败: {}", ex.getMessage());
@@ -268,5 +268,17 @@ public class AuditController {
         if (value == null) return "未填";
         String s = String.valueOf(value).trim();
         return s.isEmpty() ? "未填" : s;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper DV_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** 判定视图存档为 JSON；没有视图或序列化失败时返回 null，记录照常落库。 */
+    private static String decisionViewJson(Object view) {
+        if (view == null) return null;
+        try {
+            return DV_JSON.writeValueAsString(view);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

@@ -119,7 +119,8 @@
             />
           </el-tab-pane>
           <el-tab-pane label="审核记录" name="records">
-            <el-table :data="detail.records || []" size="small" empty-text="还没有审核记录">
+            <el-table :data="detail.records || []" size="small" empty-text="还没有审核记录"
+                      @row-click="openRecordDv" :row-class-name="() => 'clickable'">
               <el-table-column label="时间" width="170">
                 <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
               </el-table-column>
@@ -137,6 +138,11 @@
             </el-table>
           </el-tab-pane>
         </el-tabs>
+        <el-dialog v-model="dvVisible" :title="dvTitle" width="860px" top="6vh" append-to-body>
+          <div v-if="dvLoading" class="hint">读取判定视图…</div>
+          <DecisionView v-else-if="dvView" :view="dvView" />
+          <div v-else class="hint">这条记录没有存档判定视图（视图上线前的旧记录，或该场景不产生判定视图）。</div>
+        </el-dialog>
       </template>
       <template v-else-if="detail.id">
         <LeaseDocumentForm
@@ -180,7 +186,7 @@ import LeaseDocumentForm from './LeaseDocumentForm.vue'
 import DecisionView from '../components/DecisionView.vue'
 import {
   addReviewRecord, auditReviewDocument, createDocumentCategory, createReviewDocument, deleteDocumentCategory,
-  deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getReviewDocument, getReviewDocuments,
+  deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getRecordDecisionView, getReviewDocument, getReviewDocuments,
   renameDocumentCategory, updateReviewDocument, uploadReviewFile, auditReviewDocumentStream
 } from '../api'
 
@@ -224,6 +230,26 @@ const typeWord = computed(() => '单据类型')
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || typeWord.value}`)
 const isLease = computed(() => detail.value.scenario === 'lease' || detail.value.typeCode === 'lease')
 const leaseAuditResult = computed(() => (auditResult.value || []).filter(item => item.result !== 'UNCONFIGURED'))
+
+// 审核记录点击回看判定视图
+const dvVisible = ref(false)
+const dvLoading = ref(false)
+const dvView = ref(null)
+const dvTitle = ref('判定视图')
+
+async function openRecordDv(row) {
+  dvTitle.value = `判定视图 · ${row.reviewType === 'precheck' ? '预审' : row.reviewType === 'stock_scan' ? '存量扫描' : '单据审核'} ${formatTime(row.createdAt)}`
+  dvVisible.value = true
+  dvView.value = null
+  dvLoading.value = true
+  try {
+    dvView.value = await getRecordDecisionView(row.id)
+  } catch (e) {
+    dvView.value = null
+  } finally {
+    dvLoading.value = false
+  }
+}
 const drawerTitle = computed(() => {
   const action = { view: '查看', edit: '修改', audit: '审核' }[mode.value] || ''
   return `${action} ${detail.value.name || '单据'}`
@@ -556,6 +582,7 @@ function briefSummary(text) {
 </script>
 
 <style scoped>
+:deep(.clickable) { cursor: pointer; }
 .wrap { display: flex; gap: 14px; align-items: flex-start; }
 .libs { width: 248px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
