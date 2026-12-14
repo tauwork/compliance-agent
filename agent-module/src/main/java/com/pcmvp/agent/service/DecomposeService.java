@@ -733,6 +733,11 @@ public class DecomposeService {
     private record BatchResult(List<Rule> rules, Map<Long, RuleCoverageService.GapInfo> gaps) {
     }
 
+    /** OTHER 桶被拒草稿的暂存：等同批列举档出现后确定性改写为补集（2026-12-14 定案，无人工介入）。 */
+    private record OtherBucketDraft(String ruleName, String severity, String quote,
+                                    Clause clause, ClauseItem item, String domain, JsonNode dsl) {
+    }
+
     /** 规则草稿批次任务：条款 + 业务域 + 该批条款项。 */
     private record RuleBatch(Clause clause, String domain, List<ClauseItem> items) {
     }
@@ -825,6 +830,7 @@ public class DecomposeService {
                                            List<Clause> allClauses, List<ClauseItem> allItems) {
         Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
         List<Rule> out = new ArrayList<>();
+        List<OtherBucketDraft> otherBuckets = new ArrayList<>();
         // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
         // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
         Map<Long, List<Clause>> refClausesByItem = new LinkedHashMap<>();
@@ -959,6 +965,13 @@ public class DecomposeService {
             if (reject != null) {
                 log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
                         p.getId(), clause.getClauseNo(), item.getItemNo(), reject);
+                // OTHER 桶先暂存：其他类档 = 同批列举档的补集，可确定性改写（2026-12-14 定案）；
+                // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
+                if (isOtherBucketUse(dsl)) {
+                    otherBuckets.add(new OtherBucketDraft(ruleName, n.path("severity").asText("黄"),
+                            quote, clause, item, domain, dsl));
+                    continue;
+                }
                 RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
                 if (gap == null) {
                     gap = RuleCoverageService.GapInfo.invalidDsl(
@@ -970,33 +983,129 @@ public class DecomposeService {
                 gaps.put(item.getId(), gap);
                 continue;
             }
-            Rule r = new Rule();
-            r.setName(ruleName);
-            r.setSeverity(n.path("severity").asText("黄"));
-            try {
-                r.setDsl(om.writeValueAsString(dsl));
-            } catch (Exception e) {
-                log.warn("serialize llm rule dsl failed policyId={} itemKey={}", p.getId(),
-                        item.getItemKey(), e);
+            Rule r = buildDraftRule(p, clause, item, ruleName, n.path("severity").asText("黄"),
+                    quote, domain, dsl);
+            if (r == null) {
                 gaps.put(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
                 continue;
             }
-            r.setClauseRef(clause.getClauseNo());
-            r.setClauseId(clause.getId());
-            r.setItemId(item.getId());
-            r.setRuleKind("FACT");
-            r.setDedupeKey(dedupeKey(domain, r.getDsl()));
-            r.setScenario(domain);
-            r.setStatus("draft");
-            r.setEnabled(true);
-            r.setVersion(1L);
-            r.setEvidenceQuote(quote);
             out.add(r);
         }
+        rewriteOtherBuckets(p, out, otherBuckets, gaps);
         if (!root.isArray()) {
             recordMissingFacts(p, domain, clause, batch, root.path("needs"), out, gaps, refClausesByItem);
         }
         return new BatchResult(out, gaps);
+    }
+
+    /**
+     * OTHER 桶改写：其他类档 = 同条款列举档的补集。
+     * 兄弟档（同条款已生成草稿）的 property_use in 列表就是条款原文列举的类别，
+     * 机械变换为 not_in 后重过全部护栏；无兄弟档或改写仍被拦则维持拒绝（gap 已记，fail-closed）。
+     * 纯机械变换、模型零参与，不绑定政策或条款号。
+     */
+    private void rewriteOtherBuckets(Policy p, List<Rule> out, List<OtherBucketDraft> otherBuckets,
+                                     Map<Long, RuleCoverageService.GapInfo> gaps) {
+        for (OtherBucketDraft ob : otherBuckets) {
+            List<String> sibling = siblingUseList(out, ob.clause().getId());
+            if (sibling == null || sibling.isEmpty()) {
+                log.info("other bucket kept rejected: no sibling listed-tier draft policyId={} clause={}",
+                        p.getId(), ob.clause().getClauseNo());
+                continue;
+            }
+            JsonNode rewritten = rewriteToNotIn(ob.dsl(), sibling);
+            String reason = dslRejectReason(rewritten, ob.domain(), ob.ruleName(), ob.clause());
+            if (reason != null) {
+                log.warn("other bucket rewrite rejected policyId={} clause={} reason={}",
+                        p.getId(), ob.clause().getClauseNo(), reason);
+                continue;
+            }
+            Rule r = buildDraftRule(p, ob.clause(), ob.item(), ob.ruleName(), ob.severity(),
+                    ob.quote(), ob.domain(), rewritten);
+            if (r == null) continue;
+            out.add(r);
+            gaps.remove(ob.item().getId());
+            log.info("other bucket rewritten to complement policyId={} clause={} item={} notIn={}",
+                    p.getId(), ob.clause().getClauseNo(), ob.item().getItemNo(), sibling);
+        }
+    }
+
+    /** DSL 是否把 property_use 用作 OTHER 桶（标量 OTHER 或数组包含 OTHER）。 */
+    static boolean isOtherBucketUse(JsonNode dsl) {
+        return scalarValueIn(dsl, "property_use", List.of("OTHER"))
+                || arrayValueContains(dsl, "property_use", "OTHER");
+    }
+
+    /** 同条款已生成草稿中列举档的 property_use in 类别列表（自身不含 OTHER）；找不到返回 null。 */
+    List<String> siblingUseList(List<Rule> drafts, Long clauseId) {
+        for (Rule r : drafts) {
+            if (r.getClauseId() == null || !r.getClauseId().equals(clauseId) || r.getDsl() == null) continue;
+            try {
+                JsonNode arr = om.readTree(r.getDsl());
+                if (!arr.isArray()) continue;
+                for (JsonNode c : arr) {
+                    if (!"property_use".equals(c.path("field").asText())) continue;
+                    if (!"in".equals(c.path("op").asText())) continue;
+                    JsonNode v = c.path("value");
+                    if (!v.isArray()) continue;
+                    List<String> vals = new ArrayList<>();
+                    boolean hasOther = false;
+                    for (JsonNode x : v) {
+                        if ("OTHER".equals(x.asText())) {
+                            hasOther = true;
+                            break;
+                        }
+                        vals.add(x.asText());
+                    }
+                    if (!hasOther && !vals.isEmpty()) return vals;
+                }
+            } catch (Exception ignore) {
+                // 草稿 DSL 解析失败不阻塞兄弟查找
+            }
+        }
+        return null;
+    }
+
+    /** 把 OTHER 桶 DSL 改写为补集：移除全部 property_use 条件，追加 not_in(同批列举类别)。 */
+    JsonNode rewriteToNotIn(JsonNode dsl, List<String> sibling) {
+        ArrayNode kept = om.createArrayNode();
+        for (JsonNode c : dsl) {
+            if ("property_use".equals(c.path("field").asText())) continue;
+            kept.add(c);
+        }
+        ArrayNode vals = om.createArrayNode();
+        sibling.forEach(vals::add);
+        ObjectNode cond = kept.addObject();
+        cond.put("field", "property_use");
+        cond.put("op", "not_in");
+        cond.set("value", vals);
+        return kept;
+    }
+
+    /** 由 DSL 构造规则草稿；DSL 序列化失败返回 null。 */
+    private Rule buildDraftRule(Policy p, Clause clause, ClauseItem item, String ruleName,
+                                String severity, String quote, String domain, JsonNode dsl) {
+        Rule r = new Rule();
+        r.setName(ruleName);
+        r.setSeverity(severity);
+        try {
+            r.setDsl(om.writeValueAsString(dsl));
+        } catch (Exception e) {
+            log.warn("serialize llm rule dsl failed policyId={} itemKey={}", p.getId(),
+                    item.getItemKey(), e);
+            return null;
+        }
+        r.setClauseRef(clause.getClauseNo());
+        r.setClauseId(clause.getId());
+        r.setItemId(item.getId());
+        r.setRuleKind("FACT");
+        r.setDedupeKey(dedupeKey(domain, r.getDsl()));
+        r.setScenario(domain);
+        r.setStatus("draft");
+        r.setEnabled(true);
+        r.setVersion(1L);
+        r.setEvidenceQuote(quote);
+        return r;
     }
 
     /** 去掉模型自作主张缀在事实后面的处理建议，避免与固定说明重复。 */
