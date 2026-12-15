@@ -1,3 +1,14 @@
+# 显式声明行尾：避免编辑器改成单一换行后工作区出现"假修改"（内容相同但被判定为变更）。
+# Java 源码统一 CRLF：仓库内按 LF 存储，Windows 检出为 CRLF，与现有工作区一致，不产生批量重写。
+*.java text eol=crlf
+*.xml text eol=crlf
+*.yml text eol=crlf
+*.yaml text eol=crlf
+*.properties text eol=crlf
+*.md text eol=crlf
+*.vue text eol=crlf
+*.js text eol=crlf
+
 # 跨平台脚本必须保持 LF，避免 macOS 上出现 bash\r / python\r 解析错误。
 *.sh text eol=lf
 *.py text eol=lf
