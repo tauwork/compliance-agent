@@ -591,6 +591,7 @@ public class DecomposeService {
         sb.append("\"obligation\":\"义务描述\",\"dept\":\"责任部门\",\"threshold\":\"量化阈值（无则空）\",");
         sb.append("\"deadline\":\"时限（无则空）\",\"bizStage\":\"立项|评估|审批|交易|签约\",");
         sb.append("\"checkMode\":\"事前|事中|事后\"}\n");
+        sb.append("dept 只填一个主要责任部门；deadline 只填时限短语，多项用顿号分隔；完整义务描述放在 obligation 中。\n");
         sb.append("必须原样返回输入中的 clauseRef，不要自行改写成条号。只输出 JSON 数组。\n");
         sb.append("条款列表：\n");
         for (ClauseRef ref : refs) {
@@ -643,21 +644,21 @@ public class DecomposeService {
         for (ObligationDraft d : drafts) {
             Clause c = d.clause();
             if (d.type() != null && !d.type().isBlank()) {
-                c.setClauseType(d.type());
+                c.setClauseType(truncate(d.type(), 16));
                 clauseMapper.updateById(c);
             }
             Obligation o = new Obligation();
             o.setClauseId(c.getId());
-            o.setDescription(d.description());
-            o.setDept(d.dept());
-            o.setThreshold(d.threshold());
-            o.setDeadline(d.deadline());
+            o.setDescription(truncate(d.description(), 512));
+            o.setDept(truncate(d.dept(), 255));
+            o.setThreshold(truncate(d.threshold(), 128));
+            o.setDeadline(truncate(d.deadline(), 255));
             o.setRevisedBy("ai");
             obligationMapper.insert(o);
             ControlPoint cp = new ControlPoint();
             cp.setObligationId(o.getId());
-            cp.setBizStage(d.bizStage());
-            cp.setCheckMode(d.checkMode());
+            cp.setBizStage(truncate(d.bizStage(), 32));
+            cp.setCheckMode(truncate(d.checkMode(), 16));
             cp.setBindFields("");
             controlPointMapper.insert(cp);
         }
