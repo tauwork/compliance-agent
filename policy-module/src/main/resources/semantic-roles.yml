@@ -287,6 +287,10 @@ dslNameRules:
     forbidValues: ["NON_PUBLIC"]
     requireField: nonpublic_lawfulness
     reason: 未公开方向的规则需要 nonpublic_lawfulness 条件，不能只看招租方式；lease_method=PUBLIC 作场景前置的规则不适用（非公开合法性对公开招租规则无意义）
+  - clausePhrases: ["公告"]
+    field: lease_method
+    forbidValues: ["NON_PUBLIC", "PUBLIC"]
+    reason: lease_method 承载招租方式（公开/非公开）；公告发布渠道类条款未声明招租方式语义，用招租方式判定公告发布属歧义，不生成规则，转人工核查
   - field: sublease_clause
     forbidValues: ["true"]
     reason: sublease_clause=true 表示合同已约定不得转租，不是违规；违规应为 false

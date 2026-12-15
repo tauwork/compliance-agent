@@ -50,4 +50,49 @@ class DslNameGuardrailTest {
                 + "{\"field\":\"property_use\",\"op\":\"not_in\",\"value\":[\"COMMERCIAL\",\"RESIDENTIAL\"]}]";
         assertNull(reject(dsl), "补集式表达是定案形状，放行");
     }
+
+    /** 公告发布渠道护栏：公告类条款不得用 lease_method 表达（渠道≠招租方式，歧义不生成）。 */
+    private static final String NOTICE_CLAUSE =
+            "集体企业应当按照经备案的招租方案编制招租公告。招租公告应当通过公共资源交易平台发布，"
+                    + "同时可以增加其他途径发布，扩大征集范围。公告时间不少于5个工作日。";
+
+    private String rejectOnClause(String clauseText, String ruleName, String dsl) throws Exception {
+        Clause clause = new Clause();
+        clause.setContent(clauseText);
+        return service.dslRejectReason(om.readTree(dsl), "lease", ruleName, clause);
+    }
+
+    @Test
+    void noticeChannelClauseRejectsLeaseMethod() throws Exception {
+        String dsl = "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]";
+        assertEquals("lease_method 承载招租方式（公开/非公开）；公告发布渠道类条款未声明招租方式语义，"
+                + "用招租方式判定公告发布属歧义，不生成规则，转人工核查",
+                rejectOnClause(NOTICE_CLAUSE, "招租公告未通过公共资源交易平台发布", dsl));
+    }
+
+    @Test
+    void noticeChannelClauseRejectsPublicShapeToo() throws Exception {
+        String dsl = "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"PUBLIC\"}]";
+        assertEquals("lease_method 承载招租方式（公开/非公开）；公告发布渠道类条款未声明招租方式语义，"
+                + "用招租方式判定公告发布属歧义，不生成规则，转人工核查",
+                rejectOnClause(NOTICE_CLAUSE, "招租公告未通过公共资源交易平台发布", dsl));
+    }
+
+    @Test
+    void noticeClauseOtherFieldsPass() throws Exception {
+        String dsl = "[{\"field\":\"public_notice_days\",\"op\":\"lt\",\"value\":5}]";
+        assertNull(rejectOnClause(NOTICE_CLAUSE, "招租公告发布时间不足5个工作日", dsl),
+                "公告条款用公示天数等本义字段表达，不受该护栏影响");
+    }
+
+    @Test
+    void thresholdClauseWithoutNoticePasses() throws Exception {
+        String clause = "集体企业财产对外招租符合以下标准之一的，原则上应当通过公共资源交易平台公开招租："
+                + "单宗或者一次性招租的财产，月租金底价拟在50万元以上的。";
+        String dsl = "[{\"field\":\"monthly_rent\",\"op\":\"gt\",\"value\":50},"
+                + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"},"
+                + "{\"field\":\"nonpublic_lawfulness\",\"op\":\"eq\",\"value\":\"UNLAWFUL\"}]";
+        assertNull(rejectOnClause(clause, "月租金底价50万元以上未公开招租", dsl),
+                "门槛条款不含公告主题词，招租方式字段照常放行");
+    }
 }
