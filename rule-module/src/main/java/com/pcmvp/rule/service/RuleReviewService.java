@@ -114,6 +114,11 @@ public class RuleReviewService {
             if ("conflict".equals(row.getDecisionType()) && leftId == null) {
                 leftId = row.getDraftRuleId();
             }
+            if ("add_basis".equals(row.getDecisionType())) {
+                // 已有规则可能以草稿身份生成待办、之后才发布：回退到 draftRuleId 作为左侧规则
+                leftId = row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId();
+                rightId = null;
+            }
             item.put("left", brief(leftId));
             item.put("right", brief(rightId));
             out.add(item);
@@ -265,6 +270,12 @@ public class RuleReviewService {
         rule.setEnabled(true);
         rule.touch();
         rules.updateById(rule);
+        // 草稿发布后回填仍指向它的补充依据待办，避免卡片左侧仍显示“还没有已发布规则”
+        reviews.update(null, new LambdaUpdateWrapper<RuleReview>()
+                .eq(RuleReview::getDecisionType, "add_basis")
+                .eq(RuleReview::getStatus, "pending")
+                .eq(RuleReview::getDraftRuleId, rule.getId())
+                .set(RuleReview::getPublishedRuleId, rule.getId()));
     }
 
     private void retire(Rule rule) {

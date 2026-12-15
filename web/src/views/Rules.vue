@@ -43,20 +43,28 @@
             <b>{{ reviewTitle(item.decisionType) }}</b>
             <span class="hint">{{ item.scopeLabel || '未限定适用范围' }} · {{ item.clauseNo || '条款' }}</span>
           </div>
-          <div class="hint">{{ item.detail }}</div>
+          <div class="hint">{{ reviewDetail(item) }}</div>
           <div v-if="item.itemText" class="review-text">{{ item.itemText }}</div>
           <div class="review-cols">
             <div>
-              <div class="hint">现行</div>
+              <div class="hint">{{ item.decisionType === 'add_basis' ? '已有规则' : '现行' }}</div>
               <div v-if="item.left">{{ item.left.name }}（{{ item.left.severity }}）</div>
               <div v-if="item.left">{{ explainDsl(item.left.dsl) }}</div>
               <div v-else class="hint">还没有已发布规则</div>
             </div>
             <div>
-              <div class="hint">这次拆出</div>
-              <div v-if="item.decisionType === 'update'">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
-              <div v-else-if="item.right">{{ item.right.name }}（{{ item.right.severity }}）</div>
-              <div>{{ item.decisionType === 'update' ? explainDsl(item.proposedDsl) : explainDsl(item.right && item.right.dsl) }}</div>
+              <div class="hint">{{ item.decisionType === 'add_basis' ? '新出处条款' : '这次拆出' }}</div>
+              <template v-if="item.decisionType === 'add_basis'">
+                <div v-if="item.proposedName">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
+                <div v-else class="hint">{{ item.clauseNo || '条款' }}</div>
+                <div v-if="item.proposedDsl">{{ explainDsl(item.proposedDsl) }}</div>
+                <div v-else class="hint">{{ item.itemText || '该条款项' }}</div>
+              </template>
+              <template v-else>
+                <div v-if="item.decisionType === 'update'">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
+                <div v-else-if="item.right">{{ item.right.name }}（{{ item.right.severity }}）</div>
+                <div>{{ item.decisionType === 'update' ? explainDsl(item.proposedDsl) : explainDsl(item.right && item.right.dsl) }}</div>
+              </template>
             </div>
           </div>
           <div class="ops">
@@ -479,11 +487,16 @@ function reviewCount(type) {
 function reviewTitle(type) {
   return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
 }
+function reviewDetail(item) {
+  if (item.decisionType !== 'add_basis') return item.detail
+  const clause = `${item.clauseNo ? item.clauseNo + ' ' : ''}${item.proposedName || item.itemText || '该条款项'}`
+  return `「${clause}」与已有规则「${item.left?.name || '已有规则'}」判断标准相同，是否把它记为该规则的补充依据？`
+}
 function reviewActions(type) {
   if (type === 'conflict') return [{ resolution: 'pick_left', label: '采用左边', type: 'primary' }, { resolution: 'pick_right', label: '采用右边', type: '' }]
   if (type === 'update') return [{ resolution: 'keep_published', label: '保留现行', type: '' }, { resolution: 'replace', label: '替换为新标准', type: 'primary' }]
   if (type === 'new_rule') return [{ resolution: 'approve', label: '通过', type: 'primary' }, { resolution: 'reject', label: '驳回', type: 'danger' }]
-  if (type === 'add_basis') return [{ resolution: 'add_basis', label: '补上依据', type: 'primary' }, { resolution: 'skip_basis', label: '不补', type: '' }]
+  if (type === 'add_basis') return [{ resolution: 'add_basis', label: '记为补充依据', type: 'primary' }, { resolution: 'skip_basis', label: '不记录', type: '' }]
   return [{ resolution: 'keep_both', label: '两条都进入预审', type: 'primary' }, { resolution: 'keep_wider', label: '只留更宽的一条', type: '' }]
 }
 function familyTitle(plan) {

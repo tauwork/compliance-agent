@@ -50,7 +50,21 @@ public final class RuleCanonical {
                 return out;
             }
             for (JsonNode c : arr) {
-                out.add(c.path("field").asText() + "|" + c.path("op").asText() + "|" + c.path("value").toString());
+                StringBuilder term = new StringBuilder();
+                term.append(c.path("field").asText()).append('|')
+                        .append(c.path("op").asText()).append('|')
+                        .append(c.path("value").toString());
+                List<String> extraKeys = new ArrayList<>();
+                c.fieldNames().forEachRemaining(key -> {
+                    if (!"field".equals(key) && !"op".equals(key) && !"value".equals(key)) {
+                        extraKeys.add(key);
+                    }
+                });
+                extraKeys.sort(Comparator.naturalOrder());
+                for (String key : extraKeys) {
+                    term.append('|').append(key).append('=').append(c.path(key).toString());
+                }
+                out.add(term.toString());
             }
         } catch (Exception e) {
             out.add(dsl);

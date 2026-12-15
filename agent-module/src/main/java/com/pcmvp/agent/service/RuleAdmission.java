@@ -187,7 +187,7 @@ public final class RuleAdmission {
     private static Decision basis(Rule rule, Rule extra, String scope) {
         return new Decision("add_basis", fingerprint("basis", RuleCanonical.of(extra.getDsl()),
                 String.valueOf(rule.getItemId()), String.valueOf(extra.getItemId())), scope, rule, extra, extra.getItemId(), extra.getClauseRef(),
-                extra.getEvidenceQuote(), null, null, null,
+                extra.getEvidenceQuote(), extra.getDsl(), extra.getName(), extra.getSeverity(),
                 "标准与「" + rule.getName() + "」相同，可补充依据 " + text(extra.getClauseRef()), null);
     }
 
