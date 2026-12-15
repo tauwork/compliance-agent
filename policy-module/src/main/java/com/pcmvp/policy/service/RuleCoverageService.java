@@ -77,10 +77,11 @@ public class RuleCoverageService {
     private static final Map<String, List<String>> FIELD_HINTS = new LinkedHashMap<>();
 
     static {
-        FIELD_HINTS.put("lease_method", List.of("招租", "公开", "非公开", "竞价", "交易平台"));
+        FIELD_HINTS.put("lease_method", List.of("招租", "公开", "非公开", "竞价", "交易平台", "进场", "挂牌"));
         FIELD_HINTS.put("property_status", List.of("查封", "危房", "权属", "纠纷", "共有", "抵押", "危险建筑"));
         FIELD_HINTS.put("funding_source", List.of("财政资金", "融资租入", "资金来源"));
-        FIELD_HINTS.put("platform_type", List.of("交易平台", "进场", "挂牌"));
+        // platform_type 已退役（字段维度定案 2026-12-14），不再作为缺口提示字段；
+        // 「交易平台/进场/挂牌」关键词并入 lease_method 提示。
         FIELD_HINTS.put("bid_base_type", List.of("底价", "指导价", "评估底价"));
         FIELD_HINTS.put("bidder_count", List.of("报名", "意向承租方"));
         FIELD_HINTS.put("public_notice_days", List.of("公示"));

@@ -67,6 +67,24 @@ class PlatformPredicateNormalizeTest {
     }
 
     @Test
+    void publicScopedRuleNeedsNoNonpublicLawfulnessGate() {
+        // 规则名含「公开招租」但 lease_method=PUBLIC 只是场景前置（如第七条编方案义务），
+        // 非公开合法性闸门只约束未公开方向（forbidValues: [NON_PUBLIC]），不应拦截本形状。
+        assertNull(service.dslRejectReason(dsl(
+                "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"PUBLIC\"},"
+                        + "{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"招租方案\"}]"),
+                "lease", "公开招租未编制招租方案", clause));
+    }
+
+    @Test
+    void nonPublicDirectionStillRequiresLawfulnessGate() {
+        String reason = service.dslRejectReason(dsl(
+                "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]"),
+                "lease", "应公开招租而未公开招租", clause);
+        assertTrue(reason != null && reason.contains("nonpublic_lawfulness"), String.valueOf(reason));
+    }
+
+    @Test
     void entityTypeWithApprovalFieldAllowed() {
         assertNull(service.dslRejectReason(dsl(
                 "[{\"field\":\"entity_type\",\"op\":\"eq\",\"value\":\"UNHOOKED\"},"
