@@ -971,6 +971,13 @@ public class DecomposeService {
                     if (!tiered.isEmpty()) out.addAll(tiered);
                     continue;
                 }
+                List<Rule> authorized = authorizeExceptionRules(p, clause, item, ruleName, severity,
+                        quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps);
+                if (authorized != null) {
+                    // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
+                    if (!authorized.isEmpty()) out.addAll(authorized);
+                    continue;
+                }
             }
             if (reject != null) {
                 log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
@@ -1296,6 +1303,129 @@ public class DecomposeService {
             return truncate(ref.getContent() == null ? "" : ref.getContent().trim(), 400);
         }
         return truncate(joined.toString(), 400);
+    }
+
+    /**
+     * 公开招租义务规则的例外关联改写：草稿 DSL 含 lease_method=NON_PUBLIC（未公开招租违规形态）时，
+     * 若本政策存在「可以…协议方式进行/直接协议方式」型授权例外条款，则：
+     * 剥离 nonpublic_lawfulness 条件（其合法枚举出自其他政策的非公开理由清单，跨政策引用属混用），
+     * 改挂人工核查提示——例外清单逐字取自本政策授权例外条款项原文，引用条款（同 D-7-15 机制）一并并入。
+     * 纯机械变换，模型零参与，不绑定政策或条款号。
+     *
+     * @return null = 不适用改写（本政策无授权例外条款或形态不符，维持原草稿）；
+     *         空列表 = 关联存在但改写失败（gap 已登记，fail-closed）；
+     *         非空 = 改写后的规则（唯一）
+     */
+    List<Rule> authorizeExceptionRules(Policy p, Clause clause, ClauseItem item, String ruleName,
+                                       String severity, String quote, String domain, JsonNode dsl,
+                                       List<ClauseItem> allItems, List<Clause> allClauses,
+                                       Map<Long, List<Clause>> refClausesByItem,
+                                       Map<Long, RuleCoverageService.GapInfo> gaps) {
+        if (dsl == null || !dsl.isArray() || dsl.isEmpty()) {
+            return null;
+        }
+        if (!hasNonPublicCondition(dsl)) {
+            return null;
+        }
+        List<Clause> authorizeClauses = authorizeExceptionClauses(allItems, allClauses);
+        if (authorizeClauses.isEmpty()) {
+            return null;
+        }
+        List<Clause> sources = new ArrayList<>(authorizeClauses);
+        for (Clause ref : refClausesByItem.getOrDefault(item.getId(), List.of())) {
+            if (sources.stream().noneMatch(c -> c.getId() != null && c.getId().equals(ref.getId()))) {
+                sources.add(ref);
+            }
+        }
+        JsonNode stripped = stripField(dsl, "nonpublic_lawfulness");
+        String newName = ruleName == null ? null
+                : (ruleName.contains("例外待核查") ? ruleName : ruleName + "（例外待核查）");
+        // 例外关联已建立（checkHint 随草稿携带）：无论是否实际发生剥离，
+        // nonpublic_lawfulness 的护栏要求都由人工核查关联满足（机器判定字段或例外人工核查关联，二者其一）
+        Set<String> hintCovered = Set.of("nonpublic_lawfulness");
+        String reject = dslRejectReason(stripped != null ? stripped : dsl, domain, newName, clause, hintCovered);
+        if (reject != null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.invalidDsl(
+                    "公开招租例外关联改写被护栏拦截：" + reject, dsl.toString()));
+            return List.of();
+        }
+        Rule rule = buildDraftRule(p, clause, item, newName, severity, quote, domain,
+                stripped != null ? stripped : dsl);
+        if (rule == null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError(
+                    "公开招租例外关联规则序列化失败，可重新拆解"));
+            return List.of();
+        }
+        rule.setCheckHint(buildAuthorizeCheckHint(sources, allItems));
+        return List.of(rule);
+    }
+
+    /** DSL 是否含「未公开招租」命中条件：lease_method eq NON_PUBLIC。 */
+    private static boolean hasNonPublicCondition(JsonNode dsl) {
+        for (JsonNode c : dsl) {
+            if ("lease_method".equals(c.path("field").asText())
+                    && "eq".equals(c.path("op").asText())
+                    && "NON_PUBLIC".equals(c.path("value").asText())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 从 DSL 数组移除指定字段的全部条件；无该字段时返回 null（无需改写）。 */
+    private JsonNode stripField(JsonNode dsl, String field) {
+        boolean found = false;
+        ArrayNode out = om.createArrayNode();
+        for (JsonNode c : dsl) {
+            if (field.equals(c.path("field").asText())) {
+                found = true;
+                continue;
+            }
+            out.add(c);
+        }
+        return found ? out : null;
+    }
+
+    /**
+     * 授权例外条款定位：任一条款项原文命中授权形态即整条入选。
+     * 形态匹配不依赖 role——同一形态在不同政策里 role 可能是 PERMISSION 也可能是 UNRESOLVED；
+     * 不绑定政策或条款号。
+     */
+    private List<Clause> authorizeExceptionClauses(List<ClauseItem> allItems, List<Clause> allClauses) {
+        Map<Long, Clause> byId = new LinkedHashMap<>();
+        for (Clause c : allClauses) {
+            if (c.getId() != null) byId.put(c.getId(), c);
+        }
+        Map<Long, Clause> hits = new LinkedHashMap<>();
+        for (ClauseItem item : allItems) {
+            if (item.getClauseId() == null || hits.containsKey(item.getClauseId())) continue;
+            Clause c = byId.get(item.getClauseId());
+            if (c != null && isAuthorizeExceptionText(item.getItemText())) {
+                hits.put(c.getId(), c);
+            }
+        }
+        return new ArrayList<>(hits.values());
+    }
+
+    /** 授权例外形态：「可以」+（「协议方式进行」|「直接协议方式」）。 */
+    static boolean isAuthorizeExceptionText(String text) {
+        String n = normalizeForMatch(text);
+        return n.contains("可以") && (n.contains("协议方式进行") || n.contains("直接协议方式"));
+    }
+
+    /** 例外核查提示：依据 = 授权例外/被引条款的条款项原文（同 D-7-15 拼装方式），结论按授权形态。 */
+    private String buildAuthorizeCheckHint(List<Clause> sources, List<ClauseItem> allItems) {
+        StringBuilder hint = new StringBuilder("本规则命中时需人工核查：本次非公开招租是否属于例外情形（依据：");
+        boolean first = true;
+        for (Clause ref : sources) {
+            String detail = refClauseItemTexts(ref, allItems);
+            if (detail.isBlank()) continue;
+            if (!first) hint.append("；");
+            hint.append("「").append(ref.getClauseNo()).append("」").append(detail);
+            first = false;
+        }
+        hint.append("）。符合者可以不通过公共资源交易平台采用协议方式，不构成违规。");
+        return truncate(hint.toString(), 800);
     }
 
     /** 由 DSL 构造规则草稿；DSL 序列化失败返回 null。 */
@@ -1636,6 +1766,15 @@ public class DecomposeService {
      * 模型在无法表达比较时经常退化成 {@code field > 0}，发布后会命中所有单据。
      */
     String dslRejectReason(JsonNode dsl, String scenario, String ruleName, Clause clause) {
+        return dslRejectReason(dsl, scenario, ruleName, clause, Set.of());
+    }
+
+    /**
+     * @param hintCoveredFields 例外关联改写剥离的字段：这些字段的护栏要求由草稿携带的
+     *                          人工核查提示（checkHint）满足——机器判定字段或例外人工核查关联，二者其一。
+     */
+    String dslRejectReason(JsonNode dsl, String scenario, String ruleName, Clause clause,
+                           Set<String> hintCoveredFields) {
         if (dsl == null || !dsl.isArray() || dsl.isEmpty()) return "条件为空";
         String clauseText = clause == null || clause.getContent() == null ? "" : clause.getContent();
         if (containsAny(clauseText, lexiconRegistry.lexicon().getDefinitionPhrases().toArray(new String[0]))) {
@@ -1698,7 +1837,7 @@ public class DecomposeService {
             }
         }
         if (ruleName != null) {
-            String nameReject = nameRuleReject(ruleName, dsl, clauseText);
+            String nameReject = nameRuleReject(ruleName, dsl, clauseText, hintCoveredFields);
             if (nameReject != null) return nameReject;
             String groundReject = fieldGroundReject(dsl, clauseText);
             if (groundReject != null) return groundReject;
@@ -1714,8 +1853,11 @@ public class DecomposeService {
      * 规则名护栏，声明在 semantic-roles.yml 的 dslNameRules。
      * 按「字段语义」触发，不绑定政策或条款号；触发链（名字 → 条款原文 → 字段/取值 → 要求字段缺失）
      * 见 {@link DslNameRule} 注释。新增或调整判定形状只改配置，不改 Java。
+     * hintCoveredFields 非空时，被剥离字段的 requireField/requireAnyFields 要求视为已满足
+     * （例外人工核查提示已随草稿携带，见 {@link #authorizeExceptionRules}）。
      */
-    private String nameRuleReject(String ruleName, JsonNode dsl, String clauseText) {
+    private String nameRuleReject(String ruleName, JsonNode dsl, String clauseText,
+                                  Set<String> hintCoveredFields) {
         String name = normalizeForMatch(ruleName);
         String ground = normalizeForMatch(clauseText);
         for (DslNameRule g : lexiconRegistry.lexicon().getDslNameRules()) {
@@ -1731,8 +1873,10 @@ public class DecomposeService {
                     && !scalarValueIn(dsl, g.getField(), g.getForbidValues())) continue;
             if (!g.getArrayContainsValues().isEmpty() && g.getField() != null
                     && !arrayValueContains(dsl, g.getField(), g.getArrayContainsValues().toArray(new String[0]))) continue;
-            if (g.getRequireField() != null && hasField(dsl, g.getRequireField())) continue;
-            if (!g.getRequireAnyFields().isEmpty() && hasAnyField(dsl, g.getRequireAnyFields())) continue;
+            if (g.getRequireField() != null && (hasField(dsl, g.getRequireField())
+                    || hintCoveredFields.contains(g.getRequireField()))) continue;
+            if (!g.getRequireAnyFields().isEmpty() && (hasAnyField(dsl, g.getRequireAnyFields())
+                    || g.getRequireAnyFields().stream().anyMatch(hintCoveredFields::contains))) continue;
             return g.getReason();
         }
         return null;

@@ -31,7 +31,9 @@ public final class RuleAdmission {
             String proposedDsl,
             String proposedName,
             String proposedSeverity,
-            String detail
+            String detail,
+            /** update 待办携带的人工核查提示（例外关联改写产出），replace 时落到 rule_source.check_hint。 */
+            String proposedCheckHint
     ) {
     }
 
@@ -186,14 +188,15 @@ public final class RuleAdmission {
         return new Decision("add_basis", fingerprint("basis", RuleCanonical.of(extra.getDsl()),
                 String.valueOf(rule.getItemId()), String.valueOf(extra.getItemId())), scope, rule, extra, extra.getItemId(), extra.getClauseRef(),
                 extra.getEvidenceQuote(), null, null, null,
-                "标准与「" + rule.getName() + "」相同，可补充依据 " + text(extra.getClauseRef()));
+                "标准与「" + rule.getName() + "」相同，可补充依据 " + text(extra.getClauseRef()), null);
     }
 
     private static Decision update(Rule published, Rule draft, String scope) {
         return new Decision("update", fingerprint("update", String.valueOf(published.getId()), RuleCanonical.of(draft.getDsl())),
                 scope, published, null, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
                 draft.getDsl(), draft.getName(), draft.getSeverity(),
-                "「" + published.getName() + "」的判断标准有变化");
+                "「" + published.getName() + "」的判断标准有变化",
+                draft.getCheckHint());
     }
 
     private static Decision conflict(Rule left, Rule right, String scope) {
@@ -204,14 +207,14 @@ public final class RuleAdmission {
                         String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
                 scope, left, right, right.getItemId(), right.getClauseRef(), right.getEvidenceQuote(),
                 null, null, null,
-                "条件相同，级别分别为 " + sev(left) + " 和 " + sev(right));
+                "条件相同，级别分别为 " + sev(left) + " 和 " + sev(right), null);
     }
 
     private static Decision fresh(Rule draft, String scope) {
         return new Decision("new_rule", fingerprint("new", String.valueOf(draft.getItemId()), RuleCanonical.of(draft.getDsl())),
                 scope, null, draft, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
                 draft.getDsl(), draft.getName(), draft.getSeverity(),
-                "新规则：" + draft.getName());
+                "新规则：" + draft.getName(), null);
     }
 
     private static Decision coverage(Rule wider, Rule narrower, String scope) {
@@ -219,7 +222,7 @@ public final class RuleAdmission {
                 String.valueOf(wider.getItemId()), String.valueOf(narrower.getItemId())),
                 scope, wider, narrower, narrower.getItemId(), narrower.getClauseRef(), narrower.getEvidenceQuote(),
                 null, null, null,
-                "「" + narrower.getName() + "」的条件完全落在「" + wider.getName() + "」里，级别相同");
+                "「" + narrower.getName() + "」的条件完全落在「" + wider.getName() + "」里，级别相同", null);
     }
 
     private static String fingerprint(String type, String... parts) {

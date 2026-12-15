@@ -111,6 +111,7 @@ public class RuleDecomposeGate {
         row.setProposedName(trim(decision.proposedName(), 255));
         row.setProposedSeverity(decision.proposedSeverity());
         row.setDetail(trim(decision.detail(), 500));
+        row.setCheckHint(decision.proposedCheckHint());
         Rule left = decision.left();
         Rule right = decision.right();
         if (left != null) {

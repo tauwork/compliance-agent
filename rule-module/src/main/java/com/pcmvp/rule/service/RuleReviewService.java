@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleBasis;
 import com.pcmvp.rule.domain.RuleReview;
+import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleBasisMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleReviewMapper;
+import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,14 +29,16 @@ public class RuleReviewService {
     private final RuleReviewMapper reviews;
     private final RuleBasisMapper bases;
     private final RuleMapper rules;
+    private final RuleSourceMapper sources;
     private final DroolsEvalService eval;
     private final DecisionViewCatalog catalog;
 
     public RuleReviewService(RuleReviewMapper reviews, RuleBasisMapper bases, RuleMapper rules,
-                             DroolsEvalService eval, DecisionViewCatalog catalog) {
+                             RuleSourceMapper sources, DroolsEvalService eval, DecisionViewCatalog catalog) {
         this.reviews = reviews;
         this.bases = bases;
         this.rules = rules;
+        this.sources = sources;
         this.eval = eval;
         this.catalog = catalog;
     }
@@ -93,6 +98,7 @@ public class RuleReviewService {
             item.put("proposedName", row.getProposedName());
             item.put("proposedSeverity", row.getProposedSeverity());
             item.put("detail", row.getDetail());
+            item.put("checkHint", row.getCheckHint());
             item.put("publishedRuleId", row.getPublishedRuleId());
             item.put("draftRuleId", row.getDraftRuleId());
             item.put("otherRuleId", row.getOtherRuleId());
@@ -174,6 +180,12 @@ public class RuleReviewService {
         }
         published.touch();
         rules.updateById(published);
+        if (row.getCheckHint() != null && !row.getCheckHint().isBlank()) {
+            // 例外核查提示随替换落库：决策视图命中行据此透出 checkHint
+            sources.update(new LambdaUpdateWrapper<RuleSource>()
+                    .eq(RuleSource::getRuleId, published.getId())
+                    .set(RuleSource::getCheckHint, row.getCheckHint()));
+        }
     }
 
     private void resolveNew(RuleReview row, String resolution, String decisionPoint, String decisionRole) {

@@ -37,6 +37,8 @@ public class RuleReview {
     private String proposedName;
     private String proposedSeverity;
     private String detail;
+    /** update 待办携带的人工核查提示，replace 时写入 rule_source.check_hint。 */
+    private String checkHint;
     private LocalDateTime createdAt;
     private LocalDateTime resolvedAt;
 }
