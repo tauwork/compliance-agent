@@ -40,5 +40,12 @@ public class RuleSource {
     private String contentHash;
     private String generationMode;
     private String promptVersion;
+
+    /** PRIMARY=主依据，INCLUDED=纳入依据，REFERENCE=仅参照。 */
+    private String sourceRole;
+
+    /** SAME/STRICTER/LOOSER/INCOMPARABLE/REFERENCE。 */
+    private String relation;
+
     private LocalDateTime createdAt;
 }

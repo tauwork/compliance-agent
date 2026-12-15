@@ -14,9 +14,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 判定完成之后，用规则条件和知识库条款原文组织理由。不改变命中列表。 */
 @Service
@@ -127,14 +131,46 @@ public class OpinionComposer {
                 index.put(rule.getCode(), rule);
             }
             ArrayNode arr = om.createArrayNode();
+            // 同一 mergeKey 的多条规则是同一义务的分支/来源，只输出一条命中。
+            Map<String, List<RuleHit>> groups = new LinkedHashMap<>();
             for (RuleHit hit : hits) {
                 Rule rule = index.get(hit.getCode());
+                String key = rule != null && rule.getMergeKey() != null && !rule.getMergeKey().isBlank()
+                        ? "M:" + rule.getMergeKey()
+                        : "C:" + hit.getCode();
+                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(hit);
+            }
+            for (Map.Entry<String, List<RuleHit>> entry : groups.entrySet()) {
+                List<RuleHit> group = entry.getValue();
+                Rule representative = representative(group, index);
+                RuleHit first = group.get(0);
                 ObjectNode node = arr.addObject();
-                node.put("code", hit.getCode());
-                node.put("name", hit.getName());
-                node.put("severity", hit.getSeverity());
+                node.put("code", representative == null ? first.getCode() : representative.getCode());
+                node.put("name", representative == null ? first.getName() : representative.getName());
+                node.put("severity", representative == null ? first.getSeverity() : representative.getSeverity());
                 node.put("status", "hit");
-                fillReason(node, rule, fact, scope);
+                if (entry.getKey().startsWith("M:")) {
+                    node.put("mergeKey", entry.getKey().substring(2));
+                }
+                if (representative != null && representative.getTier() != null) {
+                    node.put("tier", representative.getTier());
+                }
+                node.put("mergedCount", group.size());
+                fillReason(node, representative, fact, scope);
+                ArrayNode sourceNodes = node.putArray("sources");
+                Set<String> seen = new LinkedHashSet<>();
+                for (RuleHit hit : group) {
+                    Rule rule = index.get(hit.getCode());
+                    if (rule == null || !seen.add(rule.getCode())) continue;
+                    ObjectNode source = sourceNodes.addObject();
+                    source.put("code", rule.getCode());
+                    source.put("name", rule.getName());
+                    source.put("severity", rule.getSeverity());
+                    if (rule.getTier() != null) source.put("tier", rule.getTier());
+                    Citation citation = cite(rule, scope);
+                    source.put("clauseRef", citation.label);
+                    source.put("quote", citation.quote);
+                }
             }
             for (String gap : gaps) {
                 ObjectNode node = arr.addObject();
@@ -161,6 +197,27 @@ public class OpinionComposer {
             log.warn("compose opinion failed hits={}", hits.size(), e);
             return "[]";
         }
+    }
+
+    /** 同一义务优先展示公司制度，其次展示等级更高的分支。 */
+    private Rule representative(List<RuleHit> group, Map<String, Rule> index) {
+        Rule best = null;
+        for (RuleHit hit : group) {
+            Rule candidate = index.get(hit.getCode());
+            if (candidate == null) continue;
+            if (best == null || better(candidate, best)) best = candidate;
+        }
+        return best;
+    }
+
+    private boolean better(Rule candidate, Rule current) {
+        boolean candidateCompany = "COMPANY".equalsIgnoreCase(candidate.getTier());
+        boolean currentCompany = "COMPANY".equalsIgnoreCase(current.getTier());
+        if (candidateCompany != currentCompany) return candidateCompany;
+        int cs = com.pcmvp.rule.service.RuleStrictness.severity(candidate.getSeverity());
+        int bs = com.pcmvp.rule.service.RuleStrictness.severity(current.getSeverity());
+        if (cs != bs) return cs > bs;
+        return candidate.getId() != null && current.getId() != null && candidate.getId() < current.getId();
     }
 
     private void fillReason(ObjectNode node, Rule rule, Map<String, Object> fact, ReviewScope scope) {

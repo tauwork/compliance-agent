@@ -48,6 +48,24 @@ public class Rule {
 
     private String dedupeKey;      // scenario + normalized dsl，用于重复规则识别
 
+    /** 同一义务的语义键；同一键下的多条规则是分支，用户侧按家族聚合展示。 */
+    private String mergeKey;
+
+    /** 家族内分支序号。 */
+    private Integer branchNo;
+
+    /** 是否参与判定；被合并的规则置 false 并写 mergedInto。 */
+    private Boolean effective;
+
+    /** 被合并到的目标规则 ID。 */
+    private Long mergedInto;
+
+    /** PUBLIC=公共属性，COMPANY=公司制度。 */
+    private String tier;
+
+    /** 公司制度的归属主体键；公共规则为空。 */
+    private String ownerCompanyKey;
+
     private String status;        // draft/trial/published/rejected
 
     private Boolean enabled;

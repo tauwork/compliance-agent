@@ -93,7 +93,9 @@ public class DroolsEvalService {
     public List<Rule> selectRules(String scenario, Collection<Long> setIds) {
         LambdaQueryWrapper<Rule> query = new LambdaQueryWrapper<Rule>()
                 .eq(Rule::getStatus, "published")
-                .eq(Rule::getEnabled, true);
+                .eq(Rule::getEnabled, true)
+                .and(w -> w.eq(Rule::getEffective, true).or().isNull(Rule::getEffective))
+                .isNull(Rule::getMergedInto);
         if (scenario != null && !scenario.isBlank()) {
             query.eq(Rule::getScenario, scenario);
         }

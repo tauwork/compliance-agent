@@ -78,6 +78,9 @@
                     <div v-else class="plaw">{{ h.name }}</div>
                     <div>{{ h.advice }}</div>
                     <div v-if="h.clauseRef" class="plaw">依据：{{ h.clauseRef }}</div>
+                    <div v-if="h.sources && h.sources.length > 1" class="plaw">
+                      同时依据：{{ h.sources.filter(s => s.code !== h.code).map(s => s.clauseRef || s.code).join('；') }}
+                    </div>
                     <div v-if="h.quote" class="plaw">{{ h.quote }}</div>
                   </div>
                   <div v-if="m.changed" class="prevs">

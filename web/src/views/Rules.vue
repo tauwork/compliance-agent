@@ -110,6 +110,7 @@
             <el-option label="已停用" value="off" />
           </el-select>
           <el-button @click="resetFilters">重置</el-button>
+          <el-button type="warning" plain @click="openMerge">合并预览</el-button>
           <span class="hint">共 {{ shown.length }} / {{ inSet.length }} 条</span>
         </div>
         <el-table :data="shown" stripe style="margin-top: 12px" @row-click="openRow" empty-text="这个规则集下没有符合条件的规则">
@@ -131,6 +132,12 @@
           <el-table-column label="状态" width="100">
             <template #default="{ row }">{{ statusText(row.status) }}</template>
           </el-table-column>
+          <el-table-column label="合并" width="120">
+            <template #default="{ row }">
+              <el-tag v-if="row.mergedInto" type="info" size="small">已并入 #{{ row.mergedInto }}</el-tag>
+              <el-tag v-else-if="row.mergeKey" type="success" size="small">同一义务</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="clauseRef" label="依据" min-width="180" show-overflow-tooltip />
           <el-table-column label="启用" width="80">
             <template #default="{ row }">
@@ -151,10 +158,19 @@
     <el-dialog v-model="open" :title="active ? `${active.code} ${active.name}` : '规则'" width="640px">
       <template v-if="active">
         <div class="meta">{{ scenarioName(active.scenario) }} · {{ statusText(active.status) }} · {{ active.clauseRef || '未填依据' }}</div>
+        <div v-if="active.mergeKey" class="meta">
+          同一义务：<span class="mono">{{ active.mergeKey }}</span>
+          <template v-if="active.tier"> · {{ active.tier === 'COMPANY' ? '公司制度' : '公共规则' }}</template>
+          <template v-if="active.mergedInto"> · 已并入 #{{ active.mergedInto }}</template>
+        </div>
         <div v-if="sources.length" class="rule-source">
           <div class="source-title">出处</div>
           <div v-for="s in sources" :key="s.id" class="source-row">
-            <div><b>{{ s.policyTitle || ('政策 #' + s.policyId) }}</b></div>
+            <div>
+              <b>{{ s.policyTitle || ('政策 #' + s.policyId) }}</b>
+              <el-tag v-if="s.sourceRole" size="small" effect="plain" style="margin-left:6px">{{ s.sourceRole === 'PRIMARY' ? '主依据' : s.sourceRole === 'INCLUDED' ? '纳入依据' : '参照' }}</el-tag>
+              <el-tag v-if="s.relation" size="small" type="info" effect="plain" style="margin-left:4px">{{ s.relation }}</el-tag>
+            </div>
             <div v-if="s.chapterPath" class="hint">{{ s.chapterPath }}</div>
             <div class="hint">
               {{ s.clauseNo || s.clauseKey || '条款' }}
@@ -221,6 +237,114 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="mergeDlg" title="规则合并" width="1100px">
+      <div class="merge-intro">
+        <div>
+          <b>把多份政策中的重复规则合并成一条</b>
+          <div class="hint">系统已按同一义务自动分组。勾选公共分支或公司规则，再点底部“合并选中”。</div>
+        </div>
+        <el-checkbox v-model="mergeOnlyActionable">只看可合并（已处理项自动移出）</el-checkbox>
+      </div>
+      <div class="merge-scroll">
+        <div v-for="row in visibleMergePlans" :key="row.mergeKey" class="merge-family">
+          <div class="merge-family-head">
+            <el-checkbox :model-value="familyChecked(row)" :indeterminate="familyIndeterminate(row)"
+                         :disabled="!familySelectable(row)" @change="toggleFamily(row, $event)" />
+            <div class="merge-family-title">
+              <b>{{ familyTitle(row) }}</b>
+              <span class="hint">{{ familySubtitle(row) }}</span>
+            </div>
+            <el-button v-if="familySelectable(row)" link type="primary" size="small"
+                       @click="quickMergeFamily(row)">合并此家族</el-button>
+            <el-tooltip :content="row.mergeKey" placement="top">
+              <span class="merge-tech">技术信息</span>
+            </el-tooltip>
+          </div>
+          <div class="merge-family-body">
+            <div class="merge-group">
+              <div class="merge-group-title">公共规则 <span class="hint">{{ row.publicBranches?.length || 0 }} 个分支</span></div>
+              <div v-for="b in row.publicBranches" :key="b.branchKey || b.dimension" class="merge-branch">
+                <div class="merge-line">
+                  <el-checkbox v-model="b.selected" :disabled="!b.selectable" @change="syncFamily(row)" />
+                  <b>{{ branchTitle(b) }}</b>
+                  <span v-if="branchUnmergedLosers(b).length" class="hint">
+                    {{ b.rules?.length || 0 }} 条 → {{ b.winners?.length || 0 }} 条
+                  </span>
+                  <span v-else class="hint">
+                    {{ b.winners?.length || 0 }} 条生效
+                    <template v-if="branchMergedCount(b)"> · 已并入 {{ branchMergedCount(b) }} 条</template>
+                  </span>
+                  <el-button v-if="(b.rules?.length || 0) > (b.winners?.length || 0)" link type="primary" size="small"
+                             @click="toggleBranch(b)">{{ b.expanded ? '收起' : '展开' }}</el-button>
+                  <el-button v-if="b.selectable" link type="primary" size="small"
+                             @click="quickMergeBranch(row, b)">合并此分支</el-button>
+                  <el-tooltip :content="b.dimension" placement="top">
+                    <span class="merge-tech">条件</span>
+                  </el-tooltip>
+                </div>
+                <div v-for="w in b.winners" :key="w.code">
+                  <div class="hint">{{ w.code }} {{ w.name }}（{{ w.severity }}）</div>
+                  <template v-if="b.expanded">
+                    <div v-for="l in losersFor(b, w)" :key="l.code" class="hint" style="padding-left:18px">
+                      {{ l.effective === false ? '包含' : '并入' }}
+                      {{ l.code }} {{ l.name }}（{{ l.severity }}） · {{ relationText(l.relation) }}
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+            <div v-if="row.companyBranches?.length" class="merge-group">
+              <div class="merge-group-title">公司制度</div>
+              <div v-for="c in row.companyBranches" :key="c.ownerCompanyKey" class="merge-branch">
+                <div class="merge-line">
+                  <el-checkbox v-model="c.selected" :disabled="!companySelectable(c)" @change="toggleCompany(c)" />
+                  <b>{{ c.ownerCompanyKey }}</b>
+                  <span class="hint">{{ c.rules?.length || 0 }} 条</span>
+                  <el-button v-if="companySelectable(c) && companyRelations(c).length === 1" link type="primary" size="small"
+                             @click="quickMergeCompany(row, c)">{{ companyActionLabel(companyRelations(c)[0]) }}</el-button>
+                </div>
+                <div v-for="r in c.rules" :key="r.rule.code">
+                  <div class="merge-line" style="padding-left:18px">
+                    <el-checkbox v-model="r.selected" :disabled="!r.selectable"
+                                 @change="syncCompany(c); syncFamily(row)" />
+                    <span class="hint">
+                      {{ r.rule.code }} {{ r.rule.name }}（{{ r.rule.severity }}） · {{ relationText(r.relation) }}
+                    </span>
+                    <el-tag v-if="companyApplied(r)" size="small" type="success" effect="plain">
+                      {{ companyAppliedLabel(r) }}
+                    </el-tag>
+                    <el-button v-if="r.selectable && companyRelations(c).length > 1" link type="primary" size="small"
+                               @click="quickMergeCompanyRule(row, c, r)">{{ companyActionLabel(r.relation) }}</el-button>
+                  </div>
+                  <div v-if="r.baseline?.length" class="hint" style="padding-left:42px">
+                    公共基线：
+                    <span v-for="(b, bi) in r.baseline" :key="b.code">
+                      {{ bi ? '；' : '' }}{{ b.code }} {{ b.name }}（{{ b.severity }}）
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-if="!visibleMergePlans.length" class="merge-empty">没有可合并的规则</div>
+      </div>
+      <template #footer>
+        <div class="merge-footer">
+          <span class="hint">
+            已选 {{ selectedCount }} 项
+            <template v-if="selectedCount">（{{ selectedBranchCount }} 个公共分支、{{ selectedCompanyRuleCount }} 条公司规则）</template>
+          </span>
+          <div class="ops">
+            <el-button size="small" @click="clearMergeSelection">清空</el-button>
+            <el-button size="small" @click="mergeDlg = false">关闭</el-button>
+            <el-button size="small" type="primary" :disabled="selectedCount === 0" :loading="merging"
+                       @click="doMerge">合并选中 {{ selectedCount }}</el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="pointDlg.visible" title="发布前归点" width="560px">
       <p class="hint" style="margin: 0 0 10px">发布规则必须挂到判定点上（审核叙事的固定关卡）；门槛/变动/过渡类可再选角色。</p>
       <div v-for="(row, ri) in pointDlg.rows" :key="row.id" class="point-row">
@@ -246,7 +370,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 
 const tree = ref([])
@@ -277,6 +401,10 @@ const points = ref([])
 const roles = ref([])
 const pointDlg = ref({ visible: false, rows: [] })
 const PUBLISH_RESOLUTIONS = ['approve', 'pick_left', 'pick_right']
+const mergeDlg = ref(false)
+const mergePlans = ref([])
+const mergeOnlyActionable = ref(false)
+const merging = ref(false)
 
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${setName.value || '规则集'}`)
 const inSet = computed(() => rules.value.filter(r => r.setId === setId.value))
@@ -357,6 +485,150 @@ function reviewActions(type) {
   if (type === 'new_rule') return [{ resolution: 'approve', label: '通过', type: 'primary' }, { resolution: 'reject', label: '驳回', type: 'danger' }]
   if (type === 'add_basis') return [{ resolution: 'add_basis', label: '补上依据', type: 'primary' }, { resolution: 'skip_basis', label: '不补', type: '' }]
   return [{ resolution: 'keep_both', label: '两条都进入预审', type: 'primary' }, { resolution: 'keep_wider', label: '只留更宽的一条', type: '' }]
+}
+function familyTitle(plan) {
+  const stage = plan?.stage || ''
+  const point = String(plan?.mergeKey || '').split('|')[1] || ''
+  const stageLabels = {
+    LEASING: '公开招租', NOTICE: '招租公告', SCHEME: '招租方案', SCHEME_PUBLICITY: '方案公示',
+    PLATFORM_SUBMIT: '平台提交', CONTRACT: '合同管理', CONTRACT_FILING: '合同备案',
+    FILING: '备案', APPROVAL: '审批', DECISION: '内部决策', ADMISSION: '标的准入',
+    EXCEPTION: '非公开例外', APPRAISAL: '评估'
+  }
+  const pointLabels = {
+    PATH_GATE: '招租路径', PLATFORM_NOTICE: '平台公告', SCHEME: '招租方案',
+    SCHEME_PUBLICITY: '方案公示', APPROVAL: '审批', FILING: '备案', DECISION: '内部决策',
+    CONTRACT: '合同管理', ADMISSION: '标的准入', EXCEPTION: '非公开例外', APPRAISAL: '评估'
+  }
+  return stageLabels[stage] || pointLabels[point] || '规则合并'
+}
+function familyProcessedCount(plan) {
+  let count = 0
+  for (const b of plan.publicBranches || []) {
+    count += (b.rules || []).filter(r => r.effective === false || r.mergedInto != null).length
+  }
+  for (const c of plan.companyBranches || []) {
+    count += (c.rules || []).filter(r => companyApplied(r)).length
+  }
+  return count
+}
+function familySubtitle(plan) {
+  const branches = plan.allPublicBranchCount ?? (plan.publicBranches?.length || 0)
+  const companies = plan.allCompanyRuleCount
+    ?? (plan.companyBranches || []).reduce((n, c) => n + (c.rules?.length || 0), 0)
+  const processed = plan.processedCount ?? familyProcessedCount(plan)
+  return `公共规则 ${branches} 个分支 · 公司规则 ${companies} 条`
+    + (processed ? ` · 已处理 ${processed} 条` : '')
+}
+function branchTitle(branch) {
+  const dim = String(branch?.dimension || '')
+  if (dim.includes('lease_area_sqm')) return '面积门槛'
+  if (dim.includes('monthly_rent')) return '租金门槛'
+  if (dim.includes('public_notice_days')) return '公示期限'
+  if (dim.includes('lease_term_months')) return '租赁期限'
+  if (dim.includes('platform_type')) return '发布渠道'
+  if (dim.includes('change_type')) return '核心条款变更'
+  if (dim.includes('material:')) return '申报材料'
+  if (dim.includes('lease_method') && dim.includes('nonpublic_lawfulness')) return '一般非公开情形'
+  return branch?.winners?.[0]?.name || '条件分支'
+}
+const visibleMergePlans = computed(() => {
+  if (!mergeOnlyActionable.value) return mergePlans.value
+  return mergePlans.value.map(plan => {
+    const allBranches = plan.publicBranches || []
+    const allCompanies = plan.companyBranches || []
+    const publicBranches = allBranches.filter(b => b.selectable)
+    const companyBranches = allCompanies
+      .map(c => ({ ...c, rules: (c.rules || []).filter(r => r.selectable) }))
+      .filter(c => c.rules.length > 0)
+    if (!publicBranches.length && !companyBranches.length) return null
+    return {
+      ...plan,
+      publicBranches,
+      companyBranches,
+      allPublicBranchCount: allBranches.length,
+      allCompanyRuleCount: allCompanies.reduce((n, c) => n + (c.rules?.length || 0), 0),
+      processedCount: familyProcessedCount(plan)
+    }
+  }).filter(Boolean)
+})
+function relationText(relation) {
+  return { STRICTER: '更严', LOOSER: '更宽', EQUAL: '同标准', INCOMPARABLE: '不可比较', NO_BASELINE: '无公共基线' }[relation] || relation
+}
+function companyActionLabel(relation) {
+  return {
+    EQUAL: '纳入公共依据',
+    STRICTER: '保留公司规则',
+    LOOSER: '并入公共规则',
+    INCOMPARABLE: '保留双方',
+    NO_BASELINE: '保留公司规则'
+  }[relation] || '执行处理'
+}
+function companyRelations(company) {
+  return [...new Set((company.rules || []).filter(r => r.selectable).map(r => r.relation))]
+}
+function rulePolicyIds(rule) {
+  const out = new Set()
+  for (const id of rule?.policyIds || []) if (id != null) out.add(id)
+  if (rule?.policyId != null) out.add(rule.policyId)
+  for (const s of rule?.sources || []) if (s?.policyId != null) out.add(s.policyId)
+  return out
+}
+function companyApplied(row) {
+  if (!row || !row.rule) return false
+  if (row.rule.effective === false) return true
+  const included = (row.rule.sources || []).filter(s => s.sourceRole === 'INCLUDED')
+  if (!included.length) return false
+  const baselinePolicyIds = new Set()
+  for (const b of row.baseline || []) {
+    for (const id of rulePolicyIds(b)) baselinePolicyIds.add(id)
+  }
+  if (!baselinePolicyIds.size) return true
+  return included.some(s => baselinePolicyIds.has(s.policyId))
+}
+function companyAppliedLabel(row) {
+  const codes = (row?.baseline || []).map(b => b.code).filter(Boolean)
+  return codes.length ? `已纳入 ${codes.join('、')}` : '已纳入公共依据'
+}
+function mergeSuccessMessage(result) {
+  const branches = []
+  const companies = []
+  for (const plan of mergePlans.value) {
+    for (const b of plan.publicBranches || []) {
+      if (b.selected && b.selectable) branches.push(branchTitle(b))
+    }
+    for (const c of plan.companyBranches || []) {
+      for (const r of c.rules || []) {
+        if (r.selected && r.selectable) {
+          companies.push({
+            code: r.rule.code,
+            relation: r.relation,
+            baseline: (r.baseline || []).map(b => b.code).filter(Boolean).join('、') || '公共规则'
+          })
+        }
+      }
+    }
+  }
+  if (!branches.length && companies.length === 1) {
+    const r = companies[0]
+    if (r.relation === 'EQUAL') {
+      return `已将 ${r.baseline} 纳入 ${r.code} 的公共依据；公司规则保留，已从“只看可合并”列表移出。`
+    }
+    if (r.relation === 'STRICTER') {
+      return `已保留更严的公司规则 ${r.code}，并将 ${r.baseline} 作为公共底线纳入。`
+    }
+    if (r.relation === 'LOOSER') {
+      return `公司规则 ${r.code} 较宽，已并入公共规则 ${r.baseline}。`
+    }
+    if (r.relation === 'INCOMPARABLE') {
+      return `公司规则 ${r.code} 与公共基线不可比较，已保留双方。`
+    }
+    if (r.relation === 'NO_BASELINE') {
+      return `已保留公司规则 ${r.code}。`
+    }
+  }
+  return `已合并 ${result.appliedBranches ?? branches.length} 个公共分支、`
+    + `${result.appliedCompanyRules ?? companies.length} 条公司规则，变更 ${result.changed ?? 0} 条规则。`
 }
 function explainDsl(dsl) {
   if (!dsl) return ''
@@ -557,6 +829,181 @@ async function addSet() {
   if (category && set) pick(category, set)
 }
 
+function initMergeSelection() {
+  for (const plan of mergePlans.value) {
+    for (const b of plan.publicBranches || []) {
+      b.selected = false
+      const winnerCodes = new Set((b.winners || []).map(w => w.code))
+      b.selectable = (b.rules || []).some(r => !winnerCodes.has(r.code) && r.effective !== false)
+      b.expanded = b.selectable
+    }
+    for (const c of plan.companyBranches || []) {
+      c.selected = false
+      for (const r of c.rules || []) {
+        r.selected = false
+        r.selectable = r.rule?.effective !== false && !companyApplied(r)
+      }
+      syncCompany(c)
+    }
+  }
+}
+function branchMergedCount(branch) {
+  return (branch.rules || []).filter(r => r.effective === false || r.mergedInto != null).length
+}
+function branchUnmergedLosers(branch) {
+  const winnerCodes = new Set((branch.winners || []).map(w => w.code))
+  return (branch.rules || []).filter(r => !winnerCodes.has(r.code) && r.effective !== false)
+}
+function losersFor(branch, winner) {
+  return (branch.rules || []).filter(r => r.targetCode === winner.code || r.targetId === winner.id)
+}
+function toggleBranch(branch) {
+  branch.expanded = !branch.expanded
+}
+function familyChildren(plan) {
+  const out = [...(plan.publicBranches || [])]
+  for (const c of plan.companyBranches || []) out.push(...(c.rules || []))
+  return out
+}
+function familySelectable(plan) {
+  return familyChildren(plan).some(x => x.selectable)
+}
+function familyChecked(plan) {
+  const children = familyChildren(plan).filter(x => x.selectable)
+  return children.length > 0 && children.every(x => x.selected)
+}
+function familyIndeterminate(plan) {
+  const children = familyChildren(plan).filter(x => x.selectable)
+  return children.some(x => x.selected) && !children.every(x => x.selected)
+}
+function toggleFamily(plan, value) {
+  for (const b of plan.publicBranches || []) if (b.selectable) b.selected = value
+  for (const c of plan.companyBranches || []) {
+    c.selected = value
+    for (const r of c.rules || []) if (r.selectable) r.selected = value
+  }
+}
+function companySelectable(c) {
+  return (c.rules || []).some(r => r.selectable)
+}
+function toggleCompany(c) {
+  for (const r of c.rules || []) if (r.selectable) r.selected = c.selected
+}
+function syncCompany(c) {
+  const rules = (c.rules || []).filter(r => r.selectable)
+  c.selected = rules.length > 0 && rules.every(r => r.selected)
+}
+function syncFamily(plan) {
+  for (const c of plan.companyBranches || []) syncCompany(c)
+}
+function clearMergeSelection() {
+  for (const plan of mergePlans.value) {
+    for (const b of plan.publicBranches || []) b.selected = false
+    for (const c of plan.companyBranches || []) {
+      c.selected = false
+      for (const r of c.rules || []) r.selected = false
+    }
+  }
+}
+function buildMergeSelections() {
+  const out = []
+  for (const plan of mergePlans.value) {
+    for (const b of plan.publicBranches || []) {
+      if (b.selected && b.selectable) {
+        out.push({ type: 'PUBLIC_BRANCH', mergeKey: plan.mergeKey, branchKey: b.branchKey || b.dimension })
+      }
+    }
+    for (const c of plan.companyBranches || []) {
+      for (const r of c.rules || []) {
+        if (r.selected && r.selectable) {
+          out.push({ type: 'COMPANY_RULE', mergeKey: plan.mergeKey, ruleId: r.rule.id })
+        }
+      }
+    }
+  }
+  return out
+}
+const selectedBranchCount = computed(() =>
+  mergePlans.value.reduce((n, plan) => n + (plan.publicBranches || []).filter(b => b.selected).length, 0))
+const selectedCompanyRuleCount = computed(() =>
+  mergePlans.value.reduce((n, plan) => n + (plan.companyBranches || [])
+    .reduce((m, c) => m + (c.rules || []).filter(r => r.selected).length, 0), 0))
+const selectedCount = computed(() => selectedBranchCount.value + selectedCompanyRuleCount.value)
+
+async function refreshMerge(target) {
+  mergePlans.value = await getMergePreview(target)
+  initMergeSelection()
+  mergeDlg.value = true
+}
+async function openMerge() {
+  const target = scenario.value === 'all' ? 'lease' : scenario.value
+  try {
+    mergeOnlyActionable.value = false
+    await refreshMerge(target)
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '合并预览失败')
+  }
+}
+function quickMergeBranch(plan, branch) {
+  clearMergeSelection()
+  branch.selected = true
+  syncFamily(plan)
+  doMerge()
+}
+function quickMergeCompany(plan, company) {
+  clearMergeSelection()
+  company.selected = true
+  toggleCompany(company)
+  syncFamily(plan)
+  doMerge()
+}
+function quickMergeCompanyRule(plan, company, ruleRow) {
+  clearMergeSelection()
+  ruleRow.selected = true
+  syncCompany(company)
+  syncFamily(plan)
+  doMerge()
+}
+function quickMergeFamily(plan) {
+  clearMergeSelection()
+  toggleFamily(plan, true)
+  doMerge()
+}
+async function doMerge() {
+  const target = scenario.value === 'all' ? 'lease' : scenario.value
+  const selections = buildMergeSelections()
+  if (!selections.length) {
+    ElMessage.warning('请先勾选要合并的分支或公司规则')
+    return
+  }
+  const branchCount = selections.filter(s => s.type === 'PUBLIC_BRANCH').length
+  const companyCount = selections.filter(s => s.type === 'COMPANY_RULE').length
+  try {
+    await ElMessageBox.confirm(
+      `将合并 ${branchCount} 个公共分支、${companyCount} 条公司规则。确认执行？`,
+      '应用合并',
+      { type: 'warning', confirmButtonText: '执行合并', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  merging.value = true
+  try {
+    const result = await applyRuleMerge({ scenario: target, dryRun: false, selections })
+    ElMessage.success({ message: mergeSuccessMessage(result), duration: 5000 })
+    // 留在合并主界面，刷新预览让“已纳入/已并入”状态立即可见。
+    await refreshMerge(target)
+    await load()
+  } catch (e) {
+    if (e.response?.status === 409) {
+      ElMessage.warning(e.response?.data?.message || '合并预览已变化，请刷新后重试')
+      await openMerge()
+    } else {
+      ElMessage.error(e.response?.data?.message || '合并失败')
+    }
+  } finally {
+    merging.value = false
+  }
+}
+
 async function loadPoints() {
   try {
     const data = await getDecisionPoints()
@@ -611,4 +1058,23 @@ onMounted(() => {
 .evidence-quote { border-left-color: #e6a23c !important; background: #fffaf2 !important; }
 .evidence-head { font-size: 12px; color: #8a6d3b; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
 .src-label { display: block; font-size: 12px; color: #8a94a6; margin-bottom: 2px; }
+.merge-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.merge-intro b { font-size: 14px; }
+.merge-scroll { max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+.merge-family { border: 1px solid #e6edf7; border-radius: 10px; margin-bottom: 12px; background: #fff; }
+.merge-family-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #f8fbff; border-bottom: 1px solid #eef1f6; }
+.merge-family-title { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.merge-family-title b { font-size: 14px; }
+.merge-family-body { padding: 8px 12px 10px; }
+.merge-group + .merge-group { border-top: 1px dashed #eef1f6; margin-top: 8px; padding-top: 8px; }
+.merge-group-title { font-size: 12px; font-weight: 700; color: #5d6f88; margin: 4px 0; }
+.merge-tech { font-size: 11px; color: #b0b8c4; cursor: help; }
+.merge-empty { padding: 24px; text-align: center; color: #8b99ad; }
+.merge-branch { padding: 6px 0; border-top: 1px dashed #eef1f6; }
+.merge-branch:first-child { border-top: none; }
+.merge-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.merge-line .el-checkbox { margin-right: 0; }
+.merge-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.merge-footer .ops { display: flex; gap: 8px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 </style>

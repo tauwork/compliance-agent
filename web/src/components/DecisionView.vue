@@ -25,6 +25,12 @@
           <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
           <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
         </div>
+        <div v-if="includedRules(r.code).length" class="dv-included">
+          包含规则：
+          <span v-for="m in includedRules(r.code)" :key="m.code" class="dv-included-item">
+            {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
+          </span>
+        </div>
         <div v-if="hitOpen === r.code && (r.evidence || []).length" class="dv-ev">
           <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
           <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
@@ -68,6 +74,12 @@
           </span>
           <span v-if="r.hit && (r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
         </div>
+        <div v-if="includedRules(r.code).length" class="dv-included">
+          包含规则：
+          <span v-for="m in includedRules(r.code)" :key="m.code" class="dv-included-item">
+            {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
+          </span>
+        </div>
         <div v-if="hitOpen === r.code && r.hit && (r.evidence || []).length" class="dv-ev">
           <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
           <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
@@ -83,11 +95,38 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { getRules } from '../api'
 
 const props = defineProps({ view: { type: Object, default: null } })
 const open = ref(null)
 const hitOpen = ref(null)
+const allRules = ref([])
+
+onMounted(async () => {
+  try {
+    allRules.value = await getRules()
+  } catch {
+    allRules.value = []
+  }
+})
+
+const includedByCode = computed(() => {
+  const byId = new Map(allRules.value.filter(r => r.id != null).map(r => [r.id, r]))
+  const out = new Map()
+  for (const rule of allRules.value) {
+    if (rule.mergedInto == null) continue
+    const parent = byId.get(rule.mergedInto)
+    if (!parent || !parent.code) continue
+    if (!out.has(parent.code)) out.set(parent.code, [])
+    out.get(parent.code).push(rule)
+  }
+  return out
+})
+
+function includedRules(code) {
+  return includedByCode.value.get(code) || []
+}
 
 function toggleHit(code) {
   hitOpen.value = hitOpen.value === code ? null : code
@@ -163,6 +202,8 @@ function reasonLabel(reason) {
 .dv-verdict.hit { color: #c0392b; font-weight: 700; }
 .dv-verdict.miss { color: #b7791f; }
 .dv-missing { margin-top: 2px; font-size: 12px; color: #5d6f88; }
+.dv-included { margin-top: 4px; font-size: 12px; color: #8a6d3b; background: #fffaf2; border-left: 3px solid #e6a23c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
+.dv-included-item { margin-left: 6px; }
 .dv-rule-h.clickable { cursor: pointer; }
 .dv-arrow { font-size: 11px; color: #b4321f; }
 .dv-ev { margin-top: 4px; background: #fff; border: 1px solid #f0d9d5; border-radius: 6px; padding: 6px 10px; }
