@@ -72,7 +72,12 @@ public class ChatHistoryService {
 
     /** 落用户提问，会话计数 +1、更新时间置为当前 */
     public AgentMessage addUser(Long conversationId, String content) {
-        AgentMessage msg = insert(conversationId, "user", content);
+        return addUser(conversationId, content, "chat", null);
+    }
+
+    /** 落用户提问（带消息类型与结构化载荷，用于预审表单快照） */
+    public AgentMessage addUser(Long conversationId, String content, String kind, String payload) {
+        AgentMessage msg = insert(conversationId, "user", content, kind, payload);
         touch(conversationId);
         return msg;
     }
@@ -84,6 +89,7 @@ public class ChatHistoryService {
         msg.setRole("assistant");
         msg.setContent(content);
         msg.setSources(sourcesJson);
+        msg.setKind("chat");
         msg.setMode(mode);
         msg.setLatencyMs(latencyMs);
         messageMapper.insert(msg);
@@ -91,10 +97,24 @@ public class ChatHistoryService {
         return msg;
     }
 
-    /** 最近 turns 轮（turns*2 条），返回正序，用于拼上下文 */
+    /** 落助手事件消息（预审结果卡片等）：不参与后续纯问答上下文拼接 */
+    public AgentMessage addAssistantEvent(Long conversationId, String content, String kind, String payload) {
+        AgentMessage msg = new AgentMessage();
+        msg.setConversationId(conversationId);
+        msg.setRole("assistant");
+        msg.setContent(content);
+        msg.setKind(kind);
+        msg.setPayload(payload);
+        messageMapper.insert(msg);
+        touch(conversationId);
+        return msg;
+    }
+
+    /** 最近 turns 轮纯问答消息（turns*2 条），返回正序，用于拼上下文 */
     public List<AgentMessage> recent(Long conversationId, int turns) {
         List<AgentMessage> rows = messageMapper.selectList(new LambdaQueryWrapper<AgentMessage>()
                 .eq(AgentMessage::getConversationId, conversationId)
+                .eq(AgentMessage::getKind, "chat")
                 .orderByDesc(AgentMessage::getId)
                 .last("LIMIT " + Math.max(1, turns * 2)));
         List<AgentMessage> asc = new ArrayList<>(rows);
@@ -121,11 +141,14 @@ public class ChatHistoryService {
                 .set(AgentConversation::getDeleted, 1)) > 0;
     }
 
-    private AgentMessage insert(Long conversationId, String role, String content) {
+    private AgentMessage insert(Long conversationId, String role, String content,
+                                String kind, String payload) {
         AgentMessage msg = new AgentMessage();
         msg.setConversationId(conversationId);
         msg.setRole(role);
         msg.setContent(content);
+        msg.setKind(kind == null || kind.isBlank() ? "chat" : kind);
+        msg.setPayload(payload);
         messageMapper.insert(msg);
         return msg;
     }

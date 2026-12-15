@@ -27,6 +27,10 @@ public class AgentMessage {
 
     private String sources;     // 依据条款 JSON 字符串
 
+    private String kind;        // chat / precheck_user / precheck_result
+
+    private String payload;     // 预审消息的结构化 JSON 快照（表单与预审结果）
+
     private String mode;        // deepseek / demo-fallback
 
     private Integer latencyMs;

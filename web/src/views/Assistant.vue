@@ -54,7 +54,7 @@
 
             <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
               <div class="av">{{ m.role === 'user' ? '问' : '答' }}</div>
-              <div class="bb" :class="{ wide: m.kind === 'precheck' }">
+              <div class="bb" :class="{ wide: m.kind === 'precheck' || m.kind === 'precheck-user', 'precheck-user-bb': m.kind === 'precheck-user' }">
                 <div v-if="m.kind === 'precheck'" class="pcard" :class="'is-' + (m.result || 'pass').toLowerCase()">
                   <div class="pcard-h">
                     <b>预审意见 · {{ m.declNo }}</b>
@@ -92,6 +92,10 @@
                     <el-button size="small" type="primary" plain @click="applyRevision(m)">按建议再预审</el-button>
                   </div>
                   </div>
+                </div>
+                <div v-else-if="m.kind === 'precheck-user'" class="precheck-user-wrap">
+                  <div class="txt">{{ m.text }}</div>
+                  <PrecheckFormSnapshot :scenario="m.scenario" :form="m.form" />
                 </div>
                 <div v-else-if="m.mode === 'no-hit'" class="nohit">{{ m.text }}</div>
                 <div v-else-if="m.role === 'assistant'" class="txt">
@@ -505,6 +509,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { chat, deleteConversation, extractLeaseAttachments, getConversations, getMessages, submitGuarantee, submitLease, submitPrecheck } from '../api'
 import MaterialChecklist from '../components/MaterialChecklist.vue'
 import DecisionView from '../components/DecisionView.vue'
+import PrecheckFormSnapshot from '../components/PrecheckFormSnapshot.vue'
 import { session } from '../session'
 import { reviseForm, revisionRows, scenarioName } from '../revise'
 
@@ -661,11 +666,72 @@ function relTime(s) {
   return pad(d.getMonth() + 1) + '-' + pad(d.getDate())
 }
 
+function parsePayload(raw) {
+  if (!raw) return {}
+  if (typeof raw === 'object') return raw
+  try {
+    const obj = JSON.parse(raw)
+    return obj && typeof obj === 'object' ? obj : {}
+  } catch (e) {
+    return {}
+  }
+}
+
+function normalizeHits(raw) {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string') return parseHits(raw)
+  return []
+}
+
+function textBubble(r) {
+  const sources = parseSources(r.sources)
+  // 依据条款：3 条以内直接展开，多了默认收起，避免长列表把气泡撑满
+  return { role: r.role, text: r.content, sources, open: sources.length <= 3, mode: r.mode, flash: null }
+}
+
 function toBubbles(rows) {
   return rows.map(r => {
-    const sources = parseSources(r.sources)
-    // 依据条款：3 条以内直接展开，多了默认收起，避免长列表把气泡撑满
-    return { role: r.role, text: r.content, sources, open: sources.length <= 3, mode: r.mode, flash: null }
+    if (r.kind === 'precheck_user') {
+      const p = parsePayload(r.payload)
+      if (!p.form) return textBubble(r)
+      return {
+        role: 'user',
+        kind: 'precheck-user',
+        text: r.content,
+        scenario: p.scenario || '',
+        form: p.form,
+        sources: [],
+        mode: r.mode,
+        flash: null
+      }
+    }
+    if (r.kind === 'precheck_result') {
+      const p = parsePayload(r.payload)
+      if (!p.form && !p.declNo) return textBubble(r)
+      const scenario = p.scenario || ''
+      const form = p.form || {}
+      const hits = normalizeHits(p.hits)
+      const revRows = scenario ? revisionRows(scenario, form, hits) : []
+      const next = scenario ? reviseForm(scenario, form, hits).next : {}
+      return {
+        role: 'assistant',
+        kind: 'precheck',
+        scenario,
+        form,
+        declNo: p.declNo || '',
+        result: p.result || 'PASS',
+        hits,
+        rows: revRows,
+        decisionView: p.decisionView || null,
+        rawOpen: false,
+        changed: revRows.some(row => row.changed),
+        next,
+        sources: [],
+        mode: r.mode,
+        flash: null
+      }
+    }
+    return textBubble(r)
   })
 }
 
@@ -821,17 +887,25 @@ async function runPrecheck() {
   if (precheckBusy.value || loading.value) return
   const snapshot = JSON.parse(JSON.stringify(form))
   precheckBusy.value = true
-  messages.value.push({ role: 'user', text: `发起${scenarioName(id)}预审：${name}` })
+  messages.value.push({
+    role: 'user',
+    kind: 'precheck-user',
+    scenario: id,
+    form: snapshot,
+    text: `发起${scenarioName(id)}预审：${name}`
+  })
   await scrollBottom()
   try {
     const call = id === 'guarantee' ? submitGuarantee : id === 'lease' ? submitLease : submitPrecheck
-    const r = await call(snapshot)
+    const r = await call(snapshot, activeId.value || undefined)
+    if (r.conversationId) activeId.value = r.conversationId
     const hits = parseHits(r.opinion?.hits)
     const rows = revisionRows(id, snapshot, hits)
     messages.value.push({
       role: 'assistant',
       kind: 'precheck',
       scenario: id,
+      form: snapshot,
       declNo: r.declaration?.declNo || '',
       result: r.opinion?.result || 'PASS',
       hits,
@@ -842,6 +916,7 @@ async function runPrecheck() {
       next: reviseForm(id, snapshot, hits).next
     })
     scene.value = ''
+    try { await loadList() } catch (e) { /* 列表刷新失败不影响本次预审结果展示 */ }
   } catch (e) {
     messages.value.push({ role: 'assistant', text: '预审失败：' + (e.response?.data?.message || e.message) })
   } finally {
@@ -989,6 +1064,8 @@ watch(() => session.user?.id, () => {
 .msg .bb.wide { max-width: min(760px, 94%); }
 .msg.user .bb { background: #0A1B33; border-color: #0A1B33; color: #fff;
   border-radius: 10px 2px 10px 10px; }
+.msg.user .bb.precheck-user-bb { background: #fff; border-color: #e6ebf2; color: #0A1B33; }
+.precheck-user-wrap .txt { font-weight: 600; color: #0A1B33; }
 .txt { white-space: pre-wrap; word-break: break-word; }
 .cite { display: inline; margin: 0 1px; padding: 0 2px; border: none; border-radius: 3px;
   background: transparent; color: #2C75B8; font: inherit; line-height: 1; cursor: pointer;

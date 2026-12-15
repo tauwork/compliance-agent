@@ -114,11 +114,22 @@ export const setDefaultModel = (id) => http.post(`/system/models/${id}/default`)
 export const toggleModel = (id, enabled) => http.put(`/system/models/${id}/toggle`, null, { params: { enabled } }).then(r => r.data)
 export const testModel = (b) => http.post('/system/models/test', b).then(r => r.data)
 
-// 预审/申报（三场景）
-export const submitPrecheck = (payload) => http.post('/precheck', payload).then(r => r.data)
-export const submitGuarantee = (payload) => http.post('/precheck/guarantee', payload).then(r => r.data)
+// 预审/申报（三场景）：工作台提交时带 recordHistory=1（已有会话再带 conversationId），
+// 后端把本轮表单快照与预审结果写入工作台会话，返回 conversationId。
+const precheckParams = (conversationId) => ({
+  recordHistory: 1,
+  ...(conversationId ? { conversationId } : {})
+})
+export const submitPrecheck = (payload, conversationId) =>
+  http.post('/precheck', payload, { params: precheckParams(conversationId) }).then(r => r.data)
+export const submitGuarantee = (payload, conversationId) =>
+  http.post('/precheck/guarantee', payload, { params: precheckParams(conversationId) }).then(r => r.data)
 // 预审会阅读附件做内容核查，耗时比普通请求长
-export const submitLease = (payload) => http.post('/precheck/lease', payload, { timeout: 180000 }).then(r => r.data)
+export const submitLease = (payload, conversationId) =>
+  http.post('/precheck/lease', payload, {
+    params: precheckParams(conversationId),
+    timeout: 180000
+  }).then(r => r.data)
 export const extractLeaseAttachments = (files) => {
   const fd = new FormData()
   files.forEach(f => fd.append('files', f))

@@ -4,6 +4,7 @@ import com.pcmvp.audit.domain.Declaration;
 import com.pcmvp.audit.domain.InspectionRun;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.review.DocumentReviewSink;
+import com.pcmvp.audit.review.PrecheckConversationSink;
 import com.pcmvp.audit.service.AuditLogQueryService;
 import com.pcmvp.audit.service.HashChainService;
 import com.pcmvp.audit.service.PrecheckService;
@@ -34,6 +35,7 @@ public class AuditController {
     private final AuditLogQueryService auditLogQueryService;
     private final com.pcmvp.audit.service.InspectionService inspectionService;
     private final ObjectProvider<DocumentReviewSink> reviewSink;
+    private final ObjectProvider<PrecheckConversationSink> conversationSink;
 
     public AuditController(PrecheckService precheckService, RiskEventService riskEventService,
                            StatsService statsService, HashChainService chainService,
@@ -41,7 +43,8 @@ public class AuditController {
                            com.pcmvp.audit.service.GuaranteePrecheckService guaranteePrecheckService,
                            com.pcmvp.audit.service.LeasePrecheckService leasePrecheckService,
                            com.pcmvp.audit.service.InspectionService inspectionService,
-                           ObjectProvider<DocumentReviewSink> reviewSink) {
+                           ObjectProvider<DocumentReviewSink> reviewSink,
+                           ObjectProvider<PrecheckConversationSink> conversationSink) {
         this.precheckService = precheckService;
         this.riskEventService = riskEventService;
         this.statsService = statsService;
@@ -51,14 +54,21 @@ public class AuditController {
         this.leasePrecheckService = leasePrecheckService;
         this.inspectionService = inspectionService;
         this.reviewSink = reviewSink;
+        this.conversationSink = conversationSink;
     }
 
     /** 提交资产处置申报单并同步预审（返回申报单+意见单+命中明细） */
     @PostMapping("/api/precheck")
-    public Map<String, Object> submit(@RequestBody Declaration d) {
+    public Map<String, Object> submit(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                                      @RequestParam(required = false) Long conversationId,
+                                      @RequestParam(required = false) Boolean recordHistory,
+                                      @RequestBody Declaration d) {
         Map<String, Object> out = precheckService.submit(d);
         recordPrecheck(out, "asset", d.getAssetName(),
                 "资产处置申报。处置方式：" + text(d.getDisposalMode()) + "；决议文号：" + text(d.getResolutionNo()));
+        if (conversationId != null || Boolean.TRUE.equals(recordHistory)) {
+            recordConversation(out, userId, conversationId, "asset", d.getAssetName(), d);
+        }
         return out;
     }
 
@@ -68,10 +78,16 @@ public class AuditController {
     private final com.pcmvp.audit.service.LeasePrecheckService leasePrecheckService;
 
     @PostMapping("/api/precheck/guarantee")
-    public Map<String, Object> submitGuarantee(@RequestBody com.pcmvp.audit.domain.GuaranteeDeclaration d) {
+    public Map<String, Object> submitGuarantee(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                                               @RequestParam(required = false) Long conversationId,
+                                               @RequestParam(required = false) Boolean recordHistory,
+                                               @RequestBody com.pcmvp.audit.domain.GuaranteeDeclaration d) {
         Map<String, Object> out = guaranteePrecheckService.submit(d);
         recordPrecheck(out, "guarantee", d.getGuaranteeee(),
                 "对外担保申报。担保人：" + text(d.getGuarantor()) + "；被担保人：" + text(d.getGuaranteeee()));
+        if (conversationId != null || Boolean.TRUE.equals(recordHistory)) {
+            recordConversation(out, userId, conversationId, "guarantee", d.getGuaranteeee(), d);
+        }
         return out;
     }
 
@@ -88,10 +104,16 @@ public class AuditController {
     // ============ 场景C：资产租赁 ============
 
     @PostMapping("/api/precheck/lease")
-    public Map<String, Object> submitLease(@RequestBody com.pcmvp.audit.domain.LeaseDeclaration d) {
+    public Map<String, Object> submitLease(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                                           @RequestParam(required = false) Long conversationId,
+                                           @RequestParam(required = false) Boolean recordHistory,
+                                           @RequestBody com.pcmvp.audit.domain.LeaseDeclaration d) {
         Map<String, Object> out = leasePrecheckService.submit(d);
         recordPrecheck(out, "lease", d.getAssetName(),
                 "资产租赁申报。招租方式：" + text(d.getLeaseMethod()) + "；租期（月）：" + (d.getLeaseTermMonths() == null ? "未填" : d.getLeaseTermMonths()));
+        if (conversationId != null || Boolean.TRUE.equals(recordHistory)) {
+            recordConversation(out, userId, conversationId, "lease", d.getAssetName(), d);
+        }
         return out;
     }
 
@@ -206,6 +228,20 @@ public class AuditController {
                     summarize(out.get("hits")), "precheck:" + scenario + ":" + op.getId(), decisionViewJson(out.get("decisionView")));
         } catch (RuntimeException ex) {
             log.warn("预审写入审核记录失败: {}", ex.getMessage());
+        }
+    }
+
+    /** 把本单表单快照和预审结果写入 AI 工作台会话；失败不影响预审主流程 */
+    private void recordConversation(Map<String, Object> out, Long userId, Long conversationId,
+                                    String scenario, String name, Object form) {
+        if (out == null) return;
+        try {
+            PrecheckConversationSink sink = conversationSink.getIfAvailable();
+            if (sink == null) return;
+            Long convId = sink.record(userId, conversationId, scenario, name, form, out);
+            if (convId != null) out.put("conversationId", convId);
+        } catch (RuntimeException ex) {
+            log.warn("预审写入工作台会话失败: {}", ex.getMessage());
         }
     }
 
