@@ -183,8 +183,8 @@ public class DocumentAuditService {
         return saved;
     }
 
-    /** 已保存的租赁表单覆盖附件抽取。金额写着 XX 这类占位时不当成数值。 */
-    private boolean mergeLeaseForm(BizDocument doc, Map<String, Object> fact) {
+    /** 已保存的租赁表单覆盖附件抽取。金额写着 XX 这类占位时不当成数值。包级可见以便单测派生逻辑。 */
+    boolean mergeLeaseForm(BizDocument doc, Map<String, Object> fact) {
         if (doc.getFormJson() == null || doc.getFormJson().isBlank()) return false;
         Map<String, Object> form;
         try {
@@ -220,6 +220,12 @@ public class DocumentAuditService {
         } else {
             String platform = mapPlatform(exchange);
             if (platform != null) fact.put("platform_type", platform);
+            // 字段维度定案（2026-12-14）：进场合一维度由 lease_method 承载。表单「是否上交易平台」
+            // 选「是」即经公共资源交易平台公开招租 ⇒ PUBLIC，与 否/未达到 ⇒ NON_PUBLIC 派生互为镜像；
+            // THIRD_PARTY 只是平台属性修饰、推不出程序公开性，NONE 保持现状不派生。
+            if (exchange.contains("是") || "SZ_PUBLIC".equals(platform)) {
+                fact.put("lease_method", "PUBLIC");
+            }
         }
         // 当事人进 fact：只供企业制度在场匹配用，不进任何规则 DSL
         List<String> partyNames = new ArrayList<>();

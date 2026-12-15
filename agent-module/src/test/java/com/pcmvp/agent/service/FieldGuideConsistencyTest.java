@@ -79,10 +79,16 @@ class FieldGuideConsistencyTest {
     }
 
     @Test
-    void entityTypeAcceptsInstPublicFromGuide() throws Exception {
-        String dsl = "[{\"field\":\"entity_type\",\"op\":\"eq\",\"value\":\"INST_PUBLIC\"}]";
-        assertNull(service.dslRejectReason(om().readTree(dsl), "lease", null, null),
-                "指南承诺 INST_PUBLIC（政策16十五条（二）6：不含参公管理事业单位），校验必须放行");
+    void entityTypeOnlyValidInSpecialSubjectApprovalShape() throws Exception {
+        // 2026-12-15 定案：entity_type 仅用于特殊主体审批义务形状（与审批字段族同现）；
+        // 一般主体范围限定由政策适用范围承载，裸 entity_type 条件由 dslRejectReason 拦截落 gap。
+        String bare = "[{\"field\":\"entity_type\",\"op\":\"eq\",\"value\":\"INST_PUBLIC\"}]";
+        assertTrue(service.dslRejectReason(om().readTree(bare), "lease", null, null).contains("entity_type"),
+                "裸 entity_type 条件必须拦截");
+        String approvalShape = "[{\"field\":\"entity_type\",\"op\":\"eq\",\"value\":\"INST_PUBLIC\"},"
+                + "{\"field\":\"investor_approval_no\",\"op\":\"eq\",\"value\":\"\"}]";
+        assertNull(service.dslRejectReason(om().readTree(approvalShape), "lease", null, null),
+                "指南承诺 INST_PUBLIC（政策16十五条（二）6：不含参公管理事业单位），特殊主体形状下校验必须放行");
     }
 
     @Test

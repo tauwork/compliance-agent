@@ -57,7 +57,7 @@ class FieldGuideSnapshotTest {
             - nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED
             - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
             - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）
-            - entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)
+            - entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)；仅当条款义务是特殊主体的审批/决策要求（规则同时引用 investor_approval_no/supervisor_approval_no/city_approval_no 等审批字段）时才用作主体条件，一般主体范围限定由政策适用范围承载，不要写成 entity_type 条件
             - lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120
             - extension_months：数值，原合同延续执行期限（月）
             - monthly_rent：数值，月租金（万元/月）
@@ -76,7 +76,7 @@ class FieldGuideSnapshotTest {
             - funding_source：字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER
             - coowner_consent：布尔，共有人是否同意
             - property_use：字符串，物业用途：OFFICE(办公)/COMMERCIAL(商业)/RESIDENTIAL(住宅)/OTHER(工业、仓储、物流等)；条款按用途类别对面积等阈值分档时，每档规则必须同时加 property_use 条件——列举档用 in 列出该档类别，其余档用 not_in 排除已列举类别，否则不同用途类别的单据会互相误报
-            - platform_type：字符串，SZ_PUBLIC/THIRD_PARTY/NONE
+            - platform_type：拟退役过渡字段，规则 DSL 不得引用；「是否经公共资源交易平台公开招租」由 lease_method（PUBLIC/NON_PUBLIC）承载
             - bid_base_type：字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)
             - appraisal_filing_no：字符串，评估报告备案号
             - bidder_count：数值，报名人数

@@ -932,7 +932,9 @@ public class DecomposeService {
                 continue;
             }
             String role = item.getRole();
-            JsonNode dsl = normalizeConditions(dedupeConditions(n.path("dsl")), domain);
+            // 字段维度定案（2026-12-14）：platform_type 拟退役，草稿先做平台谓词归位，
+            // 再去重、再做字段比较形态归一；改写后统一走 dslRejectReason 全部护栏（fail-closed）。
+            JsonNode dsl = normalizeDraftDsl(n.path("dsl"), domain);
             if (ClauseItem.PERMISSION.equals(role)) {
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("permission_not_covered",
                         "合法情形/例外项：不能生成命中规则，需由谓词或分支要件覆盖",
@@ -1664,6 +1666,38 @@ public class DecomposeService {
         return out;
     }
 
+    /** 草稿条件序列统一入口：平台谓词归位 → 去重 → 字段比较形态归一 → 去重。 */
+    JsonNode normalizeDraftDsl(JsonNode raw, String scenario) {
+        return normalizeConditions(
+                dedupeConditions(normalizePlatformPredicates(dedupeConditions(raw))), scenario);
+    }
+
+    /**
+     * 平台谓词归位（字段维度定案 2026-12-14 的机制落地，模型零参与、不绑政策或条款号）：
+     * 草稿 DSL 用 platform_type=SZ_PUBLIC 表达「经公共资源交易平台公开招租」时，
+     * 确定性改写为 lease_method=PUBLIC——与表单事实侧 NONE⇒NON_PUBLIC 派生互为镜像，
+     * 进场合一维度统一由 lease_method 承载。
+     * 其余 platform_type 形态不机器改写，由 dslRejectReason 拦截落 gap（fail-closed）：
+     * 公告渠道、特殊主体第三方平台等是独立义务维度，对应字段未建，不得顺手机器改写。
+     */
+    JsonNode normalizePlatformPredicates(JsonNode dsl) {
+        if (dsl == null || !dsl.isArray()) return dsl;
+        ArrayNode out = om.createArrayNode();
+        for (JsonNode c : dsl) {
+            if ("platform_type".equals(c.path("field").asText())
+                    && "eq".equals(c.path("op").asText())
+                    && "SZ_PUBLIC".equals(c.path("value").asText())) {
+                ObjectNode copy = c.deepCopy();
+                copy.put("field", "lease_method");
+                copy.put("value", "PUBLIC");
+                out.add(copy);
+                continue;
+            }
+            out.add(c);
+        }
+        return out;
+    }
+
     /**
      * CJK 部件/兼容字符 → 规范字。政策扫描件里常见（如「部⻔」「⼈⺠」），
      * 模型输出规范字导致逐字比对失败。遇到新的部件字符时在这里补一行。
@@ -1836,6 +1870,18 @@ public class DecomposeService {
                 }
             }
         }
+        // 字段维度护栏（2026-12-14 定案）：platform_type 拟退役，规则 DSL 不得引用。
+        // eq SZ_PUBLIC 已被 normalizePlatformPredicates 归位为 lease_method=PUBLIC，
+        // 走到这里的一律是其它形态（neq/THIRD_PARTY/NONE），对应独立义务维度，fail-closed 落 gap。
+        if (hasField(dsl, "platform_type")) {
+            return "platform_type 为拟退役过渡字段，规则 DSL 不得引用；进场合一维度用 lease_method（PUBLIC/NON_PUBLIC）承载";
+        }
+        // entity_type 仅用于特殊主体审批义务（语义对齐 semantic-roles.yml 的 requireField: entity_type）：
+        // 一般主体范围限定由政策适用范围承载（2026-12-15 定案）——主体条件依赖不稳定的抽取来源，
+        // 缺失时规则会静默失效，故非特殊主体审批形状一律拦截落 gap。
+        if (hasField(dsl, "entity_type") && !hasAnyField(dsl, SPECIAL_SUBJECT_APPROVAL_FIELDS)) {
+            return "entity_type 仅用于特殊主体审批义务（需同时引用 investor_approval_no/supervisor_approval_no/city_approval_no），一般主体范围限定由政策适用范围承载";
+        }
         if (ruleName != null) {
             String nameReject = nameRuleReject(ruleName, dsl, clauseText, hintCoveredFields);
             if (nameReject != null) return nameReject;
@@ -1971,6 +2017,10 @@ public class DecomposeService {
         }
         return null;
     }
+
+    /** 特殊主体审批字段族：entity_type 谓词只有与这些字段同现才合法（特殊主体审批义务形状）。 */
+    private static final List<String> SPECIAL_SUBJECT_APPROVAL_FIELDS =
+            List.of("investor_approval_no", "supervisor_approval_no", "city_approval_no");
 
     /** DSL 里是否已包含列表中的所有条件；列表为空视为已满足。 */
     private static boolean conditionsAllMet(JsonNode dsl, List<DslCompanionRule.Condition> conditions) {
