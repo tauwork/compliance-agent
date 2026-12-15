@@ -962,6 +962,16 @@ public class DecomposeService {
                     refClausesByItem.getOrDefault(item.getId(), List.of()), gaps);
             if (item == null) continue;
             String reject = dslRejectReason(dsl, domain, ruleName, clause);
+            if (reject == null) {
+                String severity = n.path("severity").asText("黄");
+                List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, severity, quote, domain, dsl,
+                        batch, allItems, refClausesByItem, gaps);
+                if (tiered != null) {
+                    // 空列表 = 但书存在但分档改写失败，gap 已登记（fail-closed）
+                    if (!tiered.isEmpty()) out.addAll(tiered);
+                    continue;
+                }
+            }
             if (reject != null) {
                 log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
                         p.getId(), clause.getClauseNo(), item.getItemNo(), reject);
@@ -1080,6 +1090,212 @@ public class DecomposeService {
         cond.put("op", "not_in");
         cond.set("value", vals);
         return kept;
+    }
+
+    /**
+     * 放宽型但书的租期分档改写：主句裸阈值规则（如 gt 120 个月）在条款声明
+     * 「可以在N年以上，但不得超过M年」形态的例外时，机械拆为两档——
+     * 主档 gt N 且 lte M（例外待核查，带人工核查提示）、上限档 gt M（必然违规）。
+     * 阈值 N 取自原 DSL（已过接地校验），M 从同条款 PERMISSION 例外项原文逐字解析；
+     * 两档均重过全部护栏，任一失败即整组落 gap（fail-closed）。模型零参与，不绑定政策或条款号。
+     *
+     * @return null = 不适用分档（维持原单条规则）；空列表 = 但书存在但改写失败（gap 已登记）；
+     *         非空 = 分档后的规则组（主档带 checkHint）
+     */
+    List<Rule> tieredTermRules(Policy p, Clause clause, ClauseItem item, String ruleName,
+                               String severity, String quote, String domain, JsonNode dsl,
+                               List<ClauseItem> batch, List<ClauseItem> allItems,
+                               Map<Long, List<Clause>> refClausesByItem,
+                               Map<Long, RuleCoverageService.GapInfo> gaps) {
+        if (dsl == null || !dsl.isArray() || dsl.size() != 1) {
+            return null;
+        }
+        JsonNode cond = dsl.get(0);
+        String op = cond.path("op").asText();
+        if (!"lease_term_months".equals(cond.path("field").asText())
+                || !("gt".equals(op) || "gte".equals(op))
+                || !cond.path("value").isNumber()) {
+            return null;
+        }
+        int baseMonths = cond.path("value").asInt();
+        if (baseMonths <= 0) {
+            return null;
+        }
+        if (!containsAny(normalizeForMatch(clause.getContent()), "但不得超过")) {
+            return null;
+        }
+        ClauseItem relax = relaxPermissionItem(batch, clause, allItems);
+        if (relax == null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.invalidDsl(
+                    "条款声明了租期放宽但书，但例外项不在本批且无法定位放宽上限，需人工拆解", dsl.toString()));
+            return List.of();
+        }
+        Integer capMonths = relaxCapMonths(relax.getItemText());
+        if (capMonths == null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.invalidDsl(
+                    "条款声明了租期放宽但书，但无法从例外项原文解析放宽上限，需人工拆解", dsl.toString()));
+            return List.of();
+        }
+        if (capMonths <= baseMonths) {
+            // 主句阈值已不低于放宽上限，裸规则不会误报合法区间，无需分档
+            return null;
+        }
+        String capDesc = capMonths % 12 == 0 ? (capMonths / 12) + "年" : capMonths + "个月";
+        String tierName = ruleName + "（未满" + capDesc + "，例外待核查）";
+        String capName = renameForCap(ruleName, baseMonths, capDesc);
+        JsonNode tierDsl = om.valueToTree(List.of(
+                termCond(op, baseMonths), termCond("lte", capMonths)));
+        JsonNode capDsl = om.valueToTree(List.of(termCond("gt", capMonths)));
+        String tierReject = dslRejectReason(tierDsl, domain, tierName, clause);
+        String capReject = dslRejectReason(capDsl, domain, capName, clause);
+        if (tierReject != null || capReject != null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.invalidDsl(
+                    "租期分档改写被护栏拦截：" + (tierReject != null ? tierReject : capReject), dsl.toString()));
+            return List.of();
+        }
+        Rule tier = buildDraftRule(p, clause, item, tierName, severity, quote, domain, tierDsl);
+        Rule cap = buildDraftRule(p, clause, item, capName, severity, quote, domain, capDsl);
+        if (tier == null || cap == null) {
+            gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError("租期分档规则序列化失败，可重新拆解"));
+            return List.of();
+        }
+        tier.setCheckHint(buildCheckHint(relax, refClausesByItem.get(relax.getId()), allItems));
+        return List.of(tier, cap);
+    }
+
+    /** 租期条件（field/op/value 固定键序，与库内 DSL 形态一致）。 */
+    private static Map<String, Object> termCond(String op, int value) {
+        Map<String, Object> cond = new LinkedHashMap<>();
+        cond.put("field", "lease_term_months");
+        cond.put("op", op);
+        cond.put("value", value);
+        return cond;
+    }
+
+    /** 同条款里声明放宽上限的 PERMISSION 例外项：先在本批找，再退回全量条款项。 */
+    private ClauseItem relaxPermissionItem(List<ClauseItem> batch, Clause clause, List<ClauseItem> allItems) {
+        for (ClauseItem item : batch) {
+            if (ClauseItem.PERMISSION.equals(item.getRole())
+                    && normalizeForMatch(item.getItemText()).contains("不得超过")) {
+                return item;
+            }
+        }
+        for (ClauseItem item : allItems) {
+            if (clause.getId().equals(item.getClauseId()) && ClauseItem.PERMISSION.equals(item.getRole())
+                    && normalizeForMatch(item.getItemText()).contains("不得超过")) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /** 从例外项原文解析放宽上限（「不得超过20年」→ 240 个月）；解析不了返回 null。 */
+    Integer relaxCapMonths(String itemText) {
+        Matcher m = RELAX_CAP.matcher(normalizeForMatch(itemText));
+        if (!m.find()) {
+            return null;
+        }
+        Integer years = parseCountValue(m.group(1));
+        return years == null ? null : years * 12;
+    }
+
+    /** 放宽上限形态：「不得超过/不超过/不多于 …年」，数字支持阿拉伯与常见中文数词。 */
+    private static final Pattern RELAX_CAP =
+            Pattern.compile("(?:不得超过|不超过|不多于)([0-9]+|[零一二三四五六七八九十两]+)年");
+
+    /** 解析阿拉伯/常见中文数词（含 十/二十/二十五/两 形态）；解析失败返回 null。 */
+    private static Integer parseCountValue(String raw) {
+        if (raw.matches("[0-9]+")) {
+            try {
+                return Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        int tens = -1;
+        int ones = -1;
+        boolean tenSeen = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '十') {
+                if (tenSeen) return null;
+                tens = (tens >= 0 ? tens : 1) * 10;
+                tenSeen = true;
+                continue;
+            }
+            if (ch == '零') continue;
+            Integer digit = cnDigit(ch);
+            if (digit == null) return null;
+            if (!tenSeen) {
+                if (tens >= 0 || ones >= 0) return null;
+                tens = digit;
+            } else {
+                if (ones >= 0) return null;
+                ones = digit;
+            }
+        }
+        int value = (tens < 0 ? 0 : tens) + (ones < 0 ? 0 : ones);
+        return value > 0 ? value : null;
+    }
+
+    private static Integer cnDigit(char ch) {
+        return switch (ch) {
+            case '一' -> 1;
+            case '两' -> 2;
+            case '二' -> 2;
+            case '三' -> 3;
+            case '四' -> 4;
+            case '五' -> 5;
+            case '六' -> 6;
+            case '七' -> 7;
+            case '八' -> 8;
+            case '九' -> 9;
+            default -> null;
+        };
+    }
+
+    /** 上限档规则名：把主句名里的原阈值年数替换为放宽上限年数；名字里没有原阈值时追加后缀。 */
+    private static String renameForCap(String ruleName, int baseMonths, String capDesc) {
+        if (baseMonths % 12 == 0) {
+            String token = (baseMonths / 12) + "年";
+            if (ruleName.contains(token)) {
+                return ruleName.replaceFirst(Pattern.quote(token), capDesc);
+            }
+        }
+        return ruleName + "（超" + capDesc + "）";
+    }
+
+    /**
+     * 人工核查提示：命中主档时核查承租方是否属于例外情形。
+     * 内容取自例外项原文 + 被引例外条款的条款项原文（逐字，机械拼接，模型零参与）。
+     */
+    private String buildCheckHint(ClauseItem relaxItem, List<Clause> refs, List<ClauseItem> allItems) {
+        StringBuilder hint = new StringBuilder("本规则命中时需人工核查：承租方是否属于例外情形（依据：")
+                .append(relaxItem.getItemText() == null ? "" : relaxItem.getItemText().trim());
+        if (refs != null) {
+            for (Clause ref : refs) {
+                String detail = refClauseItemTexts(ref, allItems);
+                if (detail.isBlank()) continue;
+                hint.append("；「").append(ref.getClauseNo()).append("」").append(detail);
+            }
+        }
+        hint.append("）。符合者租期可在放宽上限内，不构成违规。");
+        return truncate(hint.toString(), 800);
+    }
+
+    /** 被引条款的条款项原文拼接；无条款项时退回条款全文。 */
+    private String refClauseItemTexts(Clause ref, List<ClauseItem> allItems) {
+        StringBuilder joined = new StringBuilder();
+        for (ClauseItem item : allItems) {
+            if (!ref.getId().equals(item.getClauseId())) continue;
+            if (item.getItemText() == null || item.getItemText().isBlank()) continue;
+            if (joined.length() > 0) joined.append("；");
+            joined.append(item.getItemText().trim());
+        }
+        if (joined.length() == 0) {
+            return truncate(ref.getContent() == null ? "" : ref.getContent().trim(), 400);
+        }
+        return truncate(joined.toString(), 400);
     }
 
     /** 由 DSL 构造规则草稿；DSL 序列化失败返回 null。 */
@@ -1746,6 +1962,9 @@ public class DecomposeService {
         if (evidenceQuote != null && !evidenceQuote.isBlank()) {
             s.setEvidenceQuote(truncate(evidenceQuote, 4000));
             s.setEvidenceMatched(normalizeForMatch(c.getContent()).contains(normalizeForMatch(evidenceQuote)));
+        }
+        if (r.getCheckHint() != null && !r.getCheckHint().isBlank()) {
+            s.setCheckHint(truncate(r.getCheckHint(), 2000));
         }
         s.setGenerationMode("deepseek".equals(mode) ? "llm" : "heuristic");
         s.setPromptVersion("deepseek".equals(mode) ? rulePromptVersion() : "heuristic-v1");

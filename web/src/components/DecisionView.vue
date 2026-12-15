@@ -31,6 +31,7 @@
             {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
           </span>
         </div>
+        <div v-if="r.checkHint" class="dv-checkhint">核查提示：{{ r.checkHint }}</div>
         <div v-if="hitOpen === r.code && (r.evidence || []).length" class="dv-ev">
           <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
           <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
@@ -80,6 +81,7 @@
             {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
           </span>
         </div>
+        <div v-if="r.checkHint" class="dv-checkhint">核查提示：{{ r.checkHint }}</div>
         <div v-if="hitOpen === r.code && r.hit && (r.evidence || []).length" class="dv-ev">
           <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
           <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
@@ -204,6 +206,7 @@ function reasonLabel(reason) {
 .dv-missing { margin-top: 2px; font-size: 12px; color: #5d6f88; }
 .dv-included { margin-top: 4px; font-size: 12px; color: #8a6d3b; background: #fffaf2; border-left: 3px solid #e6a23c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
 .dv-included-item { margin-left: 6px; }
+.dv-checkhint { margin-top: 4px; font-size: 12px; color: #1e4e8c; background: #eef4fb; border-left: 3px solid #1e4e8c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
 .dv-rule-h.clickable { cursor: pointer; }
 .dv-arrow { font-size: 11px; color: #b4321f; }
 .dv-ev { margin-top: 4px; background: #fff; border: 1px solid #f0d9d5; border-radius: 6px; padding: 6px 10px; }

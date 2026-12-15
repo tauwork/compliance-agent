@@ -66,7 +66,7 @@ public class DecisionViewAssembler {
     public Map<String, Object> assemble(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits) {
         List<Long> policyIds = v == null || v.policyIds() == null ? List.of() : v.policyIds();
         var scoped = inScopeRules(policyIds);
-        return build(fact, v, hits, scoped.rules(), scoped.policyOf());
+        return build(fact, v, hits, scoped.rules(), scoped.policyOf(), scoped.hintOf());
     }
 
     /** 在场规则：已发布且启用的目录场景规则，经 rule_source 过滤出 policyId ∈ 在场政策。
@@ -75,27 +75,31 @@ public class DecisionViewAssembler {
     Scoped inScopeRules(List<Long> policyIds) {
         List<Rule> all = eval.selectRules(catalog.scenario(), null);
         if (all.isEmpty()) {
-            return new Scoped(List.of(), Map.of());
+            return new Scoped(List.of(), Map.of(), Map.of());
         }
         List<Long> ids = all.stream().map(Rule::getId).toList();
         Map<Long, Long> policyOf = new HashMap<>();
+        Map<Long, String> hintOf = new HashMap<>();
         for (RuleSource s : sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
                 .in(RuleSource::getRuleId, ids))) {
             if (s.getPolicyId() != null && !policyOf.containsKey(s.getRuleId())) {
                 policyOf.put(s.getRuleId(), s.getPolicyId());
+            }
+            if (s.getCheckHint() != null && !s.getCheckHint().isBlank()) {
+                hintOf.putIfAbsent(s.getRuleId(), s.getCheckHint());
             }
         }
         List<Rule> rules = all.stream()
                 .filter(r -> policyIds.isEmpty() || policyOf.containsKey(r.getId()))
                 .sorted(Comparator.comparing(Rule::getCode, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
-        return new Scoped(rules, policyOf);
+        return new Scoped(rules, policyOf, hintOf);
     }
 
-    record Scoped(List<Rule> rules, Map<Long, Long> policyOf) {}
+    record Scoped(List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf) {}
 
     Map<String, Object> build(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
-                              List<Rule> rules, Map<Long, Long> policyOf) {
+                              List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf) {
         String path = derivePath(fact, rules);
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
@@ -140,6 +144,10 @@ public class DecisionViewAssembler {
                     List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
                     if (!ev.isEmpty()) {
                         item.put("evidence", ev);
+                    }
+                    String hint = hintOf.get(r.getId());
+                    if (hint != null && !hint.isBlank()) {
+                        item.put("checkHint", hint);
                     }
                 }
                 anyHit |= hit;

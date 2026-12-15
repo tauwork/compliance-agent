@@ -80,6 +80,10 @@ public class Rule {
     @TableField(exist = false)
     private String evidenceQuote;
 
+    /** 命中时的人工核查提示（放宽型但书分档规则的例外核查说明），仅落 rule_source，不落 rule 表。 */
+    @TableField(exist = false)
+    private String checkHint;
+
     public void touch() {
         this.updatedAt = LocalDateTime.now();
         this.version = (this.version == null ? 1 : this.version) + 1;

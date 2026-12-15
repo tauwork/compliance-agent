@@ -197,7 +197,11 @@ public final class RuleAdmission {
     }
 
     private static Decision conflict(Rule left, Rule right, String scope) {
-        return new Decision("conflict", fingerprint("conflict", RuleCanonical.of(left.getDsl()), sev(left), sev(right)),
+        // fingerprint 含双方条款项 ID：跨政策对同一已发布规则的同类冲突各自成待办，
+        // 否则先入库的政策会占用全局指纹，后入库政策的冲突决策被 replacePending
+        // 按 fingerprint 跳过，草稿已插入却没有待办（孤儿草稿，D-8-16 即此情形）。
+        return new Decision("conflict", fingerprint("conflict", RuleCanonical.of(left.getDsl()), sev(left), sev(right),
+                        String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
                 scope, left, right, right.getItemId(), right.getClauseRef(), right.getEvidenceQuote(),
                 null, null, null,
                 "条件相同，级别分别为 " + sev(left) + " 和 " + sev(right));

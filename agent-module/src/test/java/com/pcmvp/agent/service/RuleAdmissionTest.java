@@ -58,6 +58,33 @@ class RuleAdmissionTest {
         assertTrue(result.decisions().isEmpty());
     }
 
+    @Test
+    void sameConflictFromDifferentPoliciesGetDistinctReviews() {
+        // 回归（D-8-16 孤儿草稿）：两个政策对同一已发布规则产生同 canon 同级别组合的冲突时，
+        // fingerprint 必须按条款项区分，否则先入库政策占用全局指纹、后入库政策的
+        // 冲突待办被 replacePending 跳过，草稿已插入却无待办。
+        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        published.setItemId(53L);
+        Rule first = rule(null, 20L, "draft", false, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        first.setItemId(488L);
+        Rule second = rule(null, 30L, "draft", false, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        second.setItemId(571L);
+
+        RuleAdmission.Result firstResult = RuleAdmission.classify(7, List.of(first), List.of(published),
+                Set.of(), Map.of(20L, 7L, 10L, 1L), (a, b) -> "跨政策");
+        RuleAdmission.Result secondResult = RuleAdmission.classify(8, List.of(second), List.of(published),
+                Set.of(), Map.of(30L, 8L, 10L, 1L), (a, b) -> "跨政策");
+
+        assertEquals(1, firstResult.decisions().size());
+        assertEquals(1, secondResult.decisions().size());
+        assertEquals("conflict", firstResult.decisions().get(0).type());
+        assertEquals("conflict", secondResult.decisions().get(0).type());
+        assertTrue(!firstResult.decisions().get(0).fingerprint().equals(secondResult.decisions().get(0).fingerprint()),
+                "跨政策同名冲突必须各自生成待办指纹");
+        assertEquals(1, firstResult.toInsert().size());
+        assertEquals(1, secondResult.toInsert().size());
+    }
+
     private static Rule rule(Long id, Long clauseId, String status, boolean enabled, String severity, String dsl) {
         Rule rule = new Rule();
         rule.setId(id);

@@ -36,6 +36,8 @@ public class RuleSource {
     private String evidenceQuote;
     /** 依据片段是否命中所引条款；false 表示引用可能错位。 */
     private Boolean evidenceMatched;
+    /** 命中时的人工核查提示（放宽型但书分档规则），判定视图命中行透出。 */
+    private String checkHint;
     private Long sourceFileId;
     private String contentHash;
     private String generationMode;

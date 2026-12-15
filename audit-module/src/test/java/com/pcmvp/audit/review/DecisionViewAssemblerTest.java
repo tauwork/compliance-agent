@@ -63,7 +63,7 @@ class DecisionViewAssemblerTest {
         }
         AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
                 List.of(2L, 3L), institutionHits);
-        return assembler.build(fact, v, hits, rules, policyOf);
+        return assembler.build(fact, v, hits, rules, policyOf, Map.of());
     }
 
     @SuppressWarnings("unchecked")
