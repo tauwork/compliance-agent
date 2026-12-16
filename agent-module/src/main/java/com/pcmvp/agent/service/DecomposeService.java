@@ -76,7 +76,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v4";
+    private static final String RULE_PROMPT_VERSION = "rule-v5";
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -867,18 +867,24 @@ public class DecomposeService {
         appendFieldGuide(sb, domain);
         sb.append("needs 的每项：{\"itemRef\":\"<itemKey>\",\"neededFact\":\"判定该项所必需、但字段指南里没有的事实，写成一句可用「是/否」回答的话，例如：该文件是否写明了本项要求的内容\",");
         sb.append("\"severity\":\"红|黄|蓝\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
-        sb.append("【应提交材料类条款的统一表达】\n");
-        sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函时，");
-        sb.append("不要用其他字段表达，也不要自造字段，统一按下面两种形态生成规则：\n");
+        sb.append("【应提交材料 / 应载明内容类条款的统一表达】\n");
+        sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函，");
+        sb.append("或要求合同/文件应当载明、约定、包括某些内容时，不要用其他字段表达，也不要自造字段，");
+        sb.append("统一按下面两种形态生成规则：\n");
         sb.append("1. 要求提交该材料：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"<材料名>\"}]。");
         sb.append("材料名逐字摘自该项原文；原文没有明确名称时照抄原文指称（如「主管部门或财政部门要求的其他材料」），不得概括、不得编造。\n");
-        sb.append("2. 要求该材料写明某些内容：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"<材料名>\",\"content\":\"<应写明的内容>\"}]。");
-        sb.append("content 逐字摘自该项原文；同一材料的多项内容拆成多条规则，一条 content 一条。\n");
+        sb.append("2. 要求该材料或合同/文件写明某些内容：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"<材料/合同/文件名>\",\"content\":\"<应写明的内容>\"}]。");
+        sb.append("文件名称逐字取自该项原文或同一条款原文（子项只写内容、名称出现在引导段时，取引导段中的原文名称）；");
+        sb.append("content 逐字取自该项原文；同一材料的各项内容拆成多条规则，一条 content 一条。\n");
         sb.append("3. 提交带有条件时（如「公开招租的，提供底价依据」「属事业单位办公用房的，应附…意见」），");
         sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身。\n");
-        sb.append("4. value 和 content 都必须能在该项原文中逐字找到，找不到的写法会被校验拦截。\n");
+        sb.append("4. value 和 content 都必须能在条款原文中逐字找到，找不到的写法会被校验拦截。\n");
         sb.append("5. 材料类规则禁止使用 must_state；材料名永远写进 value，禁止自造「XX材料是否提交」之类的新字段。\n");
-        sb.append("除上面「应提交材料」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
+        sb.append("6. 只规定时限或行为、字段指南里没有能表达该事实的字段的项（如「在…之日起N日内签订/完成/报送」），");
+        sb.append("不要用 submitted/stated 近似替代，写进 needs 说明缺少的事实；");
+        sb.append("若该句只是引出下列列举内容的引导段，内容要求按下列子项逐条生成 stated 规则，");
+        sb.append("引导段本身含有时限/行为要求且无字段可表达时，按本条写 needs。\n");
+        sb.append("除上面「应提交材料 / 应载明内容」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
         sb.append("同一项不能同时出现在 rules 和 needs；needs 只针对 role=VIOLATION/OBLIGATION/CONDITION 的项。\n");
         sb.append("字段指南里有能表达该项的字段时（哪怕只覆盖该项的一部分内容），必须生成规则，不要写进 needs；");
         sb.append("needs 只用于字段指南里完全没有对应字段的项。\n");

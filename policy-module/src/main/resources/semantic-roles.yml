@@ -301,6 +301,7 @@ dslNameRules:
     requireAnyFields: ["original_base_rent", "reapproval_no"]
     reason: 租金降低/减免需要原合同租金或重新审批条件
   - namePhrases: ["变更"]
+    excludeNamePhrases: ["载明", "写明", "约定"]
     clausePhrases: ["变更"]
     requireAnyFields: ["change_type"]
     reason: 合同变更需要 change_type/变更前后字段，不能用审批/备案文号单独判定
