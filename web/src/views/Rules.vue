@@ -2,7 +2,7 @@
   <div class="page">
     <el-tabs v-if="tabReady && pendingReviews.length" v-model="activeTab" class="rule-tabs">
       <el-tab-pane :label="`规则审核 ${pendingReviews.length}`" name="review" />
-      <el-tab-pane label="规则查询" name="query" />
+      <el-tab-pane :label="`规则查询 ${rules.length}`" name="query" />
     </el-tabs>
 
     <div v-if="tabReady" class="wrap">
@@ -1140,8 +1140,14 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.rule-tabs { margin-bottom: 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
+.rule-tabs { margin-bottom: 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; }
 .rule-tabs :deep(.el-tabs__header) { margin: 0; }
+.rule-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
+.rule-tabs :deep(.el-tabs__active-bar) { display: none; }
+.rule-tabs :deep(.el-tabs__nav) { gap: 4px; }
+.rule-tabs :deep(.el-tabs__item) { height: 34px; line-height: 34px; padding: 0 16px; border-radius: 8px; font-size: 14px; color: #64748b; transition: all .2s; }
+.rule-tabs :deep(.el-tabs__item:hover) { color: #1e4e8c; background: #f4f8fd; }
+.rule-tabs :deep(.el-tabs__item.is-active) { color: #1e4e8c; font-weight: 600; background: #eaf2fc; }
 .wrap { display: flex; gap: 14px; align-items: flex-start; }
 .libs { width: 220px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
