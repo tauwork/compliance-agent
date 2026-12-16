@@ -177,6 +177,7 @@ import {
   rebuildChunks, saveChunk, updatePolicy
 } from '../api'
 import { session } from '../session'
+import { explainDsl } from '../ruleDsl'
 
 const route = useRoute()
 const router = useRouter()
@@ -201,35 +202,6 @@ const reviewFilter = ref('all')
 
 
 
-const FIELD_LABEL = {
-  property_status: '物业状态', property_coowned: '是否共有', coowner_consent: '共有人同意',
-  funding_source: '资金来源', lease_method: '招租方式', lease_term_months: '租期（月）',
-  monthly_rent: '月租金', appraised_rent: '评估租金', fiscal_filing_no: '财政备案号',
-  appraisal_filing_no: '评估备案号', bid_base_type: '底价依据', bidder_count: '报名人数',
-  public_notice_days: '公示天数', original_base_rent: '原招租底价', price_cut_ratio: '单次降价幅度',
-  cumulative_price_cut: '累计降价幅度', sublease_clause: '约定不得转租', sublease_occurred: '已发生转租',
-  entity_type: '单位类型', property_use: '物业用途', nonpublic_reason: '非公开理由',
-  nonpublic_lawfulness: '非公开合法性', city_approval_no: '政府同意文号',
-  supervisor_approval_no: '主管部门批复', rent_adjust_clause: '约定年度调租',
-  extension_months: '延续期限（月）', deposit_amount: '押金', rent_arrears: '欠租',
-  days_to_expiry: '距到期天数', internal_decision_done: '内部决策',
-  internal_decision_no: '内部决策文号', platform_type: '交易平台'
-}
-const OP_LABEL = { eq: '等于', neq: '不等于', gt: '大于', gte: '不低于', lt: '小于', lte: '不超过', lt_field: '低于', in: '属于' }
-const VALUE_LABEL = {
-  SEIZED: '已查封', DANGEROUS: '危险建筑', DISPUTE: '权属纠纷', OFFICE: '办公用房',
-  PUBLIC: '公开招租', NON_PUBLIC: '非公开招租', FISCAL_RENTED: '财政资金租入',
-  LAWFUL: '合法', UNLAWFUL: '不合法', UNVERIFIED: '材料待补', APPRAISAL: '评估价',
-  NORMAL: '正常', '': '空'
-}
-function explainValue(op, value) {
-  if (op === 'lt_field') return FIELD_LABEL[value] || value
-  if (Array.isArray(value)) return value.map(v => VALUE_LABEL[v] ?? v).join('、')
-  if (value === true) return '是'
-  if (value === false) return '否'
-  if (value === '') return '空'
-  return VALUE_LABEL[value] ?? value
-}
 function explainReason(reason) {
   if (!reason) return ''
   const roleName = code => ROLE_LABEL[code] || code
@@ -245,24 +217,6 @@ function explainReason(reason) {
   if (reason === '短标题，无规范情态') return '这是短标题，没有应当、不得、可以。'
   if (reason === '无角色信号，不默认成义务') return '没有识别出应当、不得、可以，所以不当成义务。'
   return reason
-}
-function explainDsl(dsl) {
-  if (!dsl) return ''
-  try {
-    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
-    if (!Array.isArray(conds) || !conds.length) return typeof dsl === 'string' ? dsl : ''
-    return conds.map(c => {
-      if (c.field === 'declaration_material' && c.op === 'stated') {
-        return `材料「${c.value}」应当写明：${c.content}`
-      }
-      if (c.field === 'declaration_material' && c.op === 'submitted') {
-        return `应当提交材料「${c.value}」`
-      }
-      return `${FIELD_LABEL[c.field] || c.field}${OP_LABEL[c.op] || c.op}${explainValue(c.op, c.value)}`
-    }).join('，并且')
-  } catch {
-    return typeof dsl === 'string' ? dsl : ''
-  }
 }
 const rulesByItem = computed(() => {
   const map = new Map()

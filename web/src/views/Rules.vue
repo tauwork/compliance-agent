@@ -253,9 +253,7 @@
           </el-form-item>
         </el-form>
         <div v-for="(c, i) in conditions" :key="i" class="cond">
-          <b>{{ c.field }}</b>
-          <span>{{ opText(c.op) }}</span>
-          <b>{{ c.value }}</b>
+          {{ explainCondition(c) }}
         </div>
         <div v-if="!conditions.length" class="meta">这条规则没有可解析的条件。</div>
       </template>
@@ -435,7 +433,7 @@
     <el-dialog v-model="reviewDlg.visible" :title="reviewDialogTitle" width="880px">
       <template v-if="reviewDlg.group">
         <div class="meta">
-          {{ reviewDlg.group.anchor.scopeLabel || '未限定适用范围' }} · {{ scenarioName(reviewMeta(reviewDlg.group.anchor).scenario) }}
+          {{ scopeText(reviewDlg.group.anchor.scopeLabel) }} · {{ scenarioName(reviewMeta(reviewDlg.group.anchor).scenario) }}
         </div>
         <div class="merge-verdict">
           <div class="merge-verdict-head">
@@ -485,12 +483,24 @@
       </template>
       <template v-else-if="reviewDlg.item">
         <div class="meta">
-          {{ reviewDlg.item.scopeLabel || '未限定适用范围' }} · {{ reviewDlg.item.clauseNo || '条款' }} · {{ scenarioName(reviewMeta(reviewDlg.item).scenario) }}
+          {{ scopeText(reviewDlg.item.scopeLabel) }} · {{ reviewDlg.item.clauseNo || '条款' }} · {{ scenarioName(reviewMeta(reviewDlg.item).scenario) }}
           <template v-if="reviewDlg.item.status !== 'pending'"> · {{ resolutionText(reviewDlg.item.resolution) }}</template>
         </div>
-        <div class="hint">{{ reviewDetail(reviewDlg.item) }}</div>
-        <div v-if="reviewDlg.item.itemText" class="review-text">{{ reviewDlg.item.itemText }}</div>
-        <div class="review-cols">
+        <div v-if="reviewSummary(reviewDlg.item)" class="hint">{{ reviewSummary(reviewDlg.item) }}</div>
+        <div v-if="reviewDlg.item.itemText" class="review-text">
+          <span class="review-label">条款项</span>{{ reviewDlg.item.itemText }}
+        </div>
+        <div v-if="reviewDlg.item.decisionType === 'new_rule'" class="review-rule">
+          <div class="review-rule-head">
+            <span class="hint">判断条件</span>
+            <el-tag v-if="reviewSeverity(reviewDlg.item)" size="small"
+                    :type="reviewSeverity(reviewDlg.item) === '红' ? 'danger' : 'warning'">
+              {{ reviewSeverity(reviewDlg.item) }}
+            </el-tag>
+          </div>
+          <div class="rule-dsl">{{ explainDsl(reviewDlg.item.proposedDsl || reviewDlg.item.right?.dsl) || '—' }}</div>
+        </div>
+        <div v-else class="review-cols">
           <div>
             <div class="hint">{{ reviewDlg.item.decisionType === 'add_basis' ? '已有规则' : '现行' }}</div>
             <div v-if="reviewDlg.item.left">{{ reviewDlg.item.left.code }} {{ reviewDlg.item.left.name }}（{{ reviewDlg.item.left.severity }}）</div>
@@ -581,6 +591,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
+import { explainCondition, explainDsl } from '../ruleDsl'
 import RuleSourceList from '../components/RuleSourceList.vue'
 
 const tree = ref([])
@@ -719,9 +730,6 @@ const conditions = computed(() => {
 
 function isAi(row) {
   return String(row.code || '').startsWith('D-')
-}
-function opText(op) {
-  return { eq: '等于', neq: '不等于', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', in: '属于', lt_field: '低于' }[op] || op
 }
 const pendingReviews = ref([])
 const resolvedReviews = ref([])
@@ -1227,6 +1235,16 @@ function reviewDetail(item) {
   const clause = `${item.clauseNo ? item.clauseNo + ' ' : ''}${item.proposedName || item.itemText || '该条款项'}`
   return `「${clause}」与已有规则「${item.left?.name || '已有规则'}」判断标准相同，是否把它记为该规则的补充依据？`
 }
+function reviewSummary(item) {
+  const text = reviewDetail(item) || ''
+  if (item?.decisionType === 'new_rule' && text === `新规则：${reviewRuleName(item)}`) return ''
+  return text
+}
+function scopeText(label) {
+  const text = String(label || '').trim()
+  if (!text) return '未限定适用范围'
+  return text === '本文档' ? '同一政策文件' : text
+}
 function reviewActions(type) {
   if (type === 'conflict') return [{ resolution: 'pick_left', label: '采用左边', type: 'primary' }, { resolution: 'pick_right', label: '采用右边', type: '' }]
   if (type === 'update') return [{ resolution: 'keep_published', label: '保留现行', type: '' }, { resolution: 'replace', label: '替换为新标准', type: 'primary' }]
@@ -1377,24 +1395,6 @@ function mergeSuccessMessage(result) {
   }
   return `已合并 ${result.appliedBranches ?? branches.length} 个公共分支、`
     + `${result.appliedCompanyRules ?? companies.length} 条公司规则，变更 ${result.changed ?? 0} 条规则。`
-}
-function explainDsl(dsl) {
-  if (!dsl) return ''
-  try {
-    const conds = typeof dsl === 'string' ? JSON.parse(dsl) : dsl
-    if (!Array.isArray(conds)) return String(dsl)
-    return conds.map(c => {
-      if (c.field === 'declaration_material' && c.op === 'stated') {
-        return `材料「${c.value}」应当写明：${c.content}`
-      }
-      if (c.field === 'declaration_material' && c.op === 'submitted') {
-        return `应当提交材料「${c.value}」`
-      }
-      return `${c.field}${opText(c.op)}${Array.isArray(c.value) ? c.value.join('、') : c.value === '' ? '空' : c.value}`
-    }).join('，并且')
-  } catch {
-    return String(dsl)
-  }
 }
 async function loadReviews() {
   pendingReviews.value = await getRuleReviews(null, 'pending')
@@ -2015,6 +2015,9 @@ onMounted(() => {
 .review-card { border-top: 1px solid #eef1f6; padding: 12px 0; }
 .review-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .review-text { color: #3d4d63; line-height: 1.6; margin: 6px 0; }
+.review-label { display: inline-block; font-size: 12px; color: #7b8aa0; border: 1px solid #e1e9f5; border-radius: 4px; padding: 0 6px; margin-right: 8px; background: #f8fbff; }
+.review-rule { border: 1px solid #e6edf7; border-radius: 8px; background: #f8fbff; padding: 10px 12px; margin: 8px 0; }
+.review-rule-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .review-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
 .ops { display: flex; gap: 8px; }
 .point-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed #eef1f6; }

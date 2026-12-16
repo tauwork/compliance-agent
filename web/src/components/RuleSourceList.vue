@@ -4,10 +4,9 @@
     <div v-for="s in sources" :key="s.id ?? `${s.policyId}-${s.clauseId}-${s.clauseNo}`" class="source-row">
       <div>
         <b>{{ policyTitleText(s.policyTitle) || ('政策 #' + s.policyId) }}</b>
-        <el-tag v-if="s.sourceRole" size="small" effect="plain" style="margin-left:6px">
-          {{ s.sourceRole === 'PRIMARY' ? '主依据' : s.sourceRole === 'INCLUDED' ? '纳入依据' : '参照' }}
+        <el-tag size="small" effect="plain" style="margin-left:6px" :title="roleHint(s.sourceRole)">
+          {{ roleLabel(s.sourceRole) }}
         </el-tag>
-        <el-tag v-if="s.relation" size="small" type="info" effect="plain" style="margin-left:4px">{{ s.relation }}</el-tag>
       </div>
       <div v-if="s.chapterPath" class="hint">{{ s.chapterPath }}</div>
       <div class="hint">
@@ -37,6 +36,14 @@ function policyTitleText(title) {
   const raw = String(title || '').trim()
   if (!raw) return ''
   return `《${raw.replace(/^《+/, '').replace(/》+$/, '')}》`
+}
+function roleLabel(role) {
+  if (role === 'INCLUDED') return '补充依据'
+  if (role === 'REFERENCE') return '参照'
+  return '主依据'
+}
+function roleHint(role) {
+  return role === 'INCLUDED' ? '同一义务的补充出处，已归入本规则' : ''
 }
 </script>
 
