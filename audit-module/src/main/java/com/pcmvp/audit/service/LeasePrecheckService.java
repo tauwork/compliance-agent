@@ -12,6 +12,7 @@ import com.pcmvp.audit.review.PredicateDerivedEvaluator;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.model.SegmentException;
+import com.pcmvp.rule.service.EntryGateService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -22,8 +23,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 场景C前置预审（资源条线·资产租赁）：
@@ -40,17 +43,19 @@ public class LeasePrecheckService {
     private final MaterialRowWriter materialRows;
     private final DecisionViewAssembler decisionView;
     private final PredicateDerivedEvaluator predicateDerived;
+    private final EntryGateService entryGate;
 
     public LeasePrecheckService(LeaseDeclarationMapper declMapper,
                                 AuditEngine engine, PrecheckSupport support,
                                 MaterialRowWriter materialRows, DecisionViewAssembler decisionView,
-                                PredicateDerivedEvaluator predicateDerived) {
+                                PredicateDerivedEvaluator predicateDerived, EntryGateService entryGate) {
         this.declMapper = declMapper;
         this.engine = engine;
         this.support = support;
         this.materialRows = materialRows;
         this.decisionView = decisionView;
         this.predicateDerived = predicateDerived;
+        this.entryGate = entryGate;
     }
 
     @Transactional
@@ -65,6 +70,8 @@ public class LeasePrecheckService {
             throw SegmentException.required("资产租赁申报必须选择业务条线（政府物业 / 集体物业）");
         }
         d.setLeaseSegment(segment.name());
+        Map<String, Object> fact = normalize(d);
+        checkEntryGate(d, fact);
         d.setId(null);
         d.setDeclNo("LEASE-" + System.currentTimeMillis());
         if (d.getSubmitter() == null || d.getSubmitter().isBlank()) d.setSubmitter("申报人A");
@@ -73,7 +80,6 @@ public class LeasePrecheckService {
         declMapper.insert(d);
         materialRows.save(d.getId(), "lease", d.getMaterialRows(), "lease", d.getLeaseSegment());
 
-        Map<String, Object> fact = normalize(d);
         fact.put("lease_segment", d.getLeaseSegment());
         fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
         AuditVerdict verdict = engine.judgeForm("lease", fact, d.getLeaseSegment());
@@ -169,6 +175,14 @@ public class LeasePrecheckService {
         f.put("property_coowned", d.getPropertyCoowned());
         f.put("nonpublic_tenant_proof", d.getNonpublicTenantProof());
         f.put("nonpublic_intent_agreement", d.getNonpublicIntentAgreement());
+        f.put("is_renewal", Boolean.TRUE.equals(d.getIsRenewal()));
+        f.put("original_lease_area_sqm",
+                d.getOriginalLeaseAreaSqm() == null ? null : d.getOriginalLeaseAreaSqm().doubleValue());
+        f.put("original_lease_term_months",
+                d.getOriginalLeaseTermMonths() == null ? null : d.getOriginalLeaseTermMonths().doubleValue());
+        // 保留 null，不得转成 false：抽取缺失要按黄灯待人工核查呈现
+        f.put("has_rent_free_clause", d.getHasRentFreeClause());
+        f.put("third_party_assessment_status", blankToNull(d.getThirdPartyAssessmentStatus()));
         f.put("nonpublic_lawfulness", NonpublicLawfulness.evaluate(
                 d.getLeaseMethod(), d.getNonpublicReason(), d.getLeaseTermMonths(),
                 d.getNonpublicSupport(), d.getCityApprovalNo()));
@@ -180,6 +194,27 @@ public class LeasePrecheckService {
 
     private static String nz(String s) {
         return s == null ? "" : s.trim();
+    }
+
+    private static String blankToNull(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    /** 入口准入：按域配置校验必传附件槽位；不通过不得落申报单、不生成预审意见。 */
+    private void checkEntryGate(LeaseDeclaration d, Map<String, Object> fact) {
+        entryGate.requireKnownSlots("lease", d.getAttachmentSlots());
+        Set<String> slots = new LinkedHashSet<>();
+        if (d.getAttachmentSlots() != null) {
+            for (String slot : d.getAttachmentSlots()) {
+                if (slot != null && !slot.isBlank()) slots.add(slot.trim());
+            }
+        }
+        List<String> violations = entryGate.check("lease", fact, slots);
+        if (!violations.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.join("；", violations));
+        }
     }
 
     public PrecheckOpinion opinionOf(Long declarationId) {

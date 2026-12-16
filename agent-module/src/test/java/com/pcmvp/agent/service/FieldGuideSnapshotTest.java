@@ -63,7 +63,7 @@ class FieldGuideSnapshotTest {
             - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
             - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）
             - entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)；仅当条款义务是特殊主体的审批/决策要求（规则同时引用 investor_approval_no/supervisor_approval_no/city_approval_no 等审批字段）时才用作主体条件，一般主体范围限定由政策适用范围承载，不要写成 entity_type 条件
-            - lease_term_months：数值，租赁期限（月）。5 年填 60，10 年填 120
+            - lease_term_months：数值，本次租赁合同（含续租合同）约定的租赁期限（月）。5 年填 60，10 年填 120
             - extension_months：数值，原合同延续执行期限（月）
             - monthly_rent：数值，月租金（万元/月）
             - appraised_rent：数值，评估租金/评估价（万元/月）
@@ -75,7 +75,7 @@ class FieldGuideSnapshotTest {
             - fiscal_filing_no：字符串，财政部门备案号，空串表示缺失
             - investor_approval_no：字符串，出资单位/指定管理人审批文号，空串表示缺失
             - city_approval_no：字符串，市政府/区政府同意文号，空串表示缺失
-            - lease_area_sqm：数值，建筑面积（㎡）
+            - lease_area_sqm：数值，本次租赁合同（含续租合同）约定的出租面积（㎡）
             - annual_rent：数值，年租金（万元）
             - property_status：字符串，NORMAL/SEIZED/DANGEROUS/DISPUTE/COOWNER_REFUSED/OFFICE
             - funding_source：字符串，FISCAL_RENTED(财政资金租入)/FINANCE_LEASE(融资租入)/OWN/OTHER
@@ -108,6 +108,11 @@ class FieldGuideSnapshotTest {
             - property_coowned：布尔，物业是否为共有产权；共有人同意规则需先满足该条件
             - nonpublic_tenant_proof：布尔，非公开招租是否提供意向承租方主体证明（法人证明/营业执照/身份证复印件）
             - nonpublic_intent_agreement：布尔，非公开招租是否提供意向协议
+            - is_renewal：布尔，本次租赁是否为续租/续签合同；续租/续签填 true，新签填 false；条款明确只适用于续租/续签情形时，规则必须以该字段 eq true 作为前置条件
+            - original_lease_area_sqm：数值，原租赁合同（上一轮租赁合同）约定的出租面积（㎡）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同面积
+            - original_lease_term_months：数值，原租赁合同（上一轮租赁合同）约定的出租期限（月，1年填12）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同期限
+            - has_rent_free_clause：布尔，本次租赁合同是否约定了免租期（含免租期、装修期免租等变相免租安排）；有约定填 true，明确没有约定填 false，无法判断则省略该字段
+            - third_party_assessment_status：字符串枚举，本次租赁事项涉及的由具有相应资质的第三方机构出具评估/鉴证/检测报告（如续租价格评估报告）的核验状态：QUALIFIED(已提供对应报告，且能确认由具有相应资质的第三方机构出具并对本事项作出评估或确定)/NOT_PROVIDED(本次申报未提供对应报告，无论合同正文是否提及已评估)/UNQUALIFIED(已提供但明确不合格：非对应类型报告、出具机构不具备相应资质、或未针对本事项作出评估)/UNVERIFIABLE(已提供报告，但无法判断机构资质或报告是否针对本事项)。续租等需要第三方评估的场景下必须从四态中选择一个输出，拿不准必须填 UNVERIFIABLE，不得省略；只有明确判断才填 QUALIFIED/UNQUALIFIED
             示例：{"itemRef":"<itemKey>","name":"规则名","severity":"黄","evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
 
             """;

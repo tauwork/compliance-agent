@@ -51,8 +51,23 @@ public class FieldGuide {
         private String rejectLabel;
         /** 参与恒真阈值护栏（旧 isNumericField 集合）。 */
         private boolean thresholdGuard;
+        /** 字段类型：number | bool | enum | string；旧字段可省略，按 values/指南前缀推断。 */
+        private String type;
+        /** 仅枚举字段可选：无法判断时的兜底取值（必须属于 values）。 */
+        private String unknownValue;
 
         public boolean hasValues() { return values != null && !values.isEmpty(); }
+
+        /** 字段类型的生效值：显式声明优先，否则由 values / 指南前缀推断（兼容旧字段）。 */
+        public String resolvedType() {
+            if (type != null && !type.isBlank()) return type.trim().toLowerCase();
+            if (hasValues()) return "enum";
+            if (guide != null) {
+                if (guide.startsWith("数值")) return "number";
+                if (guide.startsWith("布尔")) return "bool";
+            }
+            return "string";
+        }
 
         /** name 与 names 二选一；统一归一化为 names。 */
         public List<String> getNames() {
@@ -72,6 +87,10 @@ public class FieldGuide {
         public void setRejectLabel(String rejectLabel) { this.rejectLabel = rejectLabel; }
         public boolean isThresholdGuard() { return thresholdGuard; }
         public void setThresholdGuard(boolean thresholdGuard) { this.thresholdGuard = thresholdGuard; }
+        public String getType() { return type; }
+        public void setType(String type) { this.type = type; }
+        public String getUnknownValue() { return unknownValue; }
+        public void setUnknownValue(String unknownValue) { this.unknownValue = unknownValue; }
     }
 
     /** 渲染为 prompt 里的「示例：{...}」行；字段声明顺序即 JSON 键序。 */

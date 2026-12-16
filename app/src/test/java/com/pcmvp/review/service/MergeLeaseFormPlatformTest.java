@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MergeLeaseFormPlatformTest {
 
     private final DocumentAuditService service = new DocumentAuditService(
-            null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null);
 
     @Test
     void onExchangeYesDerivesPublic() {
@@ -72,6 +72,50 @@ class MergeLeaseFormPlatformTest {
         assertTrue(service.mergeLeaseForm(doc, fact));
         assertEquals("NON_PUBLIC", fact.get("lease_method"));
         assertEquals("DIRECT_AGREEMENT", fact.get("lease_trade_method"));
+    }
+
+    @Test
+    void explicitIsRenewalWinsOverSignType() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"signType\":\"续签\",\"isRenewal\":false}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals(false, fact.get("is_renewal"));
+    }
+
+    @Test
+    void legacySignTypeMappingStillWorksWithoutExplicitField() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"signType\":\"续签合同\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals(true, fact.get("is_renewal"));
+    }
+
+    @Test
+    void newRenewalFieldsOnlyWrittenWhenPresent() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"isRenewal\":true,\"originalLeaseAreaSqm\":200,\"originalLeaseTermMonths\":24,"
+                + "\"hasRentFreeClause\":false,\"thirdPartyAssessmentStatus\":\"UNVERIFIABLE\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        fact.put("lease_area_sqm", 180.0);
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals(200.0, fact.get("original_lease_area_sqm"));
+        assertEquals(24.0, fact.get("original_lease_term_months"));
+        assertEquals(false, fact.get("has_rent_free_clause"));
+        assertEquals("UNVERIFIABLE", fact.get("third_party_assessment_status"));
+        assertEquals(180.0, fact.get("lease_area_sqm"));
+
+        BizDocument empty = new BizDocument();
+        empty.setFormJson("{\"isRenewal\":true}");
+        Map<String, Object> fact2 = new java.util.HashMap<>();
+        fact2.put("has_rent_free_clause", null);
+        fact2.put("third_party_assessment_status", "NOT_PROVIDED");
+        assertTrue(service.mergeLeaseForm(empty, fact2));
+        // 表单缺省不覆盖附件抽取结果（null 也不写入成默认值）
+        assertTrue(fact2.get("has_rent_free_clause") == null);
+        assertEquals("NOT_PROVIDED", fact2.get("third_party_assessment_status"));
+        assertFalse(fact2.containsKey("original_lease_area_sqm"));
     }
 
     private Map<String, Object> fact(String onExchange) {

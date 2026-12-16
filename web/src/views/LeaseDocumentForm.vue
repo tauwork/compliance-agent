@@ -53,6 +53,7 @@
         <h3>租赁信息</h3>
         <dl class="grid">
           <div class="wide"><dt>合同编号</dt><dd>{{ show(form.contractNo) }}</dd></div>
+          <div><dt>是否续租</dt><dd>{{ show(renewalLabel(form.isRenewal)) }}</dd></div>
           <div><dt>签约类型</dt><dd>{{ show(form.signType) }}</dd></div>
           <div><dt>物业选择方式</dt><dd>{{ show(form.propertyPick) }}</dd></div>
           <div class="wide"><dt>物业名称</dt><dd>{{ show(form.propertyName) }}</dd></div>
@@ -94,6 +95,12 @@
               <el-option label="否" value="否" />
               <el-option label="未达到规模无需上平台" value="未达到规模无需上平台" />
             </el-select>
+          </el-form-item>
+          <el-form-item label="是否续租" required>
+            <el-radio-group v-model="form.isRenewal">
+              <el-radio :value="true">续租</el-radio>
+              <el-radio :value="false">新签</el-radio>
+            </el-radio-group>
           </el-form-item>
           <el-form-item label="交易方式">
             <el-select v-model="form.leaseTradeMethod" clearable style="width: 100%">
@@ -282,9 +289,7 @@
     <el-table :data="slots" size="small">
       <el-table-column type="index" label="序号" width="60" />
       <el-table-column label="名称" min-width="180">
-        <template #default="{ row }">
-          <span :class="{ required: row.required }">{{ row.name }}</span>
-        </template>
+        <template #default="{ row }">{{ row.name }}</template>
       </el-table-column>
       <el-table-column label="大小" width="90">
         <template #default="{ row }">{{ sizeLabel(fileOf(row.key)?.sizeBytes) }}</template>
@@ -347,11 +352,13 @@ defineEmits(['upload', 'download', 'remove-file'])
 
 const freePeriods = ['无', '十五日', '一个月', '两个月', '三个月', '四个月', '六个月', '八个月', '其它']
 const purposes = ['住宅', '商业', '办公', '工业']
+// 槽位标签与入口准入配置保持一致；必传条件由后端按配置校验，前端不自行判断
 const slots = [
-  { key: 'contract', name: '合同附件', required: true },
-  { key: 'appraisal', name: '评估报告/定价依据', required: true },
-  { key: 'minutes', name: '会议纪要', required: false },
-  { key: 'other', name: '其他', required: false }
+  { key: 'contract', name: '本次续租合同/合同附件' },
+  { key: 'prev_contract', name: '上一次租赁合同' },
+  { key: 'appraisal', name: '评估报告/定价依据' },
+  { key: 'minutes', name: '会议纪要' },
+  { key: 'other', name: '其他' }
 ]
 
 const contractText = computed(() => {
@@ -395,6 +402,11 @@ function tradeMethodLabel(v) {
 }
 function supportLabel(v) {
   return { COMPLETE: '已提供', MISSING: '未提供' }[v] || v
+}
+function renewalLabel(v) {
+  if (v === true) return '续租'
+  if (v === false) return '新签'
+  return ''
 }
 function subjectTypeLabel(v) {
   return { GOVERNMENT_UNIT: '行政事业单位', COLLECTIVE_ENTERPRISE: '集体企业' }[v] || v

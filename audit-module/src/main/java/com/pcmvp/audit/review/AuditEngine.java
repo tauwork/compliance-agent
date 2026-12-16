@@ -33,34 +33,35 @@ public class AuditEngine {
 
     /** 表单预审：租赁场景必须显式传条线，只执行该条线的规则；非租赁场景传 null。 */
     public AuditVerdict judgeForm(String businessScenario, Map<String, Object> fact, String leaseSegment) {
-        return judge(businessScenario, fact, resolve(businessScenario, leaseSegment), false, List.of(), leaseSegment);
+        return judge(businessScenario, fact, resolve(businessScenario, leaseSegment), List.of(), leaseSegment);
     }
 
     /** 单据审核：范围由审核场景给出，租赁场景同样必须显式传条线。 */
     public AuditVerdict judgeText(String businessScenario, Map<String, Object> fact, ReviewScope scope,
                                   List<String> coverage, String leaseSegment) {
-        return judge(businessScenario, fact, scope, true, coverage, leaseSegment);
+        return judge(businessScenario, fact, scope, coverage, leaseSegment);
     }
 
     private AuditVerdict judge(String businessScenario, Map<String, Object> fact, ReviewScope scope,
-                               boolean requireFields, List<String> coverage, String leaseSegment) {
+                               List<String> coverage, String leaseSegment) {
         LeaseRuleScope.Decision decision = ruleScope.apply(eval.selectRules(businessScenario,
                 scope != null && scope.usesRuleSets() ? scope.ruleSetIds() : null, leaseSegment), fact, leaseSegment);
         List<Rule> rules = decision.rules();
         List<Rule> runnable = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
-        if (requireFields) {
-            for (Rule rule : rules) {
+        // 三值判定统一用于表单预审与单据审核：MATCH 才进命中；UNDETERMINED 计入待人工核查（黄灯），
+        // NO_MATCH（含条件明确不成立）不产生黄灯；抽取不到关键事实不静默放过也不记通过。
+        for (Rule rule : rules) {
+            DroolsEvalService.Outcome outcome = eval.outcome(rule, fact);
+            if (outcome == DroolsEvalService.Outcome.MATCH) {
+                runnable.add(rule);
+            } else if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
                 List<String> missing = eval.missingFields(rule, fact);
-                if (missing.isEmpty()) {
-                    runnable.add(rule);
-                } else {
-                    gaps.add(rule.getCode() + " " + rule.getName() + " 缺少："
-                            + missing.stream().map(OpinionComposer::fieldLabel).reduce((a, b) -> a + "、" + b).orElse(""));
-                }
+                String labels = missing.stream().map(OpinionComposer::fieldLabel)
+                        .reduce((a, b) -> a + "、" + b).orElse("");
+                gaps.add(rule.getCode() + " " + rule.getName() + " 待人工核查"
+                        + (labels.isEmpty() ? "（关键事实无法判断）" : "，缺少：" + labels));
             }
-        } else {
-            runnable.addAll(rules);
         }
         List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
         String result = verdict(rules.isEmpty(), hits, gaps);
@@ -86,7 +87,8 @@ public class AuditEngine {
         boolean yellow = hits.stream().anyMatch(h -> "黄".equals(h.getSeverity()));
         if (red) return "RED";
         if (yellow) return "YELLOW";
-        if (gaps != null && !gaps.isEmpty()) return "UNDETERMINED";
+        // 存在 UNDETERMINED 的适用规则（gaps）→ 黄灯，等待审核员人工核查
+        if (gaps != null && !gaps.isEmpty()) return "YELLOW";
         return "PASS";
     }
 

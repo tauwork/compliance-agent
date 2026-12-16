@@ -11,6 +11,7 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** 资产租赁申报单（场景C：资源条线，演示数据均虚构） */
 @Getter
@@ -130,6 +131,25 @@ public class LeaseDeclaration {
 
     /** 本次申报的租赁条线：GOVERNMENT / COLLECTIVE，预审必填 */
     private String leaseSegment;
+
+    /** 本次租赁是否为续租/续签合同；续租 true，新签 false（对应已有 is_renewal 列，默认 false） */
+    private Boolean isRenewal = false;
+
+    /** 原租赁合同（上一轮租赁合同）约定的出租面积（㎡）；NULL 表示未抽取到 */
+    private BigDecimal originalLeaseAreaSqm;
+
+    /** 原租赁合同（上一轮租赁合同）约定的出租期限（月）；NULL 表示未抽取到 */
+    private Integer originalLeaseTermMonths;
+
+    /** 本次租赁合同是否约定免租期；NULL 表示未抽取到（不得默认 false） */
+    private Boolean hasRentFreeClause;
+
+    /** 第三方评估报告核验状态：QUALIFIED/NOT_PROVIDED/UNQUALIFIED/UNVERIFIABLE */
+    private String thirdPartyAssessmentStatus;
+
+    /** 预审提交时的附件槽位清单，仅用于入口准入校验，不落库 */
+    @TableField(exist = false)
+    private List<String> attachmentSlots;
 
     private LocalDateTime createdAt;
 }

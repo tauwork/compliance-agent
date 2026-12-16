@@ -96,7 +96,7 @@ class AuthorizeExceptionRuleTest {
                                Map<Long, RuleCoverageService.GapInfo> gaps) throws Exception {
         return service.authorizeExceptionRules(new Policy(), gateClause(), gateItem(),
                 "月租金底价超50万元未公开招租", "黄", "月租金底价拟在50万元以上", "lease",
-                om.readTree(dsl), allItems, allClauses, Map.of(), gaps);
+                om.readTree(dsl), allItems, allClauses, Map.of(), gaps, null);
     }
 
     @Test

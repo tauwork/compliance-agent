@@ -110,6 +110,7 @@ public class DecisionViewAssembler {
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
         List<Map<String, Object>> points = new ArrayList<>();
+        List<Map<String, Object>> advisories = new ArrayList<>();
         for (DecisionViewCatalog.NamedCode point : catalog.points()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("code", point.getCode());
@@ -133,7 +134,7 @@ public class DecisionViewAssembler {
             }
             List<Map<String, Object>> ruleRows = new ArrayList<>();
             boolean anyHit = false;
-            boolean anyMissing = false;
+            boolean anyAdvisory = false;
             for (Rule r : under) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("code", r.getCode());
@@ -144,24 +145,39 @@ public class DecisionViewAssembler {
                 boolean hit = hitCodes.contains(r.getCode());
                 // 表单路径引擎没算缺字段，装配器补算；已执行未命中 missing 为空
                 List<String> missing = hit ? List.of() : eval.missingFields(r, fact);
+                boolean advisory = !hit && eval.outcome(r, fact) == DroolsEvalService.Outcome.UNDETERMINED;
                 item.put("hit", hit);
                 item.put("missing", missing);
+                String ownHint = hintOf.get(r.getId());
                 if (hit) {
                     List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
                     if (!ev.isEmpty()) {
                         item.put("evidence", ev);
                     }
-                    String hint = hintOf.get(r.getId());
-                    if (hint != null && !hint.isBlank()) {
-                        item.put("checkHint", hint);
+                    if (ownHint != null && !ownHint.isBlank()) {
+                        item.put("checkHint", ownHint);
                     }
+                } else if (advisory) {
+                    String hint = ownHint != null && !ownHint.isBlank()
+                            ? ownHint : ADVISORY_DEFAULT_HINT;
+                    item.put("advisory", true);
+                    item.put("advisorySeverity", "黄");
+                    item.put("checkHint", hint);
+                    Map<String, Object> adv = new LinkedHashMap<>();
+                    adv.put("code", r.getCode());
+                    adv.put("policyId", policyOf.get(r.getId()));
+                    adv.put("name", r.getName());
+                    adv.put("clauseRef", r.getClauseRef());
+                    adv.put("missing", missing);
+                    adv.put("checkHint", hint);
+                    advisories.add(adv);
                 }
                 anyHit |= hit;
-                anyMissing |= !missing.isEmpty();
+                anyAdvisory |= advisory;
                 ruleRows.add(item);
             }
             row.put("rules", ruleRows);
-            row.put("status", anyHit ? "HIT" : anyMissing ? "UNDETERMINED" : "PASS");
+            row.put("status", anyHit ? "HIT" : anyAdvisory ? "ADVISORY" : "PASS");
             points.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -175,8 +191,12 @@ public class DecisionViewAssembler {
         out.put("path", path);
         out.put("platform", fact == null ? "" : str(fact.get("platform_type")));
         out.put("points", points);
+        out.put("advisories", advisories);
         return out;
     }
+
+    /** 黄灯待人工核查通用提示：规则自身带 checkHint 时优先使用自身提示。 */
+    static final String ADVISORY_DEFAULT_HINT = "关键事实未抽取到，无法自动判断，请审核员人工核查";
 
     /** 在场政策行：{id, name, evidence}，命中企业制度的条目带当事人命中证据。 */
     List<Map<String, Object>> policyRows(List<Long> policyIds, List<Map<String, Object>> institutionHits) {

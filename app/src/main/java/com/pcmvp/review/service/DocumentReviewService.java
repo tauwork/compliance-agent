@@ -13,6 +13,7 @@ import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.BizDocumentVersionMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.service.EntryGateService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,18 +40,21 @@ public class DocumentReviewService implements DocumentReviewSink {
     private final ReviewRecordMapper records;
     private final ReviewScenarioService scenarios;
     private final DocumentCatalogService catalog;
+    private final EntryGateService entryGate;
     private final ObjectMapper om = new ObjectMapper();
     private final Path root;
 
     public DocumentReviewService(BizDocumentMapper documents, BizDocumentFileMapper files,
                                  BizDocumentVersionMapper versions, ReviewRecordMapper records,
-                                 ReviewScenarioService scenarios, DocumentCatalogService catalog) {
+                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
+                                 EntryGateService entryGate) {
         this.documents = documents;
         this.files = files;
         this.versions = versions;
         this.records = records;
         this.scenarios = scenarios;
         this.catalog = catalog;
+        this.entryGate = entryGate;
         this.root = Paths.get("review-files").toAbsolutePath().normalize();
     }
 
@@ -222,9 +226,20 @@ public class DocumentReviewService implements DocumentReviewSink {
 
     @Transactional
     public Map<String, Object> addFile(long id, MultipartFile upload, String slot) {
-        require(id);
+        BizDocument doc = require(id);
         if (upload == null || upload.isEmpty()) {
             throw new IllegalArgumentException("请选择审核文件");
+        }
+        String slotValue = blankToNull(slot);
+        if (slotValue != null && entryGate != null) {
+            String scenario = doc.getScenario();
+            if ((scenario == null || scenario.isBlank()) && doc.getLibraryId() != null) {
+                scenario = catalog.requireLibrary(doc.getLibraryId()).getScenario();
+            }
+            if (scenario != null && !entryGate.slots(scenario).isEmpty()
+                    && !entryGate.isKnownSlot(scenario, slotValue)) {
+                throw new IllegalArgumentException("不支持的附件槽位：" + slotValue);
+            }
         }
         if (upload.getSize() > MAX_BYTES) {
             throw new IllegalArgumentException("审核文件不能超过 20MB");
@@ -251,7 +266,7 @@ public class DocumentReviewService implements DocumentReviewSink {
         row.setContentType(upload.getContentType());
         row.setStoragePath(id + "/" + stored);
         row.setSizeBytes(upload.getSize());
-        row.setSlot(blankToNull(slot));
+        row.setSlot(slotValue);
         row.setCreatedAt(LocalDateTime.now());
         files.insert(row);
         return fileView(row);

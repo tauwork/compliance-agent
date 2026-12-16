@@ -158,10 +158,18 @@ class DecisionViewAssemblerTest {
         appraisal.put("bid_base_type", "APPRAISAL");
         Map<String, Object> viewMissing = build(appraisal, List.of(d213), List.of());
         Map<String, Object> point = point(viewMissing, "APPRAISAL");
-        assertEquals("UNDETERMINED", point.get("status"));
+        // 三值判定：无确定失败且有缺失 → 黄灯待人工核查（ADVISORY）
+        assertEquals("ADVISORY", point.get("status"));
         List<Map<String, Object>> rows = (List<Map<String, Object>>) point.get("rules");
         assertEquals(List.of("appraisal_filing_no"), rows.get(0).get("missing"));
         assertFalse((Boolean) rows.get(0).get("hit"));
+        assertEquals(Boolean.TRUE, rows.get(0).get("advisory"));
+        assertEquals("黄", rows.get(0).get("advisorySeverity"));
+        assertEquals(DecisionViewAssembler.ADVISORY_DEFAULT_HINT, rows.get(0).get("checkHint"));
+        List<Map<String, Object>> advisories = (List<Map<String, Object>>) viewMissing.get("advisories");
+        assertEquals(1, advisories.size());
+        assertEquals("D-2-13", advisories.get(0).get("code"));
+        assertEquals(List.of("appraisal_filing_no"), advisories.get(0).get("missing"));
     }
 
     @Test
@@ -225,6 +233,30 @@ class DecisionViewAssemblerTest {
         assertEquals(1, hits.size());
         assertEquals("D-3-1", hits.get(0).getCode());
         assertEquals("黄", hits.get(0).getSeverity());
+    }
+
+    @Test
+    void advisoryPrefersRuleOwnCheckHintAndListsInAdvisories() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("is_renewal", true);
+        fact.put("third_party_assessment_status", "UNVERIFIABLE");
+        Rule r = rule(1, "D-2-40", "续租评估报告无法核实", "黄", "APPRAISAL", null, "第二十二条",
+                "[{\"field\":\"is_renewal\",\"op\":\"eq\",\"value\":true},"
+                        + "{\"field\":\"third_party_assessment_status\",\"op\":\"eq\",\"value\":\"UNVERIFIABLE\"}]");
+        Map<String, Object> noHit = new HashMap<>(fact);
+        noHit.remove("third_party_assessment_status");
+        noHit.put("bid_base_type", "APPRAISAL");
+        AuditVerdict v = new AuditVerdict("YELLOW", "[]", List.of(), "{}", List.of(), List.of(),
+                List.of(2L), List.of());
+        Map<String, Object> view = assembler.build(noHit, v, List.of(), List.of(r), Map.of(1L, 2L),
+                Map.of(1L, "续租评估报告已提供，但无法自动判断，请审核员人工审核。"));
+        Map<String, Object> rows = (Map<String, Object>) ((List<Map<String, Object>>)
+                point(view, "APPRAISAL").get("rules")).get(0);
+        assertEquals(Boolean.TRUE, rows.get("advisory"));
+        assertEquals("续租评估报告已提供，但无法自动判断，请审核员人工审核。", rows.get("checkHint"));
+        List<Map<String, Object>> advisories = (List<Map<String, Object>>) view.get("advisories");
+        assertEquals(1, advisories.size());
+        assertEquals("续租评估报告已提供，但无法自动判断，请审核员人工审核。", advisories.get(0).get("checkHint"));
     }
 
     @Test

@@ -132,10 +132,11 @@ export const submitLease = (payload, conversationId) =>
     params: precheckParams(conversationId),
     timeout: 180000
   }).then(r => r.data)
-export const extractLeaseAttachments = (files, leaseSegment) => {
+export const extractLeaseAttachments = (files, leaseSegment, slots) => {
   const fd = new FormData()
   files.forEach(f => fd.append('files', f))
   if (leaseSegment) fd.append('leaseSegment', leaseSegment)
+  if (slots && slots.length) slots.forEach(s => fd.append('slots', s || ''))
   return http.post('/precheck/lease/extract', fd, { timeout: 120000 }).then(r => r.data)
 }
 export const getDeclarations = () => http.get('/declarations').then(r => r.data)

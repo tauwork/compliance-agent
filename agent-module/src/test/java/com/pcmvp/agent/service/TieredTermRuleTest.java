@@ -91,7 +91,7 @@ class TieredTermRuleTest {
                             List<ClauseItem> allItems, Map<Long, List<Clause>> refs,
                             Map<Long, RuleCoverageService.GapInfo> gaps) throws Exception {
         return service.tieredTermRules(new Policy(), clause, mainItem(), "出租期限超过10年", "黄",
-                "出租财产期限一般不超过10年", "lease", om.readTree(dsl), batch, allItems, refs, gaps);
+                "出租财产期限一般不超过10年", "lease", om.readTree(dsl), batch, allItems, refs, gaps, null);
     }
 
     @Test

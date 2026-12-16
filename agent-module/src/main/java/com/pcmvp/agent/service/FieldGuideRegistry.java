@@ -165,6 +165,15 @@ public class FieldGuideRegistry {
                     if (f.hasValues() && isBlank(f.getRejectLabel())) {
                         throw new IllegalStateException("字段 " + name + " 声明了 values 但缺少 rejectLabel（拒绝文案）");
                     }
+                    String resolvedType = f.resolvedType();
+                    if (!Set.of("number", "bool", "enum", "string").contains(resolvedType)) {
+                        throw new IllegalStateException("字段 " + name + " 的 type 非法：" + f.getType());
+                    }
+                    if (f.getUnknownValue() != null && !f.getUnknownValue().isBlank()) {
+                        if (!f.hasValues() || !f.getValues().contains(f.getUnknownValue())) {
+                            throw new IllegalStateException("字段 " + name + " 的 unknownValue 必须属于 values");
+                        }
+                    }
                     fieldDefs.put(name, f);
                 }
             }
@@ -213,7 +222,9 @@ public class FieldGuideRegistry {
     private static boolean sameDef(FieldGuide.FieldEntry a, FieldGuide.FieldEntry b) {
         return a.isThresholdGuard() == b.isThresholdGuard()
                 && eq(a.getRejectLabel(), b.getRejectLabel())
-                && eq(a.getValues(), b.getValues());
+                && eq(a.getValues(), b.getValues())
+                && eq(a.resolvedType(), b.resolvedType())
+                && eq(a.getUnknownValue(), b.getUnknownValue());
     }
 
     private static boolean eq(Object a, Object b) {

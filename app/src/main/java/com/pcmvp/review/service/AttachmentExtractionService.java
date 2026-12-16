@@ -2,6 +2,7 @@ package com.pcmvp.review.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pcmvp.agent.service.FieldGuide;
 import com.pcmvp.agent.service.FieldGuideRegistry;
 import com.pcmvp.llm.DeepSeekClient;
 import com.pcmvp.policy.ingest.FileKind;
@@ -9,6 +10,7 @@ import com.pcmvp.policy.ingest.FileTypeDetector;
 import com.pcmvp.policy.ingest.model.ParsedDocument;
 import com.pcmvp.policy.ingest.parser.DocumentParser;
 import com.pcmvp.rule.model.MaterialChecklistItem;
+import com.pcmvp.rule.service.EntryGateService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -49,17 +51,24 @@ public class AttachmentExtractionService {
     private final FileTypeDetector detector;
     private final DeepSeekClient llm;
     private final FieldGuideRegistry fieldGuide;
+    private final EntryGateService entryGate;
     private final ObjectMapper om = new ObjectMapper();
 
     public AttachmentExtractionService(List<DocumentParser> parsers, FileTypeDetector detector,
-                                       DeepSeekClient llm, FieldGuideRegistry fieldGuide) {
+                                       DeepSeekClient llm, FieldGuideRegistry fieldGuide,
+                                       EntryGateService entryGate) {
         this.parsers = parsers;
         this.detector = detector;
         this.llm = llm;
         this.fieldGuide = fieldGuide;
+        this.entryGate = entryGate;
     }
 
-    public record Source(String name, byte[] bytes) {
+    /** 附件来源：slot 为入口配置的槽位 key（可空），用于在附件标题上标注材料槽位。 */
+    public record Source(String name, byte[] bytes, String slot) {
+        public Source(String name, byte[] bytes) {
+            this(name, bytes, null);
+        }
     }
 
     /** 没有可读附件时的空结果。 */
@@ -76,8 +85,11 @@ public class AttachmentExtractionService {
                          String source, String note, List<Document> documents) {
     }
 
-    /** 一份附件：name 是文件名，text 是可读文本。 */
-    public record Document(String name, String text) {
+    /** 一份附件：name 是文件名，text 是可读文本，slotLabel 是槽位标签（可空）。 */
+    public record Document(String name, String text, String slotLabel) {
+        public Document(String name, String text) {
+            this(name, text, null);
+        }
     }
 
     /** 预审表单上传附件后的抽取。template 是本条线的材料核对模板。 */
@@ -95,16 +107,27 @@ public class AttachmentExtractionService {
         for (Source source : sources) {
             String parsed = parse(source, notes);
             if (parsed != null && !parsed.isBlank()) {
-                documents.add(new Document(source.name(), parsed));
+                documents.add(new Document(source.name(), parsed, slotLabel(source.slot())));
             }
         }
         return documents;
     }
 
+    /** 槽位 key → 展示标签（来自入口准入配置）；未知槽位原样返回 key。 */
+    private String slotLabel(String slot) {
+        if (slot == null || slot.isBlank()) return null;
+        for (EntryGateService.Slot s : entryGate.slots("lease")) {
+            if (s.key().equals(slot)) return s.label();
+        }
+        return slot;
+    }
+
     private static String join(List<Document> documents) {
         StringBuilder text = new StringBuilder();
         for (Document document : documents) {
-            text.append("\n\n===== ").append(document.name()).append(" =====\n").append(document.text());
+            String label = document.slotLabel();
+            String title = (label == null || label.isBlank() ? "" : "[" + label + "] ") + document.name();
+            text.append("\n\n===== ").append(title).append(" =====\n").append(document.text());
         }
         return text.toString();
     }
@@ -212,7 +235,11 @@ public class AttachmentExtractionService {
             sb.append("（本次没有需要核对的内容）\n");
         }
         sb.append("已找到该材料、且确认其中未载明该项内容时填 MISSING；没看到该材料或无法判断一律填 UNKNOWN。\n");
-        sb.append("\nfields 可包含（没有把握就省略，不要编造）：\n");
+        sb.append("\n附件标题会标注材料槽位（例如 [上一次租赁合同]），请按字段说明指定的来源读取：");
+        sb.append("原合同字段只取上一轮合同槽位，本次字段取本次合同槽位；报告类字段依据对应报告材料及附件整体判断；");
+        sb.append("槽位只作来源提示，不改变「找不到证据就不填/UNKNOWN」的语义。\n");
+        sb.append("\nfields：字段指南中声明了「无法判断」取值（unknownValue）或说明为核验状态必须四态选一的字段必须给出一个取值，");
+        sb.append("无法判断时填该字段说明里的「无法判断」取值，不得省略；其余字段没有把握就省略，不要编造：\n");
         fieldGuide.renderFieldLines(sb, "lease");
         sb.append("\nevidence：每个 FOUND/MISSING 的 key 对应一句原文依据（不超过 60 字）。\n");
         sb.append("\n附件文本：\n").append(text);
@@ -298,6 +325,7 @@ public class AttachmentExtractionService {
         return out;
     }
 
+    /** 按 field-guide 元数据转换类型与校验枚举/unknownValue；缺失或无法解析返回 null（不填默认值）。 */
     private Object coerce(String field, JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode()) return null;
         if (node.isNumber()) {
@@ -305,36 +333,35 @@ public class AttachmentExtractionService {
         }
         if (node.isBoolean()) return node.asBoolean();
         String text = node.asText("").trim();
-        if (text.isEmpty() || "UNKNOWN".equalsIgnoreCase(text)) return null;
-        if (isNumberField(field)) {
-            try {
-                return text.contains(".") ? Double.valueOf(text) : Long.valueOf(text);
-            } catch (NumberFormatException e) {
+        if (text.isEmpty()) return null;
+        FieldGuide.FieldEntry def = fieldGuide.fieldDef(field);
+        String type = def == null ? "string" : def.resolvedType();
+        switch (type) {
+            case "number": {
+                try {
+                    return text.contains(".") ? Double.valueOf(text) : Long.valueOf(text);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+            case "bool": {
+                if (text.equalsIgnoreCase("true") || text.equals("是")) return true;
+                if (text.equalsIgnoreCase("false") || text.equals("否")) return false;
                 return null;
             }
+            case "enum": {
+                boolean hasUnknown = def.getUnknownValue() != null && !def.getUnknownValue().isBlank();
+                if ("UNKNOWN".equalsIgnoreCase(text)) {
+                    return hasUnknown ? def.getUnknownValue() : null;
+                }
+                if (def.hasValues() && !def.getValues().contains(text)) {
+                    return hasUnknown ? def.getUnknownValue() : text;
+                }
+                return text;
+            }
+            default:
+                return "UNKNOWN".equalsIgnoreCase(text) ? null : text;
         }
-        if (isBoolField(field)) {
-            if (text.equalsIgnoreCase("true") || text.equals("是")) return true;
-            if (text.equalsIgnoreCase("false") || text.equals("否")) return false;
-            return null;
-        }
-        return text;
-    }
-
-    private static boolean isNumberField(String field) {
-        return switch (field) {
-            case "lease_term_months", "monthly_rent", "appraised_rent", "deposit_amount", "lease_area_sqm",
-                 "annual_rent", "bidder_count", "public_notice_days", "original_base_rent" -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean isBoolField(String field) {
-        return switch (field) {
-            case "qualification_conditions", "sublease_clause", "rent_adjust_clause",
-                 "property_coowned", "nonpublic_tenant_proof", "nonpublic_intent_agreement" -> true;
-            default -> false;
-        };
     }
 
     private String parse(Source source, List<String> notes) {

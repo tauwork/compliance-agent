@@ -967,7 +967,10 @@ function dimensionText(dim) {
     single_source_support: '单一来源例外证明', direct_agreement_support: '直接协议例外证明',
     single_source_lawfulness: '单一来源合法性', direct_agreement_lawfulness: '直接协议合法性',
     tenant_type: '承租对象', contract_type: '合同类型',
-    property_type: '物业类型', revenue_mode: '收益模式', entity_type: '主体类型'
+    property_type: '物业类型', revenue_mode: '收益模式', entity_type: '主体类型',
+    is_renewal: '是否续租', original_lease_area_sqm: '原租赁合同出租面积',
+    original_lease_term_months: '原租赁合同出租期限', has_rent_free_clause: '是否约定免租期',
+    third_party_assessment_status: '第三方评估报告状态'
   }
   const opLabels = { RANGE: '数值门槛', SET: '集合取值', EQ: '等值条件', FIELD: '字段比较', MATERIAL: '材料要求' }
   return String(dim).split(',').map(part => {

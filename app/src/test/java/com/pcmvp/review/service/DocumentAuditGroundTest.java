@@ -36,6 +36,13 @@ class DocumentAuditGroundTest {
         assertEquals("UNCONFIGURED", DocumentAuditService.groundResult("UNCONFIGURED", List.of()));
     }
 
+    @Test
+    void yellowFromUndeterminedApplicableRulesIsNotDowngraded() {
+        Map<String, Object> gap = Map.of("status", "gap", "name", "待人工核查", "advice", "缺少：原租赁合同出租面积");
+        assertEquals("YELLOW", DocumentAuditService.groundResult("YELLOW", List.of(gap)));
+        assertEquals("YELLOW", DocumentAuditService.groundResult("YELLOW", List.of()));
+    }
+
     private static Map<String, Object> hit(String severity, String quote) {
         return Map.of("status", "hit", "severity", severity, "quote", quote);
     }

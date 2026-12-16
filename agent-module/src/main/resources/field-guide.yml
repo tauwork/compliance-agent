@@ -76,7 +76,8 @@ domains:
         values: [GENERAL, INST_PUBLIC, UNHOOKED, INST_ENTERPRISE]
         rejectLabel: 单位类型
       - name: lease_term_months
-        guide: "数值，租赁期限（月）。5 年填 60，10 年填 120"
+        guide: "数值，本次租赁合同（含续租合同）约定的租赁期限（月）。5 年填 60，10 年填 120"
+        type: number
         thresholdGuard: true
       - name: extension_months
         guide: "数值，原合同延续执行期限（月）"
@@ -106,7 +107,8 @@ domains:
       - name: city_approval_no
         guide: "字符串，市政府/区政府同意文号，空串表示缺失"
       - name: lease_area_sqm
-        guide: "数值，建筑面积（㎡）"
+        guide: "数值，本次租赁合同（含续租合同）约定的出租面积（㎡）"
+        type: number
         thresholdGuard: true
       - name: annual_rent
         guide: "数值，年租金（万元）"
@@ -173,6 +175,26 @@ domains:
         guide: "布尔，非公开招租是否提供意向承租方主体证明（法人证明/营业执照/身份证复印件）"
       - name: nonpublic_intent_agreement
         guide: "布尔，非公开招租是否提供意向协议"
+      - name: is_renewal
+        type: bool
+        guide: "布尔，本次租赁是否为续租/续签合同；续租/续签填 true，新签填 false；条款明确只适用于续租/续签情形时，规则必须以该字段 eq true 作为前置条件"
+      - name: original_lease_area_sqm
+        type: number
+        guide: "数值，原租赁合同（上一轮租赁合同）约定的出租面积（㎡）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同面积"
+        thresholdGuard: true
+      - name: original_lease_term_months
+        type: number
+        guide: "数值，原租赁合同（上一轮租赁合同）约定的出租期限（月，1年填12）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同期限"
+        thresholdGuard: true
+      - name: has_rent_free_clause
+        type: bool
+        guide: "布尔，本次租赁合同是否约定了免租期（含免租期、装修期免租等变相免租安排）；有约定填 true，明确没有约定填 false，无法判断则省略该字段"
+      - name: third_party_assessment_status
+        type: enum
+        unknownValue: UNVERIFIABLE
+        guide: "字符串枚举，本次租赁事项涉及的由具有相应资质的第三方机构出具评估/鉴证/检测报告（如续租价格评估报告）的核验状态：QUALIFIED(已提供对应报告，且能确认由具有相应资质的第三方机构出具并对本事项作出评估或确定)/NOT_PROVIDED(本次申报未提供对应报告，无论合同正文是否提及已评估)/UNQUALIFIED(已提供但明确不合格：非对应类型报告、出具机构不具备相应资质、或未针对本事项作出评估)/UNVERIFIABLE(已提供报告，但无法判断机构资质或报告是否针对本事项)。续租等需要第三方评估的场景下必须从四态中选择一个输出，拿不准必须填 UNVERIFIABLE，不得省略；只有明确判断才填 QUALIFIED/UNQUALIFIED"
+        values: [QUALIFIED, NOT_PROVIDED, UNQUALIFIED, UNVERIFIABLE]
+        rejectLabel: 第三方评估报告状态
     exampleRule:
       itemRef: "<itemKey>"
       name: 规则名

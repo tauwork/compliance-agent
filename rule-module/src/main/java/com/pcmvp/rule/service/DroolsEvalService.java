@@ -208,7 +208,7 @@ public class DroolsEvalService {
 
     private Map<Long, List<RuleVersion>> loadVersions(List<Rule> rules) {
         List<Long> ids = rules.stream().map(Rule::getId).filter(Objects::nonNull).toList();
-        if (ids.isEmpty()) {
+        if (ids.isEmpty() || versionMapper == null) {
             return Map.of();
         }
         try {
@@ -220,6 +220,65 @@ public class DroolsEvalService {
             log.warn("rule_version unavailable, fallback to rule.dsl", e);
             return Map.of();
         }
+    }
+
+    /** 三值判定结果：条件全成立 / 存在确定不成立 / 无确定失败但有无法判断的条件。 */
+    public enum Outcome { MATCH, NO_MATCH, UNDETERMINED }
+
+    /**
+     * 基于条件的三值判定：与 explain / evalRules 使用同一份生效版本 DSL。
+     * 条件之间是 AND；任一条件确定 FALSE → NO_MATCH；否则任一 UNKNOWN → UNDETERMINED；
+     * 全部 TRUE → MATCH。字段缺失/null/空白、lt_field 任一侧缺失或非数值均视为 UNKNOWN；
+     * submitted/stated 材料条件沿用布尔语义，不改为三值。
+     */
+    public Outcome outcome(Rule rule, Map<String, Object> fact) {
+        if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) {
+            return Outcome.NO_MATCH;
+        }
+        List<Map<String, Object>> conds;
+        try {
+            List<RuleVersion> versions = rule.getId() == null ? List.of()
+                    : loadVersions(List.of(rule)).getOrDefault(rule.getId(), List.of());
+            String dsl = RuleVersionSelector.effectiveDsl(rule.getDsl(), versions, LocalDateTime.now());
+            conds = om.readValue(dsl, new TypeReference<List<Map<String, Object>>>() {});
+        } catch (Exception e) {
+            log.warn("rule outcome dsl parse failed code={}", rule.getCode(), e);
+            return Outcome.UNDETERMINED;
+        }
+        return outcome(conds, fact);
+    }
+
+    Outcome outcome(List<Map<String, Object>> conds, Map<String, Object> fact) {
+        if (conds == null || conds.isEmpty()) {
+            return Outcome.NO_MATCH;
+        }
+        boolean unknown = false;
+        for (Map<String, Object> c : conds) {
+            Boolean truth = conditionTruth(c, fact);
+            if (Boolean.FALSE.equals(truth)) {
+                return Outcome.NO_MATCH;
+            }
+            if (truth == null) {
+                unknown = true;
+            }
+        }
+        return unknown ? Outcome.UNDETERMINED : Outcome.MATCH;
+    }
+
+    private static Boolean conditionTruth(Map<String, Object> c, Map<String, Object> fact) {
+        String op = String.valueOf(c.get("op"));
+        if ("submitted".equals(op) || "stated".equals(op)) {
+            return matchMaterial(c, fact, op, c.get("value"));
+        }
+        if ("lt_field".equals(op)) {
+            if (fact == null) return null;
+            Object v = fact.get(String.valueOf(c.get("field")));
+            Object other = fact.get(String.valueOf(c.get("value")));
+            if (missing(v) || missing(other)) return null;
+            if (!(v instanceof Number a) || !(other instanceof Number b)) return null;
+            return Double.compare(a.doubleValue(), b.doubleValue()) < 0;
+        }
+        return ternary(c, fact);
     }
 
     /** 全部条件AND；任一字段为null则该条件不命中 */

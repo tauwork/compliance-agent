@@ -44,6 +44,20 @@
       </div>
       <div v-if="!hitRules.length" class="dv-none">本单没有命中规则</div>
     </div>
+    <div v-if="advisories.length" class="dv-advisories">
+      <div class="dv-adv-h">黄灯 · 待人工核查 · {{ advisories.length }} 条</div>
+      <div v-for="a in advisories" :key="a.code" class="dv-adv-row">
+        <div class="dv-rule-h">
+          <el-tag type="warning" size="small">黄</el-tag>
+          <b>{{ a.code }}</b>
+          <span>{{ a.name }}</span>
+          <span v-if="a.policyId" class="hint">政策 #{{ a.policyId }}</span>
+          <span v-if="a.clauseRef" class="hint">{{ a.clauseRef }}</span>
+        </div>
+        <div class="dv-adv-hint">核查提示：{{ a.checkHint }}</div>
+        <div v-if="(a.missing || []).length" class="dv-missing">未抽取字段：{{ missingLabels(a.missing) }}</div>
+      </div>
+    </div>
     <div class="dv-steps">
       <button v-for="p in view.points" :key="p.code" type="button" class="dv-step"
               :class="['dv-' + p.status.toLowerCase(), { on: open === p.code }]"
@@ -71,8 +85,8 @@
           <span>{{ r.name }}</span>
           <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
           <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
-          <span class="dv-verdict" :class="{ hit: r.hit, miss: !r.hit && (r.missing || []).length }">
-            {{ r.hit ? '命中' : (r.missing || []).length ? '缺字段' : '未命中' }}
+          <span class="dv-verdict" :class="{ hit: r.hit, miss: !r.hit && r.advisory }">
+            {{ r.hit ? '命中' : r.advisory ? '待人工核查' : '未命中' }}
           </span>
           <span v-if="r.hit && (r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
         </div>
@@ -91,7 +105,9 @@
             <span class="dv-ev-req">要求 {{ e.opLabel }} {{ e.expected }}</span>
           </div>
         </div>
-        <div v-if="(r.missing || []).length" class="dv-missing">缺字段：{{ r.missing.join('、') }}</div>
+        <div v-if="(r.missing || []).length" class="dv-missing">
+          {{ r.advisory ? '未抽取字段：' : '缺字段：' }}{{ missingLabels(r.missing) }}
+        </div>
       </div>
     </div>
   </div>
@@ -100,6 +116,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { getRules } from '../api'
+import { FIELD_LABEL } from '../ruleDsl'
 
 const props = defineProps({ view: { type: Object, default: null } })
 const open = ref(null)
@@ -151,20 +168,26 @@ const segmentLabel = computed(() =>
 const pathLabel = computed(() => dvPaths[props.view?.path] || props.view?.path || '—')
 const hitRules = computed(() => (props.view?.points || [])
   .flatMap(p => p.rules || []).filter(r => r.hit))
+const advisories = computed(() => props.view?.advisories || [])
 const openPoint = computed(() => (props.view?.points || []).find(p => p.code === open.value))
+
+function missingLabels(fields) {
+  return (fields || []).map(f => FIELD_LABEL[f] || f).join('、')
+}
 
 function roleLabel(role) {
   return dvRoles[role] || role || '当事人'
 }
 
 function icon(status) {
-  return { HIT: '●', PASS: '✓', UNDETERMINED: '？', NO_RULE: '○', NOT_APPLICABLE: '—' }[status] || '·'
+  return { HIT: '●', PASS: '✓', ADVISORY: '!', UNDETERMINED: '？', NO_RULE: '○', NOT_APPLICABLE: '—' }[status] || '·'
 }
 function pointText(p) {
-  return { HIT: '命中', PASS: '通过', UNDETERMINED: '待补字段', NO_RULE: '无在场规则', NOT_APPLICABLE: '不适用' }[p.status] || p.status
+  return { HIT: '命中', PASS: '通过', ADVISORY: '待人工核查', UNDETERMINED: '待补字段', NO_RULE: '无在场规则', NOT_APPLICABLE: '不适用' }[p.status] || p.status
 }
 function pointTag(p) {
   if (p.status === 'HIT') return p.rules.some(r => r.severity === '红') ? 'danger' : 'warning'
+  if (p.status === 'ADVISORY') return 'warning'
   if (p.status === 'PASS') return 'success'
   return 'info'
 }
@@ -188,6 +211,11 @@ function reasonLabel(reason) {
 .dv-hits { background: #fdf6f5; border: 1px solid #f0d9d5; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .dv-hits-h { font-size: 12.5px; font-weight: 700; color: #b4321f; margin-bottom: 4px; }
 .dv-hits-h.none { color: #1E9E6A; }
+.dv-advisories { background: #fffaf2; border: 1px solid #f3d19e; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.dv-adv-h { font-size: 12.5px; font-weight: 700; color: #b7791f; margin-bottom: 4px; }
+.dv-adv-row { padding: 5px 0; border-top: 1px dashed #f0dfc0; font-size: 13px; }
+.dv-adv-row:first-of-type { border-top: none; }
+.dv-adv-hint { margin-top: 3px; font-size: 12px; color: #8a6d3b; }
 .dv-none { margin-top: 4px; font-size: 12px; color: #5d6f88; }
 .dv-steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .dv-step { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #e1e9f5; background: #fff;
@@ -195,6 +223,7 @@ function reasonLabel(reason) {
 .dv-step:hover { background: #f2f6fb; }
 .dv-step.on { border-color: #1e4e8c; color: #1e4e8c; font-weight: 700; }
 .dv-step.dv-hit { border-color: #f0b7b1; color: #b4321f; }
+.dv-step.dv-advisory { border-color: #f3d19e; color: #b7791f; }
 .dv-step.dv-pass { border-color: #bfe6d2; color: #1E9E6A; }
 .dv-step.dv-undetermined { border-style: dashed; color: #8a94a6; }
 .dv-step.dv-no_rule { border-style: dotted; color: #8a94a6; background: #fafbfd; }

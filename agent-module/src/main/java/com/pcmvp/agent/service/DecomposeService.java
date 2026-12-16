@@ -76,7 +76,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v6";
+    private static final String RULE_PROMPT_VERSION = "rule-v7";
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -733,7 +733,8 @@ public class DecomposeService {
 
     /** OTHER 桶被拒草稿的暂存：等同批列举档出现后确定性改写为补集（2026-12-14 定案，无人工介入）。 */
     private record OtherBucketDraft(String ruleName, String severity, String quote,
-                                    Clause clause, ClauseItem item, String domain, JsonNode dsl) {
+                                    Clause clause, ClauseItem item, String domain, JsonNode dsl,
+                                    String checkHint) {
     }
 
     /** 规则草稿批次任务：条款 + 业务域 + 该批条款项。 */
@@ -857,14 +858,20 @@ public class DecomposeService {
         sb.append("rules 的每项：\n");
         sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"severity\":\"红|黄|蓝\",");
         sb.append("\"evidenceQuote\":\"逐字摘自该项原文的依据片段\",");
+        sb.append("\"checkHint\":\"黄灯规则命中时给审核员的人工核查提示，仅黄灯规则填写，一句中文\",");
         sb.append("\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq|neq|gt|gte|lt|lte|in|lt_field\",\"value\":值}]}\n");
+        sb.append("灯色口径：红=条件成立即确定违规；黄=条件成立表示存在违规嫌疑、需要审核员人工核查（如材料/报告已提供但无法判断是否合格），黄灯规则必须填写 checkHint 说明人工核查什么；蓝=提示性。\n");
+        sb.append("同一项若包含用「且」连接的多个独立禁止/条件要求（如免租期与期限是两个条件），必须分别生成规则并共用同一 itemRef，不得合并或丢弃。\n");
+        sb.append("条款原文明确只适用于某种业务情形/阶段/主体，字段指南有对应适用范围字段时，规则 DSL 前部必须把该条件作为前置（例如字段指南中的生命周期/签约类型字段）；具体用哪个字段以字段指南说明为准。\n");
+        sb.append("字段间比较方向：lt_field 表示「字段值 < value 指向的字段值」，方向必须对应违规命中条件；要求「本次不得超过原值」时写成「原值字段 lt_field 本次字段」。\n");
         sb.append("字段与取值域（value 必须严格取下列枚举值，禁止自造取值）：\n");
         appendFieldGuide(sb, domain);
+        sb.append("【核验状态枚举拆红黄】若字段指南中某枚举字段声明了「无法判断」取值（unknownValue）或说明包含未提供/不合格/无法判断等核验状态，且条款要求某材料/报告合格或经第三方评估/审批确定的：确定不满足的取值生成红灯规则；无法判断的取值生成黄灯规则并填写 checkHint；不得用 declaration_material 的 submitted/stated 替代；字段和取值域一律以字段指南为准。字段指南没有对应状态字段时才写入 needs。\n");
         sb.append("needs 的每项：{\"itemRef\":\"<itemKey>\",\"neededFact\":\"判定该项所必需、但字段指南里没有的事实，写成一句可用「是/否」回答的话，例如：该文件是否写明了本项要求的内容\",");
         sb.append("\"severity\":\"红|黄|蓝\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
         sb.append("【应提交材料 / 应载明内容类条款的统一表达】\n");
         sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函，");
-        sb.append("或要求合同/文件应当载明、约定、包括某些内容时，不要用其他字段表达，也不要自造字段，");
+        sb.append("或要求合同/文件应当载明、写明、明确、包括某些内容时，不要用其他字段表达，也不要自造字段，");
         sb.append("统一按下面两种形态生成规则：\n");
         sb.append("1. 要求提交该材料：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"<材料名>\"}]。");
         sb.append("材料名逐字摘自该项原文；原文没有明确名称时照抄原文指称（如「主管部门或财政部门要求的其他材料」），不得概括、不得编造。\n");
@@ -875,9 +882,14 @@ public class DecomposeService {
         sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身。\n");
         sb.append("4. value 和 content 都必须能在条款原文中逐字找到，找不到的写法会被校验拦截。\n");
         sb.append("5. 材料类规则禁止使用 must_state；材料名永远写进 value，禁止自造「XX材料是否提交」之类的新字段。\n");
-        sb.append("6. 只规定时限或行为、字段指南里没有能表达该事实的字段的项（如「在…之日起N日内签订/完成/报送」），");
+        sb.append("6. submitted/stated 只用于「要求提交某材料」和「要求合同/文件里写出某内容」两类要求。");
+        sb.append("条款对合同或事项本身提出实质条件、禁止性要求或行为要求的（如「不得超出…」「不得约定…」「不得超过…」「应当经具有…资质的机构评估/审批/同意确定」「应当由双方签字」），");
+        sb.append("即使位于「签订XX合同应当满足以下条件」「合同应当符合下列要求」这类引导句下，也不是合同应载明内容，不得用 submitted/stated 表达——");
+        sb.append("字段指南有能表达该事实的字段就用该字段，没有就写进 needs。");
+        sb.append("判断方法：把子项放回引导句，只有原文要求的是「文件里必须写出某内容」才用 stated；要求「合同/事项本身必须满足某条件」的不用 stated。\n");
+        sb.append("7. 只规定时限或行为、字段指南里没有能表达该事实的字段的项（如「在…之日起N日内签订/完成/报送」），");
         sb.append("不要用 submitted/stated 近似替代，写进 needs 说明缺少的事实；");
-        sb.append("若该句只是引出下列列举内容的引导段，内容要求按下列子项逐条生成 stated 规则，");
+        sb.append("若该句只是引出下列应载明内容的引导段，内容要求按下列子项逐条生成 stated 规则，");
         sb.append("引导段本身含有时限/行为要求且无字段可表达时，按本条写 needs。\n");
         sb.append("除上面「应提交材料 / 应载明内容」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
         sb.append("同一项不能同时出现在 rules 和 needs；needs 只针对 role=VIOLATION/OBLIGATION/CONDITION 的项。\n");
@@ -940,6 +952,7 @@ public class DecomposeService {
         for (JsonNode n : arr) {
             String ruleName = n.path("name").asText("规则草稿");
             String quote = n.path("evidenceQuote").asText("");
+            String checkHint = parseCheckHint(n);
             ClauseItem item = resolveItem(batch, clause, n);
             if (item == null) {
                 log.warn("llm rule item ref not matched policyId={} clause={} itemRef={}",
@@ -985,14 +998,14 @@ public class DecomposeService {
             if (reject == null) {
                 String severity = n.path("severity").asText("黄");
                 List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, severity, quote, domain, dsl,
-                        batch, allItems, refClausesByItem, gaps);
+                        batch, allItems, refClausesByItem, gaps, checkHint);
                 if (tiered != null) {
                     // 空列表 = 但书存在但分档改写失败，gap 已登记（fail-closed）
                     if (!tiered.isEmpty()) out.addAll(tiered);
                     continue;
                 }
                 List<Rule> authorized = authorizeExceptionRules(p, clause, item, ruleName, severity,
-                        quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps);
+                        quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps, checkHint);
                 if (authorized != null) {
                     // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
                     if (!authorized.isEmpty()) out.addAll(authorized);
@@ -1006,7 +1019,7 @@ public class DecomposeService {
                 // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
                 if (isOtherBucketUse(dsl)) {
                     otherBuckets.add(new OtherBucketDraft(ruleName, n.path("severity").asText("黄"),
-                            quote, clause, item, domain, dsl));
+                            quote, clause, item, domain, dsl, checkHint));
                     continue;
                 }
                 RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
@@ -1026,6 +1039,7 @@ public class DecomposeService {
                 gaps.put(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
                 continue;
             }
+            r.setCheckHint(checkHint);
             out.add(r);
         }
         rewriteOtherBuckets(p, out, otherBuckets, gaps);
@@ -1060,6 +1074,7 @@ public class DecomposeService {
             Rule r = buildDraftRule(p, ob.clause(), ob.item(), ob.ruleName(), ob.severity(),
                     ob.quote(), ob.domain(), rewritten);
             if (r == null) continue;
+            r.setCheckHint(ob.checkHint());
             out.add(r);
             gaps.remove(ob.item().getId());
             log.info("other bucket rewritten to complement policyId={} clause={} item={} notIn={}",
@@ -1133,7 +1148,7 @@ public class DecomposeService {
                                String severity, String quote, String domain, JsonNode dsl,
                                List<ClauseItem> batch, List<ClauseItem> allItems,
                                Map<Long, List<Clause>> refClausesByItem,
-                               Map<Long, RuleCoverageService.GapInfo> gaps) {
+                               Map<Long, RuleCoverageService.GapInfo> gaps, String draftHint) {
         if (dsl == null || !dsl.isArray() || dsl.size() != 1) {
             return null;
         }
@@ -1187,6 +1202,9 @@ public class DecomposeService {
             return List.of();
         }
         tier.setCheckHint(buildCheckHint(relax, refClausesByItem.get(relax.getId()), allItems));
+        if (draftHint != null && !draftHint.isBlank()) {
+            cap.setCheckHint(draftHint);
+        }
         return List.of(tier, cap);
     }
 
@@ -1340,7 +1358,7 @@ public class DecomposeService {
                                        String severity, String quote, String domain, JsonNode dsl,
                                        List<ClauseItem> allItems, List<Clause> allClauses,
                                        Map<Long, List<Clause>> refClausesByItem,
-                                       Map<Long, RuleCoverageService.GapInfo> gaps) {
+                                       Map<Long, RuleCoverageService.GapInfo> gaps, String draftHint) {
         if (dsl == null || !dsl.isArray() || dsl.isEmpty()) {
             return null;
         }
@@ -1377,7 +1395,19 @@ public class DecomposeService {
             return List.of();
         }
         rule.setCheckHint(buildAuthorizeCheckHint(sources, allItems));
+        if ((rule.getCheckHint() == null || rule.getCheckHint().isBlank())
+                && draftHint != null && !draftHint.isBlank()) {
+            rule.setCheckHint(draftHint);
+        }
         return List.of(rule);
+    }
+
+    /** 模型草稿里的人工核查提示：trim + 长度限制（≤ 200 字），空返回 null。 */
+    static String parseCheckHint(JsonNode n) {
+        if (n == null) return null;
+        String hint = n.path("checkHint").asText("").trim();
+        if (hint.isEmpty()) return null;
+        return hint.length() <= 200 ? hint : hint.substring(0, 200);
     }
 
     /** DSL 是否含「未公开招租」命中条件：lease_method eq NON_PUBLIC。 */
@@ -1845,21 +1875,6 @@ public class DecomposeService {
             if (v.isTextual() && fields.contains(v.asText())) {
                 return "字段间比较只能使用 lt_field";
             }
-            if ("in".equals(op) || "not_in".equals(op)) {
-                if (!v.isArray()) return "in/not_in 的取值必须是数组";
-                continue;
-            }
-            if (v.isContainerNode()) {
-                return "条件取值必须是标量，不能是对象/数组";
-            }
-            // 取值域校验通用化：字段在 field-guide.yml 声明了 values 即按 values 校验 eq/neq，
-            // 拒绝文案 {rejectLabel}取值非法：{value}（逐字保留历史文案）。新字段加枚举不再动 Java；
-            // in/not_in 沿用历史行为，不走取值域校验。
-            FieldGuide.FieldEntry def = fieldGuideRegistry.fieldDef(field);
-            if (def != null && def.hasValues() && ("eq".equals(op) || "neq".equals(op))
-                    && !def.getValues().contains(v.asText())) {
-                return def.getRejectLabel() + "取值非法：" + v.asText();
-            }
             if ("must_state".equals(op)) {
                 return "must_state 已由 declaration_material 的 stated 形态取代，新规则禁止使用";
             }
@@ -1867,6 +1882,27 @@ public class DecomposeService {
                 String materialReject = materialConditionReject(op, v, c, clauseText);
                 if (materialReject != null) return materialReject;
                 continue;
+            }
+            FieldGuide.FieldEntry def = fieldGuideRegistry.fieldDef(field);
+            if ("in".equals(op) || "not_in".equals(op)) {
+                if (!v.isArray()) return "in/not_in 的取值必须是数组";
+                if (def != null && def.hasValues()) {
+                    for (JsonNode x : v) {
+                        if (!x.isTextual() || !def.getValues().contains(x.asText())) {
+                            return def.getRejectLabel() + "取值非法：" + x.asText();
+                        }
+                    }
+                }
+                continue;
+            }
+            if (v.isContainerNode()) {
+                return "条件取值必须是标量，不能是对象/数组";
+            }
+            // 取值域校验通用化：字段在 field-guide.yml 声明了 values 即按 values 校验 eq/neq/in/not_in，
+            // 拒绝文案 {rejectLabel}取值非法：{value}（逐字保留历史文案）。新字段加枚举不再动 Java。
+            if (def != null && def.hasValues() && ("eq".equals(op) || "neq".equals(op))
+                    && !def.getValues().contains(v.asText())) {
+                return def.getRejectLabel() + "取值非法：" + v.asText();
             }
             if (v.isNull() || v.isMissingNode()) return "条件缺少取值";
             if (isNumericField(field) && isComparison(op) && v.isNumber()) {
@@ -1991,8 +2027,25 @@ public class DecomposeService {
             if (!ground.contains(normalizeForMatch(content))) {
                 return "应写明的内容必须在条款原文中逐字出现：" + content;
             }
+            if (!hasStatedContentCue(ground)) {
+                return "条款是对合同/事项的实质条件或行为要求，不是应载明内容，不能用 declaration_material 的 stated 表达，应写进 needs";
+            }
         }
         return null;
+    }
+
+    /** stated 只适用于「文件/合同应当写出某内容」的要求，原文须有应载明类用语。 */
+    private static final String[] STATED_CONTENT_CUES = {
+            "载明", "写明", "明确", "列明", "注明", "载有", "包括", "包含", "具备", "说明"
+    };
+    private static final Pattern STATED_AGREEMENT_CUE =
+            Pattern.compile("(?:应当|应|须|必须|需)[^。;,]{0,8}约定");
+
+    private static boolean hasStatedContentCue(String ground) {
+        for (String cue : STATED_CONTENT_CUES) {
+            if (ground.contains(cue)) return true;
+        }
+        return STATED_AGREEMENT_CUE.matcher(ground).find();
     }
 
     /**

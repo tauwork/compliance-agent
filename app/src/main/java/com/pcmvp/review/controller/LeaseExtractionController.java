@@ -4,6 +4,7 @@ import com.pcmvp.review.service.AttachmentExtractionService;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.MaterialChecklistItem;
 import com.pcmvp.rule.model.SegmentException;
+import com.pcmvp.rule.service.EntryGateService;
 import com.pcmvp.rule.service.MaterialChecklistService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -30,15 +31,19 @@ public class LeaseExtractionController {
 
     private final AttachmentExtractionService extraction;
     private final MaterialChecklistService checklist;
+    private final EntryGateService entryGate;
 
-    public LeaseExtractionController(AttachmentExtractionService extraction, MaterialChecklistService checklist) {
+    public LeaseExtractionController(AttachmentExtractionService extraction, MaterialChecklistService checklist,
+                                     EntryGateService entryGate) {
         this.extraction = extraction;
         this.checklist = checklist;
+        this.entryGate = entryGate;
     }
 
     @PostMapping("/api/precheck/lease/extract")
     public Map<String, Object> extract(@RequestParam("files") List<MultipartFile> files,
-                                       @RequestParam(required = false) String leaseSegment) {
+                                       @RequestParam(required = false) String leaseSegment,
+                                       @RequestParam(required = false) List<String> slots) {
         if (files == null || files.isEmpty()) {
             throw new IllegalArgumentException("请选择要读取的附件");
         }
@@ -46,14 +51,28 @@ public class LeaseExtractionController {
         if (segment == null) {
             throw SegmentException.required("读取附件前必须先选择业务条线（政府物业 / 集体物业）");
         }
+        if (slots != null && !slots.isEmpty() && slots.size() != files.size()) {
+            throw new IllegalArgumentException("附件槽位数量与文件数量不一致");
+        }
         List<AttachmentExtractionService.Source> sources = new ArrayList<>();
-        for (MultipartFile file : files) {
+        List<String> recognizedSlots = new ArrayList<>();
+        for (int i = 0; i < files.size(); i++) {
+            MultipartFile file = files.get(i);
             if (file == null || file.isEmpty()) continue;
             if (file.getSize() > MAX_BYTES) {
                 throw new IllegalArgumentException("附件不能超过 20MB：" + file.getOriginalFilename());
             }
+            String slot = slots != null && i < slots.size() ? slots.get(i) : null;
+            slot = slot == null ? null : slot.trim();
+            if (slot != null && slot.isEmpty()) slot = null;
+            if (slot != null) {
+                if (!entryGate.isKnownSlot("lease", slot)) {
+                    throw new IllegalArgumentException("不支持的附件槽位：" + slot);
+                }
+                if (!recognizedSlots.contains(slot)) recognizedSlots.add(slot);
+            }
             try {
-                sources.add(new AttachmentExtractionService.Source(file.getOriginalFilename(), file.getBytes()));
+                sources.add(new AttachmentExtractionService.Source(file.getOriginalFilename(), file.getBytes(), slot));
             } catch (IOException e) {
                 throw new IllegalArgumentException("附件读取失败：" + file.getOriginalFilename());
             }
@@ -68,6 +87,8 @@ public class LeaseExtractionController {
         out.put("evidence", result.evidence());
         out.put("source", result.source());
         out.put("note", result.note());
+        // 识别到的槽位清单：前端写入 attachmentSlots，提交预审时回传供入口门禁校验。
+        out.put("slots", recognizedSlots);
         // 附件的可读文本：提交预审时原样带回，供内容核查规则阅读文件。
         out.put("documents", result.documents());
         return out;

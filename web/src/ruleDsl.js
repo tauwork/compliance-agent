@@ -19,6 +19,9 @@ export const FIELD_LABEL = {
   internal_decision_done: '内部决策', ownership_proof_type: '权属证明材料', office_affairs_opinion_no: '机关事务部门意见',
   qualification_conditions: '设置承租资格条件', legal_review_no: '法制机构意见',
   nonpublic_tenant_proof: '非公开承租方主体证明', nonpublic_intent_agreement: '非公开意向协议',
+  is_renewal: '是否续租', original_lease_area_sqm: '原租赁合同出租面积（㎡）',
+  original_lease_term_months: '原租赁合同出租期限（月）', has_rent_free_clause: '本次合同是否约定免租期',
+  third_party_assessment_status: '第三方评估报告状态',
   contract_end_date: '合同到期日', contract_type: '合同类型', property_type: '物业类型',
   tenant_type: '承租对象', revenue_mode: '收益方式', change_type: '变更类型', reapproval_no: '变更重新审批号',
   balance_ratio: '担保余额占净资产比例', guarantee_amount: '担保金额', guaranteeee_rating: '被担保方评级',
@@ -67,6 +70,9 @@ const FIELD_VALUE_LABEL = {
   lease_trade_method: {
     OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
     SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
+  },
+  third_party_assessment_status: {
+    QUALIFIED: '合格', NOT_PROVIDED: '未提供', UNQUALIFIED: '不合格', UNVERIFIABLE: '无法判断'
   }
 }
 

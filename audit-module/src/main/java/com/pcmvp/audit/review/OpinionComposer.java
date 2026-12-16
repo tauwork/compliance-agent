@@ -102,7 +102,12 @@ public class OpinionComposer {
             Map.entry("legal_review_no", "法制机构意见"),
             Map.entry("property_coowned", "物业是否共有产权"),
             Map.entry("nonpublic_tenant_proof", "非公开-承租方主体证明"),
-            Map.entry("nonpublic_intent_agreement", "非公开-意向协议"));
+            Map.entry("nonpublic_intent_agreement", "非公开-意向协议"),
+            Map.entry("is_renewal", "是否续租"),
+            Map.entry("original_lease_area_sqm", "原租赁合同出租面积（㎡）"),
+            Map.entry("original_lease_term_months", "原租赁合同出租期限（月）"),
+            Map.entry("has_rent_free_clause", "本次合同是否约定免租期"),
+            Map.entry("third_party_assessment_status", "第三方评估报告状态"));
 
     /** 算子中文文案；decisionView 命中明细（RuleHitEvidence）与本类共用同一口径。 */
     public static final Map<String, String> OP_LABEL = Map.of(
@@ -341,6 +346,16 @@ public class OpinionComposer {
             if ("exemption".equals(field)) return b ? "符合豁免" : "无";
             if ("counter_guarantee".equals(field)) return b ? "已落实" : "未落实";
             return b ? "是" : "否";
+        }
+        if ("third_party_assessment_status".equals(field)) {
+            String mapped = switch (String.valueOf(value)) {
+                case "QUALIFIED" -> "合格";
+                case "NOT_PROVIDED" -> "未提供";
+                case "UNQUALIFIED" -> "不合格";
+                case "UNVERIFIABLE" -> "无法判断";
+                default -> null;
+            };
+            if (mapped != null) return mapped;
         }
         return String.valueOf(value);
     }

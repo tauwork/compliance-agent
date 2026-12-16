@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -23,7 +24,8 @@ class LeasePrecheckNormalizeTest {
     @Test
     void singleBidderAndSingleSourceNegotiationIsLawful() {
         LeasePrecheckService service = new LeasePrecheckService(
-                null, null, null, null, null, evaluator());
+                null, null, null, null, null, evaluator(),
+                new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
         LeaseDeclaration d = new LeaseDeclaration();
         d.setLeaseTradeMethod("SINGLE_SOURCE_NEGOTIATION");
         d.setBidderCount(1);
@@ -33,6 +35,30 @@ class LeasePrecheckNormalizeTest {
         assertEquals("", fact.get("single_source_support"));
         assertEquals("", fact.get("direct_agreement_support"));
         assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
+    }
+
+    @Test
+    void renewalFactsPreserveNullAndDefaultIsRenewalFalse() {
+        LeasePrecheckService service = new LeasePrecheckService(
+                null, null, null, null, null, evaluator(),
+                new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
+        LeaseDeclaration d = new LeaseDeclaration();
+        d.setLeaseTradeMethod("");
+        d.setSingleSourceSupport("");
+        d.setDirectAgreementSupport("");
+        d.setOriginalLeaseAreaSqm(new java.math.BigDecimal("120.50"));
+        d.setOriginalLeaseTermMonths(null);
+        d.setHasRentFreeClause(null);
+        d.setThirdPartyAssessmentStatus("   ");
+        Map<String, Object> fact = service.normalize(d);
+        assertEquals(false, fact.get("is_renewal"));
+        assertEquals(120.5, ((Number) fact.get("original_lease_area_sqm")).doubleValue());
+        // 未抽取到保持 null，不转成 false/0：由规则三值判定转黄灯待人工核查
+        assertTrue(fact.containsKey("original_lease_term_months"));
+        assertEquals(null, fact.get("original_lease_term_months"));
+        assertTrue(fact.containsKey("has_rent_free_clause"));
+        assertEquals(null, fact.get("has_rent_free_clause"));
+        assertEquals(null, fact.get("third_party_assessment_status"));
     }
 
     @SuppressWarnings("unchecked")

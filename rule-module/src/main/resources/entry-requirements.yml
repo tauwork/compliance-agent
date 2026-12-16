@@ -1,0 +1,20 @@
+# 入口准入要求配置：纯域词汇（字段条件、附件槽位、提示语），不含政策 ID、条款号、规则 code。
+# 由通用 EntryGateService 读取执行：预审提交与单据审核入口共用。
+lease:
+  slots:
+    - key: contract
+      label: 本次续租合同/合同附件
+    - key: prev_contract
+      label: 上一次租赁合同
+    - key: appraisal
+      label: 评估报告/定价依据
+    - key: minutes
+      label: 会议纪要
+    - key: other
+      label: 其他
+  entryRequirements:
+    - id: renewal_contracts
+      when:
+        - {field: is_renewal, op: eq, value: true}
+      requireSlots: [contract, prev_contract]
+      message: 续租必须同时提供本次续租合同和上一次租赁合同

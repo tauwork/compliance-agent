@@ -18,6 +18,7 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.SegmentException;
 import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.rule.service.EntryGateService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,6 +58,7 @@ public class DocumentAuditService {
     private final AttachmentExtractionService attachments;
     private final DecisionViewAssembler decisionView;
     private final PredicateDerivedEvaluator predicateDerived;
+    private final EntryGateService entryGate;
     private final ObjectMapper om = new ObjectMapper();
 
     /** 交易方式六值枚举（与 lease_method 独立维度）。 */
@@ -72,7 +74,8 @@ public class DocumentAuditService {
                                 DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
                                 DocumentReviewService reviews, AttachmentExtractionService attachments,
                                 DecisionViewAssembler decisionView,
-                                PredicateDerivedEvaluator predicateDerived) {
+                                PredicateDerivedEvaluator predicateDerived,
+                                EntryGateService entryGate) {
         this.documents = documents;
         this.records = records;
         this.scenarios = scenarios;
@@ -84,6 +87,7 @@ public class DocumentAuditService {
         this.attachments = attachments;
         this.decisionView = decisionView;
         this.predicateDerived = predicateDerived;
+        this.entryGate = entryGate;
     }
 
     @Transactional
@@ -103,6 +107,10 @@ public class DocumentAuditService {
         tellStep(tell, "doc", "读取单据", "done", doc.getName());
         String business = businessOf(doc);
         String leaseSegment = leaseSegmentOf(doc, business);
+        // 入口准入：事实抽取/LLM/写审核记录之前校验；不通过不产生记录、不调用 LLM
+        if (LeaseSegment.isLease(business)) {
+            checkEntryGate(doc);
+        }
         String text = doc.getReviewText() == null ? "" : doc.getReviewText();
         tellStep(tell, "scene", "匹配审核场景", "run", null);
         List<Map<String, Object>> matched = scenarios.matching(doc.getLibraryId(), leaseSegment);
@@ -236,9 +244,23 @@ public class DocumentAuditService {
         if (EXCEPTION_SUPPORT_VALUES.contains(directAgreementSupport)) {
             fact.put("direct_agreement_support", directAgreementSupport);
         }
-        String sign = text(form.get("signType"));
-        if (sign.contains("续")) fact.put("is_renewal", true);
-        else if (sign.contains("新")) fact.put("is_renewal", false);
+        // 显式 isRenewal 优先；历史单据无该字段时保留 signType 文本映射作为兼容回退（仅租赁表单映射）
+        Boolean renewal = explicitBool(form.get("isRenewal"));
+        if (renewal == null) {
+            String sign = text(form.get("signType"));
+            if (sign.contains("续")) renewal = true;
+            else if (sign.contains("新")) renewal = false;
+        }
+        if (renewal != null) fact.put("is_renewal", renewal);
+        // 新增租赁事实仅在非空时写入，保留附件抽取结果，不覆盖成默认 false/null
+        Double originalArea = number(form.get("originalLeaseAreaSqm"));
+        if (originalArea != null) fact.put("original_lease_area_sqm", originalArea);
+        Double originalTerm = number(form.get("originalLeaseTermMonths"));
+        if (originalTerm != null) fact.put("original_lease_term_months", originalTerm);
+        Boolean rentFree = explicitBool(form.get("hasRentFreeClause"));
+        if (rentFree != null) fact.put("has_rent_free_clause", rentFree);
+        String assessment = text(form.get("thirdPartyAssessmentStatus"));
+        if (!assessment.isBlank()) fact.put("third_party_assessment_status", assessment);
         String exchange = text(form.get("onExchange"));
         if (exchange.contains("否") || exchange.contains("未达到")) {
             fact.put("platform_type", "NONE");
@@ -270,6 +292,53 @@ public class DocumentAuditService {
         putIfPresent(fact, "jurisdiction", form.get("jurisdiction"));
         putIfPresent(fact, "property_scope", form.get("propertyScope"));
         return true;
+    }
+
+    /** 表单显式布尔值解析（true/false/是/否/已约定/没有约定等明确二值）；无法判定返回 null。 */
+    private static Boolean explicitBool(Object value) {
+        if (value instanceof Boolean b) return b;
+        if (value == null) return null;
+        String raw = String.valueOf(value).trim();
+        if (raw.isEmpty()) return null;
+        if (raw.equalsIgnoreCase("true") || raw.equals("是") || raw.equals("续租") || raw.equals("续签")) return true;
+        if (raw.equalsIgnoreCase("false") || raw.equals("否") || raw.equals("新签")) return false;
+        return null;
+    }
+
+    /** 入口门禁：从已保存表单映射 is_renewal 上下文 + 已上传附件槽位集合，按域配置校验。 */
+    private void checkEntryGate(BizDocument doc) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        Map<String, Object> form = readForm(doc.getFormJson());
+        if (form != null) {
+            Boolean renewal = explicitBool(form.get("isRenewal"));
+            if (renewal == null) {
+                String sign = text(form.get("signType"));
+                if (sign.contains("续")) renewal = true;
+                else if (sign.contains("新")) renewal = false;
+            }
+            if (renewal != null) context.put("is_renewal", renewal);
+        }
+        Set<String> slots = new LinkedHashSet<>();
+        if (reviews != null) {
+            for (BizDocumentFile file : reviews.filesOf(doc.getId())) {
+                if (file.getSlot() != null && !file.getSlot().isBlank()) {
+                    slots.add(file.getSlot().trim());
+                }
+            }
+        }
+        List<String> violations = entryGate == null ? List.of() : entryGate.check("lease", context, slots);
+        if (!violations.isEmpty()) {
+            throw new IllegalArgumentException(String.join("；", violations));
+        }
+    }
+
+    private Map<String, Object> readForm(String formJson) {
+        if (formJson == null || formJson.isBlank()) return null;
+        try {
+            return om.readValue(formJson, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static void putIfPresent(Map<String, Object> fact, String key, Object value) {
@@ -522,7 +591,7 @@ public class DocumentAuditService {
             for (BizDocumentFile file : files) {
                 byte[] bytes = reviews.bytesOf(file);
                 if (bytes != null && bytes.length > 0) {
-                    sources.add(new AttachmentExtractionService.Source(file.getFileName(), bytes));
+                    sources.add(new AttachmentExtractionService.Source(file.getFileName(), bytes, file.getSlot()));
                 }
             }
             if (sources.isEmpty()) return AttachmentExtractionService.EMPTY;
@@ -756,6 +825,8 @@ public class DocumentAuditService {
         }
         if (red) return "RED";
         if (yellow) return "YELLOW";
+        // 引擎已判 YELLOW（含仅由缺失事实产生的待人工核查/黄灯）：保留黄灯，不降级回无法判定
+        if ("YELLOW".equals(result)) return "YELLOW";
         if (loose || gap || "UNDETERMINED".equals(result)) return "UNDETERMINED";
         return "PASS";
     }

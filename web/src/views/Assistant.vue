@@ -62,6 +62,7 @@
                     <el-tag :type="resultTag(m.result)" size="small">{{ resultText(m.result) }}</el-tag>
                   </div>
                   <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
+                  <div v-else-if="m.result === 'YELLOW'" class="plaw">存在黄灯命中或需人工核查事项，请结合下方判定视图逐条确认。</div>
                   <div v-else-if="m.result === 'UNCONFIGURED'" class="plaw">这个场景没有可执行的已发布规则，不能记绿。</div>
                   <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段或有待确认的事项，整单不能记绿。</div>
                   <template v-if="m.decisionView">
@@ -220,6 +221,34 @@
                   </el-col>
                   <el-col :span="12"><el-form-item label="租期（月）"><el-input-number v-model="leaseForm.leaseTermMonths" :min="0" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="租金（万元/月）"><el-input-number v-model="leaseForm.monthlyRent" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="是否续租" required>
+                      <el-radio-group v-model="leaseForm.isRenewal">
+                        <el-radio :value="true">是</el-radio>
+                        <el-radio :value="false">否</el-radio>
+                      </el-radio-group>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="本次合同是否约定免租期">
+                      <el-select v-model="leaseForm.hasRentFreeClause" clearable placeholder="未填">
+                        <el-option :value="true" label="是" />
+                        <el-option :value="false" label="否" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12"><el-form-item label="原租赁合同出租面积（㎡）"><el-input-number v-model="leaseForm.originalLeaseAreaSqm" :min="0" :precision="2" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="原租赁合同出租期限（月）"><el-input-number v-model="leaseForm.originalLeaseTermMonths" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item label="第三方评估报告状态">
+                      <el-select v-model="leaseForm.thirdPartyAssessmentStatus" clearable placeholder="未填">
+                        <el-option label="合格" value="QUALIFIED" />
+                        <el-option label="未提供" value="NOT_PROVIDED" />
+                        <el-option label="不合格" value="UNQUALIFIED" />
+                        <el-option label="无法判断" value="UNVERIFIABLE" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
                 </el-row>
 
                 <el-divider content-position="left">合规要件（非公开 / 审批 / 价格）</el-divider>
@@ -306,8 +335,14 @@
                   <el-col :span="24">
                     <el-form-item label="读取附件">
                       <input ref="leaseFileInput" type="file" multiple accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg" style="display:none" @change="onLeaseFiles" />
+                      <el-select v-model="leaseAttachmentSlot" size="small" style="width: 210px; margin-right: 8px">
+                        <el-option v-for="s in leaseSlots" :key="s.key" :label="s.label" :value="s.key" />
+                      </el-select>
                       <el-button size="small" :loading="extractBusy" :disabled="!leaseForm.leaseSegment" @click="pickLeaseFiles">选择附件并读取</el-button>
                       <span class="extract-hint">先选业务条线再读取：只核对本条线的材料与应写明内容；读取结果只作预填，请逐项核对。</span>
+                      <span v-if="leaseForm.attachmentSlots && leaseForm.attachmentSlots.length" class="extract-hint">
+                        已上传槽位：{{ leaseForm.attachmentSlots.map(s => slotLabel(s)).join('、') }}
+                      </span>
                     </el-form-item>
                   </el-col>
                   <el-col :span="12">
@@ -553,6 +588,14 @@ const extractBusy = ref(false)
 const extractNote = ref('')
 const extractResult = ref(null)
 const leaseFileInput = ref(null)
+const leaseAttachmentSlot = ref('contract')
+const leaseSlots = [
+  { key: 'contract', label: '本次续租合同/合同附件' },
+  { key: 'prev_contract', label: '上一次租赁合同' },
+  { key: 'appraisal', label: '评估报告/定价依据（选填）' },
+  { key: 'minutes', label: '会议纪要' },
+  { key: 'other', label: '其他' }
+]
 const chatBox = ref(null)
 const scene = ref('')
 const scenes = [
@@ -593,6 +636,8 @@ const leaseForm = ref({
   internalDecisionDone: 'DONE', ownershipProofType: 'CERT', officeAffairsOpinionNo: '',
   qualificationConditions: false, legalReviewNo: '',
   propertyCoowned: false, nonpublicTenantProof: null, nonpublicIntentAgreement: null,
+  isRenewal: false, originalLeaseAreaSqm: null, originalLeaseTermMonths: null,
+  hasRentFreeClause: null, thirdPartyAssessmentStatus: null, attachmentSlots: [],
   extractionSource: '', extractionNote: '',
   materialRows: []
 })
@@ -841,7 +886,8 @@ async function onLeaseFiles(e) {
   extractBusy.value = true
   extractNote.value = ''
   try {
-    const r = await extractLeaseAttachments(files, leaseForm.value.leaseSegment)
+    const slot = leaseAttachmentSlot.value
+    const r = await extractLeaseAttachments(files, leaseForm.value.leaseSegment, files.map(() => slot))
     applyExtraction(r)
     ElMessage.success('附件读取完成，请核对预填结果')
   } catch (err) {
@@ -859,9 +905,17 @@ function applyExtraction(r) {
       if (v !== null && v !== undefined && v !== '' && k in leaseForm.value) leaseForm.value[k] = v
     }
   }
+  if (Array.isArray(r.slots)) {
+    const merged = new Set([...(leaseForm.value.attachmentSlots || []), ...r.slots])
+    leaseForm.value.attachmentSlots = Array.from(merged)
+  }
   applyMaterialRows(r)
   leaseForm.value.extractionSource = r.source || ''
   leaseForm.value.extractionNote = r.note || ''
+}
+
+function slotLabel(key) {
+  return (leaseSlots.find(s => s.key === key) || {}).label || key
 }
 
 // 抽取三态预填材料核对行：材料名与「材料名｜内容」exact match 模板，
