@@ -45,6 +45,7 @@
         <div class="bar">
           <el-radio-group v-model="reviewType" size="small">
             <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="pending_merge" :class="{ 'merge-pending-hot': pendingMergeCount > 0 }">待合并 {{ pendingMergeCount }}</el-radio-button>
             <el-radio-button value="conflict">冲突 {{ reviewCount('conflict') }}</el-radio-button>
             <el-radio-button value="update">建议更新 {{ reviewCount('update') }}</el-radio-button>
             <el-radio-button value="new_rule">新规则 {{ reviewCount('new_rule') }}</el-radio-button>
@@ -55,8 +56,8 @@
             <el-radio-button value="pending">待审核</el-radio-button>
             <el-radio-button value="resolved">已处理</el-radio-button>
           </el-radio-group>
-          <el-button v-if="reviewStatus === 'pending' && reviewCount('new_rule')" size="small" type="primary" plain
-                     @click="approveNewRules">批量通过新规则</el-button>
+          <el-button v-if="reviewStatus === 'pending' && filteredNewRules.length" size="small" type="primary" plain
+                     @click="approveNewRules">批量通过新规则{{ batchApprovable.length ? ` ${batchApprovable.length}` : '' }}</el-button>
         </div>
         <div class="filters">
           <el-input v-model="reviewKeyword" placeholder="规则名 / 条款号" clearable style="width: 200px" />
@@ -65,9 +66,9 @@
         </div>
         <el-table :data="shownRows" stripe style="margin-top: 12px" @row-click="openReviewRow"
                   empty-text="当前规则集下没有符合条件的审核事项">
-          <el-table-column label="类型" width="100">
+          <el-table-column label="编号" width="110">
             <template #default="{ row }">
-              <el-tag :type="reviewTypeTag(row.anchor.decisionType)" size="small">{{ reviewTitle(row.anchor.decisionType) }}</el-tag>
+              <span class="mono">{{ rowCode(row) || '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="待审规则" min-width="260">
@@ -797,8 +798,15 @@ function reviewOwnRule(item) {
   const id = item.draftRuleId ?? item.right?.id ?? null
   return id == null ? null : (rulesById.value.get(id) || null)
 }
+function needsManualMerge(item) {
+  return item?.decisionType === 'new_rule' && item.status === 'pending'
+    && ['merge_group', 'merge_into'].includes(primaryKind(item))
+}
+const pendingMergeCount = computed(() => tableBase.value.filter(needsManualMerge).length)
 function reviewPassesFilter(item) {
-  if (reviewType.value !== 'all' && item.decisionType !== reviewType.value) return false
+  if (reviewType.value === 'pending_merge') {
+    if (!needsManualMerge(item)) return false
+  } else if (reviewType.value !== 'all' && item.decisionType !== reviewType.value) return false
   if (reviewOnlyMergeable.value && !item.merge?.mergeable) return false
   const q = reviewKeyword.value.trim().toLowerCase()
   if (q) {
@@ -905,8 +913,15 @@ function reviewCount(type) {
 function reviewTitle(type) {
   return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
 }
-function reviewTypeTag(type) {
-  return { conflict: 'danger', update: 'warning', new_rule: 'success', add_basis: 'info', coverage: 'info' }[type] || 'info'
+function rowCode(row) {
+  if (row.kind === 'GROUP_PUBLISHED') {
+    const rule = row.keeperRule || row.candidate || {}
+    return rule.code || ''
+  }
+  if (row.kind === 'GROUP_DRAFT') {
+    return row.keeperItem?.right?.code || reviewOwnRule(row.keeperItem)?.code || ''
+  }
+  return row.item?.right?.code || reviewOwnRule(row.item)?.code || ''
 }
 function reviewRuleName(item) {
   if (!item) return ''
@@ -915,7 +930,7 @@ function reviewRuleName(item) {
 function reviewSubline(item) {
   const code = item.right?.code || item.draftRuleId || ''
   const clause = item.clauseNo || ''
-  if (item.decisionType === 'new_rule') return [code ? `草稿 ${code}` : '草稿', clause].filter(Boolean).join(' · ')
+  if (item.decisionType === 'new_rule') return ['草稿', clause].filter(Boolean).join(' · ')
   return clause || (code ? `规则 ${code}` : '')
 }
 function reviewSeverity(item) {
@@ -1412,9 +1427,28 @@ async function resolveReview(item, action) {
     await Promise.all([loadReviews(), load()])
   }
 }
+// 批量通过只处理无需手动合并的新规则；待合并规则必须逐条确认合并目标与保留项
+const filteredNewRules = computed(() => {
+  if (reviewStatus.value !== 'pending') return []
+  return scopedReviews.value.filter(reviewPassesFilter).filter(item => item.decisionType === 'new_rule')
+})
+const batchApprovable = computed(() => filteredNewRules.value.filter(item => !needsManualMerge(item)))
 async function approveNewRules() {
-  const rows = scopedReviews.value.filter(item => item.decisionType === 'new_rule')
-  if (!rows.length) return
+  const rows = batchApprovable.value
+  const manualCount = filteredNewRules.value.length - rows.length
+  if (!rows.length) {
+    ElMessage.warning('当前没有可批量通过的新规则，待合并规则需逐条处理')
+    return
+  }
+  if (manualCount > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `当前有 ${manualCount} 条待合并规则需要逐条确认合并处理。将跳过这些规则，批量通过其余 ${rows.length} 条新规则。`,
+        '批量通过新规则',
+        { type: 'warning', confirmButtonText: `批量通过 ${rows.length} 条`, cancelButtonText: '取消' }
+      )
+    } catch { return }
+  }
   openPointDlg(rows, 'approve', 'review')
 }
 async function runPrimaryReview(row) {
@@ -1570,6 +1604,7 @@ async function confirmPoints() {
     ElMessage.warning('每条规则都要选择判定点')
     return
   }
+  let done = 0
   for (const row of pointDlg.value.rows) {
     try {
       if (row.mode === 'transition') {
@@ -1577,8 +1612,11 @@ async function confirmPoints() {
       } else {
         await resolveRuleReview(row.id, row.resolution, row.point, row.role || null)
       }
+      done += 1
     } catch (e) {
-      ElMessage.error(e.response?.data?.message || e.response?.data || '发布失败')
+      const reason = e.response?.data?.message || e.response?.data || '发布失败'
+      ElMessage.error(done ? `已发布 ${done} 条，后续处理失败：${reason}` : reason)
+      pointDlg.value = { visible: false, rows: [] }
       await Promise.all([loadReviews(), load()])
       return
     }
@@ -1983,6 +2021,10 @@ onMounted(() => {
 .kpi .k { color: #7b8aa0; font-size: 12px; }
 .kpi .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .bar { display: flex; align-items: center; gap: 12px; }
+.bar :deep(.el-radio-button.merge-pending-hot:not(.is-active) .el-radio-button__inner) {
+  color: #b06a00;
+  background: #fff7e6;
+}
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .merge-hint { color: #a0aec0; font-size: 12px; line-height: 1.4; margin-top: 2px; }
