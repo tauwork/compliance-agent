@@ -9,6 +9,7 @@ import com.pcmvp.policy.structure.semantic.ScopeOverlap;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleReview;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.service.RuleReviewService;
 import org.springframework.stereotype.Service;
 
@@ -17,6 +18,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** 把一次拆解的候选规则收成待插入草稿和审核待办。 */
@@ -36,7 +38,12 @@ public class RuleDecomposeGate {
         this.policies = policies;
     }
 
-    public RuleAdmission.Result classify(long policyId, List<Rule> incoming) {
+    /**
+     * 一次拆解相对已发布规则的差异。
+     * <p>已发布规则只取同条线的：政府政策拆出的规则不会和集体已发布规则互相报冲突。
+     * 条线已并入待办指纹，另一条线的已解决待办不会压掉本条线同指纹的新规则。
+     */
+    public RuleAdmission.Result classify(long policyId, String leaseSegment, List<Rule> incoming) {
         Set<String> scenarios = new HashSet<>();
         Set<Long> clauseIds = new HashSet<>();
         for (Rule rule : incoming) {
@@ -48,8 +55,11 @@ public class RuleDecomposeGate {
             }
         }
         List<Rule> published = scenarios.isEmpty() ? List.of() : rules.selectList(new LambdaQueryWrapper<Rule>()
-                .eq(Rule::getStatus, "published")
-                .in(Rule::getScenario, scenarios));
+                        .eq(Rule::getStatus, "published")
+                        .in(Rule::getScenario, scenarios)).stream()
+                .filter(rule -> !LeaseSegment.isLease(rule.getScenario())
+                        || Objects.equals(leaseSegment, rule.getLeaseSegment()))
+                .toList();
         for (Rule rule : published) {
             if (rule.getClauseId() != null) {
                 clauseIds.add(rule.getClauseId());
@@ -71,8 +81,8 @@ public class RuleDecomposeGate {
                         policy.getEffectDate(), policy.getExpireDate()));
             }
         }
-        return RuleAdmission.classify(policyId, incoming, published, reviews.resolvedFingerprints(), clausePolicy,
-                (left, right) -> scopeLabel(scopes, left, right));
+        return RuleAdmission.classify(policyId, leaseSegment, incoming, published, reviews.resolvedFingerprints(),
+                clausePolicy, (left, right) -> scopeLabel(scopes, left, right));
     }
 
     public void save(long policyId, List<RuleAdmission.Decision> decisions) {

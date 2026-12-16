@@ -8,6 +8,8 @@ import com.pcmvp.ontology.domain.OntologyPlacement;
 import com.pcmvp.ontology.mapper.OntologyCategoryMapper;
 import com.pcmvp.ontology.mapper.OntologyLibraryMapper;
 import com.pcmvp.ontology.mapper.OntologyPlacementMapper;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -72,6 +74,8 @@ public class OntologyService {
                 item.put("id", lib.getId());
                 item.put("name", lib.getName());
                 item.put("description", lib.getDescription());
+                item.put("scenario", lib.getScenario());
+                item.put("leaseSegment", lib.getLeaseSegment());
                 item.put("itemCount", count);
                 libs.add(item);
             }
@@ -137,17 +141,28 @@ public class OntologyService {
     }
 
     @Transactional
-    public OntologyLibrary createLibrary(Long categoryId, String name, String description) {
+    public OntologyLibrary createLibrary(Long categoryId, String name, String description,
+                                         String scenario, String leaseSegment) {
         if (categoryId == null || categories.selectById(categoryId) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类不存在");
         }
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "本体库名称必填");
         }
+        String business = scenario == null || scenario.isBlank() ? null : scenario.trim();
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        if ("lease".equals(business) && segment == null) {
+            throw SegmentException.required("租赁本体库必须选择租赁条线（政府物业 / 集体物业）");
+        }
+        if (!"lease".equals(business) && segment != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非租赁本体库不能设置租赁条线");
+        }
         OntologyLibrary lib = new OntologyLibrary();
         lib.setCategoryId(categoryId);
         lib.setName(name.trim());
         lib.setDescription(description);
+        lib.setScenario(business);
+        lib.setLeaseSegment(segment == null ? null : segment.name());
         lib.setCreatedAt(LocalDateTime.now());
         libraries.insert(lib);
         return lib;

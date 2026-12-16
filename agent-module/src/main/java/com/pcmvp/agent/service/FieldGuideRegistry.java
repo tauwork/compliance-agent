@@ -111,6 +111,18 @@ public class FieldGuideRegistry {
         }
     }
 
+    /** 只渲染场景的字段行（字段名：指南文案），供字段抽取类 prompt 复用同一份字典。 */
+    public void renderFieldLines(StringBuilder sb, String scenario) {
+        FieldGuide.Domain d = guide.getDomains().get(scenario);
+        if (d == null) {
+            throw new IllegalArgumentException("field-guide.yml 未定义场景：" + scenario);
+        }
+        for (FieldGuide.FieldEntry f : d.getFields()) {
+            sb.append("- ").append(String.join("/", f.getNames()))
+                    .append('：').append(f.getGuide()).append('\n');
+        }
+    }
+
     /** yml 内容哈希（前 12 位）。指南内容一变即变，供 prompt 追溯链使用。 */
     public String contentHash() {
         return contentHash;

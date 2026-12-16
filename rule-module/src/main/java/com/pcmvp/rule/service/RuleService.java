@@ -10,6 +10,9 @@ import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.pcmvp.rule.model.GroupCode;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -22,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 规则管理：CRUD、启停热更新、草稿状态流转（draft→trial→published/rejected） */
 @Service
@@ -61,6 +65,8 @@ public class RuleService {
                 row.put("name", set.getName());
                 row.put("description", set.getDescription());
                 row.put("scenario", set.getScenario());
+                row.put("groupCode", set.getGroupCode());
+                row.put("leaseSegment", set.getLeaseSegment());
                 row.put("ruleCount", count);
                 sets.add(row);
             }
@@ -123,29 +129,65 @@ public class RuleService {
     }
 
     @Transactional
-    public RuleSet createSet(Long categoryId, String name, String description) {
+    public RuleSet createSet(Long categoryId, String name, String description,
+                             String groupCode, String leaseSegment) {
         if (categoryId == null || categoryMapper.selectById(categoryId) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类不存在");
         }
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "规则集名称必填");
         }
+        GroupCode group = GroupCode.parse(groupCode);
+        if (group == null) {
+            group = GroupCode.OTHER;
+        }
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        if (group.isLease() && segment == null) {
+            throw SegmentException.required("租赁规则集必须选择租赁条线（政府物业 / 集体物业）");
+        }
+        if (!group.isLease() && segment != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非租赁分组不能设置租赁条线");
+        }
         RuleSet set = new RuleSet();
         set.setCategoryId(categoryId);
         set.setName(name.trim());
         set.setDescription(description);
+        set.setScenario(group.scenario());
+        set.setGroupCode(group.name());
+        set.setLeaseSegment(segment == null ? null : segment.name());
         set.setCreatedAt(LocalDateTime.now());
         setMapper.insert(set);
         return set;
     }
 
-    /** 新规则没指定规则集时，按场景归入内置集合，对不上就放进未归集。 */
-    public void place(Rule r) {
+    /**
+     * 新规则没指定规则集时，按分组 + 条线归集。
+     * 租赁规则必须落到同条线的规则集，找不到直接拒绝：未归集不是租赁规则的暂存区。
+     */
+    public void place(Rule r, String leaseSegment) {
         if (r.getSetId() != null) return;
+        GroupCode group = GroupCode.ofScenario(r.getScenario());
+        if (group.isLease()) {
+            if (leaseSegment == null || leaseSegment.isBlank()) {
+                throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）");
+            }
+            RuleSet leaseSet = setMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
+                    .eq(RuleSet::getGroupCode, group.name())
+                    .eq(RuleSet::getScenario, group.scenario())
+                    .eq(RuleSet::getLeaseSegment, leaseSegment)
+                    .orderByAsc(RuleSet::getId)
+                    .last("LIMIT 1"));
+            if (leaseSet == null) {
+                throw SegmentException.required("缺少「" + segmentLabel(leaseSegment) + "」规则集，规则无处归集，请先创建");
+            }
+            r.setSetId(leaseSet.getId());
+            return;
+        }
         RuleSet set = null;
-        if (r.getScenario() != null && !r.getScenario().isBlank()) {
+        if (group != GroupCode.OTHER) {
             set = setMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
-                    .eq(RuleSet::getScenario, r.getScenario())
+                    .eq(RuleSet::getGroupCode, group.name())
+                    .eq(RuleSet::getScenario, group.scenario())
                     .orderByAsc(RuleSet::getId)
                     .last("LIMIT 1"));
         }
@@ -163,10 +205,27 @@ public class RuleService {
         if (setId == null || setMapper.selectById(setId) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "规则集不存在");
         }
+        RuleSet set = setMapper.selectById(setId);
         Rule r = get(id);
+        requireSegmentMatch(r, set);
         r.setSetId(setId);
         mapper.updateById(r);
         return get(id);
+    }
+
+    /** 规则与规则集条线必须一致：租赁规则只能挂在同条线规则集下，未归集不再豁免。 */
+    private void requireSegmentMatch(Rule r, RuleSet set) {
+        if (set == null) {
+            return;
+        }
+        if (!Objects.equals(r.getLeaseSegment(), set.getLeaseSegment())) {
+            throw SegmentException.ruleMismatch("规则条线（" + segmentLabel(r.getLeaseSegment())
+                    + "）与规则集条线（" + segmentLabel(set.getLeaseSegment()) + "）不一致");
+        }
+    }
+
+    private static String segmentLabel(String segment) {
+        return segment == null || segment.isBlank() ? "未标注条线" : LeaseSegment.valueOf(segment).label();
     }
 
     public List<Rule> list(String status) {
@@ -197,11 +256,34 @@ public class RuleService {
         if (r.getStatus() == null) r.setStatus("draft");
         if (r.getEnabled() == null) r.setEnabled(true);
         if (r.getVersion() == null) r.setVersion(1L);
-        place(r);
+        resolveSegment(r);
+        place(r, r.getLeaseSegment());
         mapper.insert(r);
         evalService.invalidate();
-        log.info("rule created id={} code={} severity={} status={}", r.getId(), r.getCode(), r.getSeverity(), r.getStatus());
+        log.info("rule created id={} code={} severity={} status={} segment={}",
+                r.getId(), r.getCode(), r.getSeverity(), r.getStatus(), r.getLeaseSegment());
         return r;
+    }
+
+    /**
+     * 手工创建时的条线归属：指定了规则集就以规则集为准（自带条线不一致直接 400）；
+     * 租赁规则最终没有条线一律 400，不允许默认政府/集体，也不允许无条线租赁规则入库。
+     */
+    private void resolveSegment(Rule r) {
+        if (r.getSetId() != null) {
+            RuleSet set = setMapper.selectById(r.getSetId());
+            if (set == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "规则集不存在");
+            }
+            if (r.getLeaseSegment() == null || r.getLeaseSegment().isBlank()) {
+                r.setLeaseSegment(set.getLeaseSegment());
+            }
+            requireSegmentMatch(r, set);
+        }
+        if (LeaseSegment.isLease(r.getScenario())
+                && (r.getLeaseSegment() == null || r.getLeaseSegment().isBlank())) {
+            throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）");
+        }
     }
 
     @Transactional
@@ -248,10 +330,18 @@ public class RuleService {
             case "reject" -> "rejected";
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的动作: " + action);
         };
-        if ("published".equals(target) && catalog.covers(r.getScenario())) {
-            // 发布校验：受目录约束的场景发布时必须归点，保证增量规则与存量一致自洽
-            r.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
-            r.setDecisionRole(catalog.normalizeRole(decisionRole));
+        if ("published".equals(target)) {
+            // 发布前校验条线：租赁规则必须有条线，且不能挂在另一条线的规则集下
+            if (LeaseSegment.isLease(r.getScenario())
+                    && (r.getLeaseSegment() == null || r.getLeaseSegment().isBlank())) {
+                throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）才能发布");
+            }
+            requireSegmentMatch(r, r.getSetId() == null ? null : setMapper.selectById(r.getSetId()));
+            if (catalog.covers(r.getScenario())) {
+                // 发布校验：受目录约束的场景发布时必须归点，保证增量规则与存量一致自洽
+                r.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
+                r.setDecisionRole(catalog.normalizeRole(decisionRole));
+            }
         }
         r.setStatus(target);
         r.touch();

@@ -5,7 +5,7 @@
         <el-button size="small" @click="catDlg = true">新建分类</el-button>
         <el-button size="small" type="primary" @click="openLibrary">新建本体库</el-button>
       </div>
-      <div v-for="c in tree" :key="c.id" class="cat">
+      <div v-for="c in visibleTree" :key="c.id" class="cat">
         <div class="cat-name">
           <span>{{ c.name }}</span>
           <span class="cat-ops">
@@ -13,11 +13,14 @@
             <el-button link size="small" type="danger" @click="removeCategory(c)">删除</el-button>
           </span>
         </div>
-        <div v-for="lib in c.libraries" :key="lib.id" class="lib" :class="{ on: libraryId === lib.id }"
-             @click="pick(c, lib)">
-          <span>{{ lib.name }}</span>
-          <em>{{ lib.itemCount }}</em>
-        </div>
+        <template v-for="lib in c.libraries" :key="lib.id">
+          <!-- 租赁分组标题只做分组，不可点击；叶子才是本体库 -->
+          <div v-if="isLeaseGroupStart(c, lib)" class="grp-name">资产租赁</div>
+          <div class="lib" :class="{ on: libraryId === lib.id, child: isLeaseLib(lib) }" @click="pick(c, lib)">
+            <span>{{ lib.name }}</span>
+            <em>{{ lib.itemCount }}</em>
+          </div>
+        </template>
       </div>
     </aside>
     <div class="main">
@@ -60,6 +63,19 @@
         </el-form-item>
         <el-form-item label="名称"><el-input v-model="libForm.name" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="libForm.description" /></el-form-item>
+        <el-form-item label="业务类型">
+          <el-select v-model="libForm.scenario" clearable placeholder="不预设业务类型" style="width: 100%">
+            <el-option label="资产处置" value="asset" />
+            <el-option label="对外担保" value="guarantee" />
+            <el-option label="资产租赁" value="lease" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="libForm.scenario === 'lease'" label="租赁条线" required>
+          <el-radio-group v-model="libForm.leaseSegment">
+            <el-radio-button value="GOVERNMENT">政府物业租赁</el-radio-button>
+            <el-radio-button value="COLLECTIVE">集体物业租赁</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="libDlg = false">取消</el-button>
@@ -88,7 +104,22 @@ const libDlg = ref(false)
 const catName = ref('')
 const renameId = ref(null)
 const renameName = ref('')
-const libForm = ref({ categoryId: null, name: '', description: '' })
+const libForm = ref({ categoryId: null, name: '', description: '', scenario: '', leaseSegment: '' })
+
+const GROUP_ORDER = { asset: 0, guarantee: 1, lease: 2 }
+function isLeaseLib(lib) {
+  return lib.scenario === 'lease'
+}
+function isLeaseGroupStart(category, lib) {
+  if (!isLeaseLib(lib)) return false
+  return (category.libraries || []).find(isLeaseLib) === lib
+}
+// 按业务类型排序，保证「资产租赁」下的两个条线相邻；样式与知识库 / 规则集一致
+const visibleTree = computed(() => tree.value.map(category => ({
+  ...category,
+  libraries: (category.libraries || []).slice().sort((a, b) =>
+    (GROUP_ORDER[a.scenario] ?? 9) - (GROUP_ORDER[b.scenario] ?? 9) || a.id - b.id)
+})))
 
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '本体库'}`)
 const shown = computed(() => rows.value.filter(row => row.libraryId === libraryId.value))
@@ -99,7 +130,7 @@ async function load() {
   const [nextTree, nextRows] = await Promise.all([getOntologyTree(), getOntology()])
   tree.value = nextTree
   rows.value = nextRows
-  const flat = tree.value.flatMap(c => (c.libraries || []).map(lib => ({ c, lib })))
+  const flat = visibleTree.value.flatMap(c => (c.libraries || []).map(lib => ({ c, lib })))
   const current = flat.find(x => x.lib.id === libraryId.value)
   if (current) pick(current.c, current.lib)
   else if (flat[0]) pick(flat[0].c, flat[0].lib)
@@ -148,7 +179,17 @@ async function addLibrary() {
     ElMessage.warning('选择分类并填写本体库名称')
     return
   }
-  const created = await createOntologyLibrary({ ...libForm.value, name: libForm.value.name.trim() })
+  if (libForm.value.scenario === 'lease' && !libForm.value.leaseSegment) {
+    ElMessage.warning('租赁本体库必须选择租赁条线（政府物业 / 集体物业）')
+    return
+  }
+  const created = await createOntologyLibrary({
+    categoryId: libForm.value.categoryId,
+    name: libForm.value.name.trim(),
+    description: libForm.value.description,
+    scenario: libForm.value.scenario || undefined,
+    leaseSegment: libForm.value.scenario === 'lease' ? libForm.value.leaseSegment : undefined
+  })
   libDlg.value = false
   libForm.value = { ...libForm.value, name: '', description: '' }
   await load()
@@ -164,10 +205,13 @@ async function addLibrary() {
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .cat { margin-bottom: 12px; }
 .cat-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 12px; color: #8b99ad; margin-bottom: 6px; }
+.grp-name { padding: 8px 10px; border-radius: 6px; font-size: 13px; }
 .cat-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-ops { display: flex; flex: none; }
 .cat-ops .el-button { margin-left: 0; padding: 0 2px; height: auto; }
 .lib { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib.child { position: relative; padding-left: 26px; color: #5a6b82; }
+.lib.child::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; border-left: 1px solid #d5deea; }
 .lib:hover { background: #f2f6fb; }
 .lib.on { background: #eaf2fc; color: #1e4e8c; font-weight: 700; }
 .lib em { font-style: normal; color: #8b99ad; }

@@ -26,5 +26,8 @@ public class OntologyLibrary {
 
     private String scenario;
 
+    /** 租赁条线：GOVERNMENT / COLLECTIVE；仅 scenario=lease 的库有值 */
+    private String leaseSegment;
+
     private LocalDateTime createdAt;
 }

@@ -16,7 +16,7 @@ class RuleAdmissionTest {
     void samePublishedStandardDoesNotCreateAnotherDraft() {
         Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"value\":\"SEIZED\",\"op\":\"eq\",\"field\":\"property_status\"}]");
-        RuleAdmission.Result result = RuleAdmission.classify(16, List.of(incoming), List.of(published),
+        RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertTrue(result.decisions().isEmpty());
@@ -29,7 +29,7 @@ class RuleAdmissionTest {
         Rule incoming = rule(null, 11L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         incoming.setItemId(200L);
         incoming.setClauseRef("第七条");
-        RuleAdmission.Result result = RuleAdmission.classify(16, List.of(incoming), List.of(published),
+        RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Map.of(10L, 16L, 11L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertEquals("add_basis", result.decisions().get(0).type());
@@ -41,7 +41,7 @@ class RuleAdmissionTest {
         published.setItemId(100L);
         Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         incoming.setItemId(100L);
-        RuleAdmission.Result result = RuleAdmission.classify(16, List.of(incoming), List.of(published),
+        RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertEquals("update", result.decisions().get(0).type());
@@ -50,9 +50,9 @@ class RuleAdmissionTest {
     @Test
     void rememberedRejectionDropsTheDraft() {
         Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
-        String rejected = com.pcmvp.rule.service.RuleCanonical.fingerprint("reject",
+        String rejected = com.pcmvp.rule.service.RuleCanonical.fingerprint("reject", "",
                 com.pcmvp.rule.service.RuleCanonical.of(incoming.getDsl()), "红");
-        RuleAdmission.Result result = RuleAdmission.classify(16, List.of(incoming), List.of(),
+        RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(),
                 Set.of(rejected), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertTrue(result.decisions().isEmpty());
@@ -70,9 +70,9 @@ class RuleAdmissionTest {
         Rule second = rule(null, 30L, "draft", false, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         second.setItemId(571L);
 
-        RuleAdmission.Result firstResult = RuleAdmission.classify(7, List.of(first), List.of(published),
+        RuleAdmission.Result firstResult = RuleAdmission.classify(7, null, List.of(first), List.of(published),
                 Set.of(), Map.of(20L, 7L, 10L, 1L), (a, b) -> "跨政策");
-        RuleAdmission.Result secondResult = RuleAdmission.classify(8, List.of(second), List.of(published),
+        RuleAdmission.Result secondResult = RuleAdmission.classify(8, null, List.of(second), List.of(published),
                 Set.of(), Map.of(30L, 8L, 10L, 1L), (a, b) -> "跨政策");
 
         assertEquals(1, firstResult.decisions().size());

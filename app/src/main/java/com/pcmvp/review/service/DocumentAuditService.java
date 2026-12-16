@@ -14,6 +14,8 @@ import com.pcmvp.review.domain.ReviewRecord;
 import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import com.pcmvp.rule.service.DroolsEvalService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -88,9 +90,10 @@ public class DocumentAuditService {
         }
         tellStep(tell, "doc", "读取单据", "done", doc.getName());
         String business = businessOf(doc);
+        String leaseSegment = leaseSegmentOf(doc, business);
         String text = doc.getReviewText() == null ? "" : doc.getReviewText();
         tellStep(tell, "scene", "匹配审核场景", "run", null);
-        List<Map<String, Object>> matched = scenarios.matching(doc.getLibraryId());
+        List<Map<String, Object>> matched = scenarios.matching(doc.getLibraryId(), leaseSegment);
         List<Map<String, Object>> out = new ArrayList<>();
         if (business == null) {
             tellStep(tell, "scene", "匹配审核场景", "done", "单据没有业务类型");
@@ -109,8 +112,8 @@ public class DocumentAuditService {
         for (Map<String, Object> scenario : matched) {
             ReviewScope scope = new ReviewScope(business, String.valueOf(scenario.get("name")),
                     longs(scenario.get("ruleSetIds")), new LinkedHashSet<>(longs(scenario.get("libraryIds"))));
-            List<String> coverage = coverage(longs(scenario.get("ontologyLibraryIds")), business, scope);
-            out.add(one(doc, text, business, scope, String.valueOf(scenario.get("name")), coverage, tell));
+            List<String> coverage = coverage(longs(scenario.get("ontologyLibraryIds")), business, scope, leaseSegment);
+            out.add(one(doc, text, business, scope, String.valueOf(scenario.get("name")), coverage, tell, leaseSegment));
         }
         return out;
     }
@@ -125,11 +128,12 @@ public class DocumentAuditService {
     }
 
     private Map<String, Object> one(BizDocument doc, String text, String business, ReviewScope scope,
-                                    String scenarioName, List<String> coverage, Consumer<Map<String, Object>> progress) {
+                                    String scenarioName, List<String> coverage,
+                                    Consumer<Map<String, Object>> progress, String leaseSegment) {
         List<Long> setIds = scope.usesRuleSets() ? scope.ruleSetIds() : null;
         // 文档影子审查没有申报材料核对行上下文（declaration_material 行只在申报单域存在），
         // 材料判定规则在此不适用，跳过以免 fail-closed 全量误报；其 material:* 派生键也不进抽取字段清单。
-        List<Rule> selected = rules.selectRules(business, setIds).stream()
+        List<Rule> selected = rules.selectRules(business, setIds, leaseSegment).stream()
                 .filter(r -> !rules.isMaterialRule(r))
                 .toList();
         Set<String> fields = new LinkedHashSet<>();
@@ -156,7 +160,7 @@ public class DocumentAuditService {
                 : "已从审核文本抽取字段";
         tellStep(progress, "facts", factsLabel, "done", factsDetail);
         tellStep(progress, "judge", "对照已发布规则判定", "run", scenarioName);
-        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage);
+        AuditVerdict verdict = engine.judgeText(business, fact, scope, coverage, leaseSegment);
         List<Map<String, Object>> hits = readHits(verdict.hitsJson());
         String result = groundResult(verdict.result(), hits);
         String summary = "UNCONFIGURED".equals(result)
@@ -167,7 +171,7 @@ public class DocumentAuditService {
         Map<String, Object> dv = null;
         String dvJson = null;
         if (lease) {
-            dv = decisionView.assemble(fact, verdict, verdict.hits());
+            dv = decisionView.assemble(fact, verdict, verdict.hits(), leaseSegment);
             try {
                 dvJson = om.writeValueAsString(dv);
             } catch (Exception e) {
@@ -237,7 +241,18 @@ public class DocumentAuditService {
             fact.put("party_names", partyNames);
             fact.put("party_roles", partyRoles);
         }
+        // 政策适用维度：表单填了就进事实，没填留空（政策适用判定会给出未判定原因）
+        putIfPresent(fact, "subject_type", form.get("subjectType"));
+        putIfPresent(fact, "jurisdiction", form.get("jurisdiction"));
+        putIfPresent(fact, "property_scope", form.get("propertyScope"));
         return true;
+    }
+
+    private static void putIfPresent(Map<String, Object> fact, String key, Object value) {
+        String text = text(value);
+        if (!text.isBlank()) {
+            fact.put(key, text);
+        }
     }
 
     /** 从表单当事人名单取 name，跳过空值；roles 与 names 平行。 */
@@ -302,7 +317,7 @@ public class DocumentAuditService {
         return view;
     }
 
-    private List<String> coverage(List<Long> ontologyIds, String business, ReviewScope scope) {
+    private List<String> coverage(List<Long> ontologyIds, String business, ReviewScope scope, String leaseSegment) {
         if (ontologyIds.isEmpty()) return List.of();
         String marks = String.join(",", ontologyIds.stream().map(id -> "?").toList());
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -313,7 +328,7 @@ public class DocumentAuditService {
                 ontologyIds.toArray());
         List<Long> setIds = scope.usesRuleSets() ? scope.ruleSetIds() : null;
         Set<String> ruleFields = new LinkedHashSet<>();
-        for (Rule rule : rules.selectRules(business, setIds)) {
+        for (Rule rule : rules.selectRules(business, setIds, leaseSegment)) {
             ruleFields.addAll(rules.missingFields(rule, Map.of()));
         }
         List<String> notes = new ArrayList<>();
@@ -357,22 +372,6 @@ public class DocumentAuditService {
     }
 
     private void derive(Map<String, Object> fact) {
-        if (!fact.containsKey("contract_terms_complete")) {
-            boolean any = false;
-            boolean all = true;
-            boolean missing = false;
-            for (String key : AttachmentExtractionService.CONTRACT_TERMS.keySet()) {
-                Object v = fact.get("contract_term_" + key);
-                if (v == null) {
-                    all = false;
-                } else {
-                    any = true;
-                    if (Boolean.FALSE.equals(v)) missing = true;
-                }
-            }
-            if (missing) fact.put("contract_terms_complete", false);
-            else if (all && any) fact.put("contract_terms_complete", true);
-        }
         if (fact.get("assessment_date") instanceof String date && !date.isBlank()) {
             fact.put("days_since_assessment", ChronoUnit.DAYS.between(LocalDate.parse(date), LocalDate.now()));
         }
@@ -485,7 +484,8 @@ public class DocumentAuditService {
                 }
             }
             if (sources.isEmpty()) return AttachmentExtractionService.EMPTY;
-            return attachments.extract(sources);
+            // 单据审核只取字段事实：材料核对规则没有申报单上下文，抽取的模板核对结果无处落地
+            return attachments.extract(sources, List.of());
         } catch (Exception e) {
             log.warn("attachment fact extraction failed documentId={}", doc.getId(), e);
             return AttachmentExtractionService.EMPTY;
@@ -497,6 +497,19 @@ public class DocumentAuditService {
         if (doc.getLibraryId() == null) return null;
         DocumentLibrary library = catalog.requireLibrary(doc.getLibraryId());
         return library.getScenario();
+    }
+
+    /** 租赁单据的条线取自所属单据库；单据库没标条线就不能审核，避免整条线规则混跑。 */
+    private String leaseSegmentOf(BizDocument doc, String business) {
+        if (!LeaseSegment.isLease(business)) {
+            return null;
+        }
+        DocumentLibrary library = doc.getLibraryId() == null ? null : catalog.requireLibrary(doc.getLibraryId());
+        String segment = library == null ? null : library.getLeaseSegment();
+        if (segment == null || segment.isBlank()) {
+            throw SegmentException.required("租赁单据所在单据库没有租赁条线，无法确定按哪条线审核");
+        }
+        return segment;
     }
 
     private static String textAfter(String text, String... labels) {

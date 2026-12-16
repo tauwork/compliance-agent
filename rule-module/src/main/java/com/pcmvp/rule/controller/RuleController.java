@@ -39,8 +39,9 @@ public class RuleController {
     /** 申报材料核对模板：聚合 published（可选含 draft）规则 dsl 中 declaration_material 的材料行。 */
     @GetMapping("/material-checklist")
     public List<MaterialChecklistItem> materialChecklist(@RequestParam String scenario,
-                                                         @RequestParam(defaultValue = "false") boolean includeDrafts) {
-        return checklist.materialChecklist(scenario, includeDrafts);
+                                                         @RequestParam(defaultValue = "false") boolean includeDrafts,
+                                                         @RequestParam(required = false) String leaseSegment) {
+        return checklist.materialChecklist(scenario, includeDrafts, leaseSegment);
     }
 
     @GetMapping("/tree")
@@ -68,7 +69,12 @@ public class RuleController {
         Object categoryId = body.get("categoryId");
         Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
         Object description = body.get("description");
-        return service.createSet(id, (String) body.get("name"), description == null ? null : description.toString());
+        Object groupCode = body.get("groupCode");
+        Object leaseSegment = body.get("leaseSegment");
+        return service.createSet(id, (String) body.get("name"),
+                description == null ? null : description.toString(),
+                groupCode == null ? null : groupCode.toString(),
+                leaseSegment == null ? null : leaseSegment.toString());
     }
 
     @PutMapping("/{id}/set")

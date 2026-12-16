@@ -95,7 +95,6 @@ public class OpinionComposer {
             Map.entry("office_affairs_opinion_no", "机关事务部门意见"),
             Map.entry("qualification_conditions", "是否设置承租资格条件"),
             Map.entry("legal_review_no", "法制机构意见"),
-            Map.entry("contract_terms_complete", "合同必备条款完整"),
             Map.entry("property_coowned", "物业是否共有产权"),
             Map.entry("nonpublic_tenant_proof", "非公开-承租方主体证明"),
             Map.entry("nonpublic_intent_agreement", "非公开-意向协议"));

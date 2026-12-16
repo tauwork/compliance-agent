@@ -81,7 +81,9 @@ public class PolicyIngestController {
     @PostMapping("/{fileId}/confirm")
     public Map<String, Object> confirm(@PathVariable Long fileId,
                                        @RequestBody(required = false) Map<String, String> body) {
-        return service.confirm(fileId, body == null ? null : body.get("dedupReason"));
+        return service.confirm(fileId,
+                body == null ? null : body.get("dedupReason"),
+                body == null ? null : body.get("segmentOverrideReason"));
     }
 
     @DeleteMapping("/{fileId}")

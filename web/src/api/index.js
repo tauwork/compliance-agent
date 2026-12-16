@@ -130,21 +130,25 @@ export const submitLease = (payload, conversationId) =>
     params: precheckParams(conversationId),
     timeout: 180000
   }).then(r => r.data)
-export const extractLeaseAttachments = (files) => {
+export const extractLeaseAttachments = (files, leaseSegment) => {
   const fd = new FormData()
   files.forEach(f => fd.append('files', f))
+  if (leaseSegment) fd.append('leaseSegment', leaseSegment)
   return http.post('/precheck/lease/extract', fd, { timeout: 120000 }).then(r => r.data)
 }
 export const getDeclarations = () => http.get('/declarations').then(r => r.data)
 export const getGuaranteeDeclarations = () => http.get('/guarantee-declarations').then(r => r.data)
 export const getLeaseDeclarations = () => http.get('/lease-declarations').then(r => r.data)
 
-// 申报材料核对模板（聚合 published 规则 dsl 中 declaration_material 的材料行）
-export const getMaterialChecklist = (scenario, includeDrafts = false) =>
-  http.get('/rules/material-checklist', { params: { scenario, includeDrafts } }).then(r => r.data)
+// 申报材料核对模板（聚合 published 规则 dsl 中 declaration_material 的材料行）；租赁场景按条线取模板
+export const getMaterialChecklist = (scenario, includeDrafts = false, leaseSegment) =>
+  http.get('/rules/material-checklist', {
+    params: { scenario, includeDrafts, ...(leaseSegment ? { leaseSegment } : {}) }
+  }).then(r => r.data)
 
-// 全量巡检
-export const runInspection = (scenario) => http.post('/inspections', null, { params: { scenario } }).then(r => r.data)
+// 全量巡检：leaseSegment 限定租赁条线（不传表示两条线都扫）
+export const runInspection = (scenario, leaseSegment) =>
+  http.post('/inspections', null, { params: { scenario, ...(leaseSegment ? { leaseSegment } : {}) } }).then(r => r.data)
 export const listInspections = () => http.get('/inspections').then(r => r.data)
 export const getInspection = (id) => http.get(`/inspections/${id}`).then(r => r.data)
 

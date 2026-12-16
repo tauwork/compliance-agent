@@ -8,7 +8,9 @@ import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
 import com.pcmvp.audit.review.DecisionViewAssembler;
 import com.pcmvp.audit.review.NonpublicLawfulness;
+import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.RuleHit;
+import com.pcmvp.rule.model.SegmentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -53,30 +55,38 @@ public class LeasePrecheckService {
         if (d.getAssetName() == null || d.getAssetName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租赁资产名称不能为空");
         }
+        // 条线必填：不选条线就不允许预审，避免政府申报跑集体规则
+        LeaseSegment segment = LeaseSegment.parse(d.getLeaseSegment());
+        if (segment == null) {
+            throw SegmentException.required("资产租赁申报必须选择业务条线（政府物业 / 集体物业）");
+        }
+        d.setLeaseSegment(segment.name());
         d.setId(null);
         d.setDeclNo("LEASE-" + System.currentTimeMillis());
         if (d.getSubmitter() == null || d.getSubmitter().isBlank()) d.setSubmitter("申报人A");
         d.setStatus("submitted");
         d.setCreatedAt(LocalDateTime.now());
         declMapper.insert(d);
-        materialRows.save(d.getId(), "lease", d.getMaterialRows(), "lease");
+        materialRows.save(d.getId(), "lease", d.getMaterialRows(), "lease", d.getLeaseSegment());
 
         Map<String, Object> fact = normalize(d);
+        fact.put("lease_segment", d.getLeaseSegment());
         fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
-        AuditVerdict verdict = engine.judgeForm("lease", fact);
+        AuditVerdict verdict = engine.judgeForm("lease", fact, d.getLeaseSegment());
         List<RuleHit> hits = verdict.hits();
-        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "lease", verdict);
+        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "lease", verdict, d.getLeaseSegment());
         support.appendChain(d.getDeclNo(), d, opinion, hits);
-        support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, hits);
+        support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, hits, d.getLeaseSegment());
 
-        log.info("precheck submit scenario=lease declNo={} result={} hits={} cost={}ms",
-                d.getDeclNo(), opinion.getResult(), hits.size(), System.currentTimeMillis() - start);
+        log.info("precheck submit scenario=lease segment={} declNo={} result={} hits={} cost={}ms",
+                d.getLeaseSegment(), d.getDeclNo(), opinion.getResult(), hits.size(),
+                System.currentTimeMillis() - start);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("declaration", d);
         out.put("opinion", opinion);
         out.put("hits", hits);
-        out.put("decisionView", decisionView.assemble(fact, verdict, hits));
+        out.put("decisionView", decisionView.assemble(fact, verdict, hits, d.getLeaseSegment()));
         return out;
     }
 

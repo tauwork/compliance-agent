@@ -27,6 +27,21 @@
       </el-col>
     </el-row>
 
+    <el-row :gutter="14" class="kpis">
+      <el-col :span="12" v-for="s in leaseSegmentCards" :key="s.key">
+        <el-card shadow="never" class="kpi">
+          <div class="l">{{ s.label }}</div>
+          <div class="scene">
+            申报 {{ s.declarations }}
+            <span class="red">红 {{ s.red }}</span>
+            <span class="yellow">黄 {{ s.yellow }}</span>
+            <span class="pass">绿 {{ s.pass }}</span>
+            · 规则 {{ s.publishedRules }} · 风险 {{ s.risks }}
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
     <el-row :gutter="14">
       <el-col :span="14">
         <el-card shadow="never">
@@ -42,6 +57,9 @@
                   {{ scenarioText(row.scenario) }}
                 </el-tag>
               </template>
+            </el-table-column>
+            <el-table-column label="条线" width="100">
+              <template #default="{ row }">{{ segmentText(row.leaseSegment) }}</template>
             </el-table-column>
             <el-table-column label="预审结果" width="90">
               <template #default="{ row }">
@@ -103,6 +121,17 @@ const scenarioCards = computed(() => {
   ].map(item => ({ ...item, declarations: 0, red: 0, yellow: 0, pass: 0, publishedRules: 0, ...(s[item.key] || {}) }))
 })
 
+const leaseSegmentCards = computed(() => {
+  const s = stats.value.leaseSegments || {}
+  return [
+    { key: 'GOVERNMENT', label: '政府物业租赁' },
+    { key: 'COLLECTIVE', label: '集体物业租赁' }
+  ].map(item => ({
+    ...item, declarations: 0, red: 0, yellow: 0, pass: 0, publishedRules: 0, risks: 0,
+    ...(s[item.key] || {})
+  }))
+})
+
 const kpis = [
   { label: '在库政策', key: 'policies', unit: '份' },
   { label: '生效规则', key: 'publishedRules', unit: '条', color: '#2C75B8' },
@@ -113,6 +142,7 @@ const kpis = [
 ].map(k => ({ ...k, get value() { return stats.value[k.key] ?? 0 } }))
 
 const scenarioText = (s) => ({ asset: '资产处置', guarantee: '对外担保', lease: '资产租赁' }[s] || s)
+const segmentText = (s) => ({ GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[s] || '—')
 const resultType = (r) => r === 'RED' ? 'danger' : r === 'YELLOW' ? 'warning' : 'success'
 const resultText = (r) => ({ RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[r] || '绿')
 

@@ -12,13 +12,17 @@
             <el-button link size="small" type="danger" @click="removeCategory(c)">删除</el-button>
           </span>
         </div>
-        <div v-for="lib in c.libraries" :key="lib.id" class="lib" :class="{ on: libraryId === lib.id }"
-             @click="pick(c, lib)">
-          <span class="lib-name">{{ lib.name }}</span>
-          <span class="lib-side">
-            <em>{{ lib.documentCount }}</em>
-          </span>
-        </div>
+        <template v-for="lib in c.libraries" :key="lib.id">
+          <!-- 租赁分组标题只做分组，不可点击；叶子才是单据库 -->
+          <div v-if="isLeaseGroupStart(c, lib)" class="grp-name">资产租赁</div>
+          <div class="lib" :class="{ on: libraryId === lib.id, child: isLeaseLib(lib) }" @click="pick(c, lib)">
+            <span class="lib-name">{{ lib.name }}</span>
+            <el-tag v-if="lib.leaseSegment" size="small" type="info">{{ segmentLabel(lib.leaseSegment) }}</el-tag>
+            <span class="lib-side">
+              <em>{{ lib.documentCount }}</em>
+            </span>
+          </div>
+        </template>
       </div>
     </aside>
     <div class="main">
@@ -230,6 +234,13 @@ const typeWord = computed(() => '单据类型')
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || typeWord.value}`)
 const isLease = computed(() => detail.value.scenario === 'lease' || detail.value.typeCode === 'lease')
 const leaseAuditResult = computed(() => (auditResult.value || []).filter(item => item.result !== 'UNCONFIGURED'))
+function isLeaseLib(lib) {
+  return lib.scenario === 'lease' || !!lib.leaseSegment
+}
+function isLeaseGroupStart(category, lib) {
+  if (!isLeaseLib(lib)) return false
+  return (category.libraries || []).find(isLeaseLib) === lib
+}
 
 // 审核记录点击回看判定视图
 const dvVisible = ref(false)
@@ -432,6 +443,9 @@ function timeOf(v) {
 function originLabel(v) {
   return { manual: '手工录入', precheck: '预审' }[v] || v || '—'
 }
+function segmentLabel(v) {
+  return { GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[v] || '—'
+}
 function joinNames(list) {
   return (list || []).join('、') || '未配置'
 }
@@ -593,7 +607,10 @@ function briefSummary(text) {
 .cat-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-ops { display: flex; flex: none; }
 .cat-ops .el-button { margin-left: 0; padding: 0 2px; height: auto; }
+.grp-name { padding: 8px 10px; border-radius: 6px; font-size: 13px; }
 .lib { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib.child { position: relative; padding-left: 26px; color: #5a6b82; }
+.lib.child::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; border-left: 1px solid #d5deea; }
 .lib-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-side { display: flex; align-items: center; flex: none; }
 .lib-side .el-button { margin-left: 0; padding: 0 2px; height: auto; }

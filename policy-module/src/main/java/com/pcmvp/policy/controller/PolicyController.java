@@ -77,7 +77,8 @@ public class PolicyController {
     public com.pcmvp.policy.domain.PolicyLibrary createLibrary(@RequestBody Map<String, Object> body) {
         Object categoryId = body.get("categoryId");
         Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
-        return service.createLibrary(id, (String) body.get("name"), (String) body.get("description"));
+        return service.createLibrary(id, stringValue(body.get("name")), stringValue(body.get("description")),
+                stringValue(body.get("groupCode")), stringValue(body.get("leaseSegment")));
     }
 
     @GetMapping

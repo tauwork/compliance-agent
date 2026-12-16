@@ -8,6 +8,8 @@ import com.pcmvp.review.domain.DocumentLibrary;
 import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.DocumentCategoryMapper;
 import com.pcmvp.review.mapper.DocumentLibraryMapper;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +64,7 @@ public class DocumentCatalogService {
                 row.put("name", lib.getName());
                 row.put("description", lib.getDescription());
                 row.put("scenario", lib.getScenario());
+                row.put("leaseSegment", lib.getLeaseSegment());
                 row.put("typeCode", lib.getTypeCode());
                 row.put("predefined", Boolean.TRUE.equals(lib.getPredefined()));
                 row.put("documentCount", count);
@@ -196,17 +199,28 @@ public class DocumentCatalogService {
     }
 
     @Transactional
-    public DocumentLibrary createLibrary(Long categoryId, String name, String description) {
+    public DocumentLibrary createLibrary(Long categoryId, String name, String description,
+                                         String scenario, String leaseSegment) {
         if (categoryId == null || categories.selectById(categoryId) == null) {
             throw new IllegalArgumentException("分类不存在");
         }
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("单据库名称必填");
         }
+        String business = scenario == null || scenario.isBlank() ? null : scenario.trim();
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        if ("lease".equals(business) && segment == null) {
+            throw SegmentException.required("租赁单据库必须选择租赁条线（政府物业 / 集体物业）");
+        }
+        if (!"lease".equals(business) && segment != null) {
+            throw new IllegalArgumentException("非租赁单据库不能设置租赁条线");
+        }
         DocumentLibrary lib = new DocumentLibrary();
         lib.setCategoryId(categoryId);
         lib.setName(name.trim());
         lib.setDescription(description);
+        lib.setScenario(business);
+        lib.setLeaseSegment(segment == null ? null : segment.name());
         lib.setStage("process");
         lib.setCreatedAt(LocalDateTime.now());
         libraries.insert(lib);

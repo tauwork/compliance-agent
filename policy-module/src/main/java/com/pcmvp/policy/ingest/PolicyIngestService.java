@@ -6,6 +6,7 @@ import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.domain.PolicyChunk;
 import com.pcmvp.policy.domain.PolicyLibrary;
 import com.pcmvp.policy.domain.PolicySourceFile;
+import com.pcmvp.policy.classify.LeaseSegmentDetector;
 import com.pcmvp.policy.classify.PolicyScenarioDetector;
 import com.pcmvp.policy.ingest.model.BlockCollector;
 import com.pcmvp.policy.ingest.model.DocBlock;
@@ -26,6 +27,7 @@ import com.pcmvp.policy.structure.PolicyStructureService;
 import com.pcmvp.policy.structure.StructureQuality;
 import com.pcmvp.policy.structure.model.ChunkUnit;
 import com.pcmvp.policy.structure.model.StructuredDocument;
+import com.pcmvp.rule.model.SegmentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -80,6 +82,7 @@ public class PolicyIngestService {
     private final PolicyStructureService structureService;
     private final PolicyDedupService dedupService;
     private final PolicyScenarioDetector scenarioDetector;
+    private final LeaseSegmentDetector segmentDetector;
 
     public PolicyIngestService(PolicySourceFileMapper fileMapper, PolicyChunkMapper chunkMapper,
                                PolicyLibraryMapper libraryMapper, PolicyService policyService,
@@ -88,7 +91,7 @@ public class PolicyIngestService {
                                PdfPageRenderer renderer, OcrEngine ocr,
                                PolicyOcrWorker ocrWorker, ObjectProvider<IngestAudit> auditProvider,
                                PolicyStructureService structureService, PolicyDedupService dedupService,
-                               PolicyScenarioDetector scenarioDetector) {
+                               PolicyScenarioDetector scenarioDetector, LeaseSegmentDetector segmentDetector) {
         this.fileMapper = fileMapper;
         this.chunkMapper = chunkMapper;
         this.libraryMapper = libraryMapper;
@@ -105,6 +108,7 @@ public class PolicyIngestService {
         this.structureService = structureService;
         this.dedupService = dedupService;
         this.scenarioDetector = scenarioDetector;
+        this.segmentDetector = segmentDetector;
     }
 
     // ---------------- 摄取 ----------------
@@ -458,7 +462,7 @@ public class PolicyIngestService {
 
     @Transactional
     public Map<String, Object> confirm(Long fileId) {
-        return confirm(fileId, null);
+        return confirm(fileId, null, null);
     }
 
     /**
@@ -466,6 +470,15 @@ public class PolicyIngestService {
      */
     @Transactional
     public Map<String, Object> confirm(Long fileId, String dedupReason) {
+        return confirm(fileId, dedupReason, null);
+    }
+
+    /**
+     * @param dedupReason           L2/L3 命中后用户坚持入库的原因；为空表示未确认
+     * @param segmentOverrideReason 条线强冲突时坚持入库的原因；为空表示未确认
+     */
+    @Transactional
+    public Map<String, Object> confirm(Long fileId, String dedupReason, String segmentOverrideReason) {
         PolicySourceFile row = require(fileId);
         if (row.getPolicyId() != null) {
             Map<String, Object> again = new LinkedHashMap<>();
@@ -514,6 +527,17 @@ public class PolicyIngestService {
             throw PolicyDuplicateException.needsAck(check);
         }
 
+        // 条线强冲突：内容更像另一条线时，未填写覆盖原因一律 409，避免政府政策混进集体子库
+        PolicyLibrary library = row.getLibraryId() == null ? null : libraryMapper.selectById(row.getLibraryId());
+        LeaseSegmentDetector.Check segmentCheck = segmentDetector.check(
+                library == null ? null : library.getLeaseSegment(), p.getTitle(), text, null);
+        String override = segmentOverrideReason == null ? null : segmentOverrideReason.trim();
+        if ("block".equals(segmentCheck.conflict()) && (override == null || override.isEmpty())) {
+            throw SegmentException.conflict("内容更像" + LeaseSegmentDetector.label(segmentCheck.detected())
+                    + "，当前子库是" + LeaseSegmentDetector.label(segmentCheck.selected())
+                    + "；确认无误请填写覆盖原因后入库");
+        }
+
         // 先插政策、再回填 file.policy_id、最后 rebuild：
         // 顺序反了的话 rebuild 里的 AnchorService 按 policy_id 查不到来源文件，页码会全丢
         Policy saved = policyService.insertDraft(p);
@@ -533,6 +557,15 @@ public class PolicyIngestService {
             payload.put("candidates", check.candidateIds().toString());
             payload.put("sourceType", row.getSourceType());
             audit("DEDUP_OVERRIDE", row.getId(), payload);
+        }
+        if ("block".equals(segmentCheck.conflict())) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("policyId", saved.getId());
+            payload.put("selectedSegment", segmentCheck.selected());
+            payload.put("detectedSegment", segmentCheck.detected());
+            payload.put("reason", override);
+            payload.put("evidence", String.join("；", segmentCheck.evidence()));
+            audit("SEGMENT_OVERRIDE", row.getId(), payload);
         }
         log.info("policy ingest confirmed fileId={} policyId={} chunks={}", row.getId(), saved.getId(), chunks);
 
@@ -660,6 +693,21 @@ public class PolicyIngestService {
             classificationWarnings.add(conflict);
         }
         m.put("classificationWarnings", classificationWarnings);
+        m.putAll(segmentInfo(row.getDraftTitle(), row.getTextContent(), effectiveLibraryId));
+        return m;
+    }
+
+    /** 条线预览：当前子库条线、检测结果、冲突级别与依据。 */
+    private Map<String, Object> segmentInfo(String title, String text, Long libraryId) {
+        PolicyLibrary library = libraryId == null ? null : libraryMapper.selectById(libraryId);
+        String selected = library == null ? null : library.getLeaseSegment();
+        LeaseSegmentDetector.Check check = segmentDetector.check(selected, title, text, null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("leaseSegment", check.selected());
+        m.put("detectedSegment", check.detected());
+        m.put("segmentConflict", check.conflict());
+        m.put("segmentWarnings", check.warnings());
+        m.put("segmentEvidence", check.evidence());
         return m;
     }
 
@@ -776,6 +824,7 @@ public class PolicyIngestService {
             classificationWarnings.add(conflict);
         }
         m.put("classificationWarnings", classificationWarnings);
+        m.putAll(segmentInfo(title, text, libraryId));
         m.put("dedup", dedupService.check(text, docNo, libraryId, null).toMap());
         return m;
     }

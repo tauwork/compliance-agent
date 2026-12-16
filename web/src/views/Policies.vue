@@ -7,11 +7,14 @@
       </div>
       <div v-for="c in visibleTree" :key="c.id" class="cat">
         <div class="cat-name">{{ c.name }}</div>
-        <div v-for="lib in c.libraries" :key="lib.id" class="lib" :class="{ on: libraryId === lib.id }"
-             @click="pick(c, lib)">
-          <span>{{ lib.name }}</span>
-          <em>{{ lib.policyCount }}</em>
-        </div>
+        <template v-for="lib in c.libraries" :key="lib.id">
+          <!-- 租赁分组标题只做分组，不可点击；叶子才是子库 -->
+          <div v-if="isLeaseGroupStart(c, lib)" class="grp-name">资产租赁</div>
+          <div class="lib" :class="{ on: libraryId === lib.id, child: lib.groupCode === 'LEASE' }" @click="pick(c, lib)">
+            <span>{{ lib.name }}</span>
+            <em>{{ lib.policyCount }}</em>
+          </div>
+        </template>
       </div>
     </aside>
 
@@ -101,6 +104,10 @@
             条号占比 {{ Math.round(pastePreview.clauseHintRatio * 100) }}%
           </el-tag>
         </div>
+        <el-alert v-if="pastePreview.segmentWarnings?.length"
+                  :title="pastePreview.segmentWarnings.join('；')"
+                  :type="pastePreview.segmentConflict === 'block' ? 'error' : 'warning'"
+                  :closable="false" show-icon style="margin-bottom: 8px" />
         <el-alert v-if="pastePreview.classificationWarnings?.length"
                   :title="pastePreview.classificationWarnings.join('；')"
                   type="warning" :closable="false" show-icon style="margin-bottom: 10px" />
@@ -175,6 +182,10 @@
             置信度 {{ Math.round(ingest.ocrConfidence * 100) }}%
           </el-tag>
         </div>
+        <el-alert v-if="ingest.segmentWarnings?.length"
+                  :title="ingest.segmentWarnings.join('；')"
+                  :type="ingest.segmentConflict === 'block' ? 'error' : 'warning'"
+                  :closable="false" show-icon style="margin-bottom: 10px" />
         <el-alert v-if="ingest.classificationWarnings?.length"
                   :title="ingest.classificationWarnings.join('；')"
                   type="warning" :closable="false" show-icon style="margin-bottom: 10px" />
@@ -227,6 +238,9 @@
           <el-form-item label="政策标题"><el-input v-model="draft.title" /></el-form-item>
           <el-form-item label="文号"><el-input v-model="draft.docNo" /></el-form-item>
           <el-form-item label="发文机关"><el-input v-model="draft.issuer" /></el-form-item>
+          <el-form-item v-if="ingest.segmentConflict === 'block'" label="条线覆盖原因" required>
+            <el-input v-model="segmentOverrideReason" placeholder="确认内容确实属于本条线时填写原因，必填" />
+          </el-form-item>
         </el-form>
       </template>
 
@@ -253,7 +267,9 @@
           </template>
           <template v-else>
             <el-button :loading="busy" @click="doAbandon">放弃</el-button>
-            <el-button type="primary" :loading="busy" :disabled="ocrBusy" @click="doConfirm">确认入库</el-button>
+            <el-button type="primary" :loading="busy"
+                       :disabled="ocrBusy || (ingest.segmentConflict === 'block' && !segmentOverrideReason.trim())"
+                       @click="doConfirm">确认入库</el-button>
           </template>
         </template>
       </template>
@@ -275,6 +291,17 @@
           </el-select>
         </el-form-item>
         <el-form-item label="子库名称"><el-input v-model="libForm.name" /></el-form-item>
+        <el-form-item label="所属分组">
+          <el-select v-model="libForm.groupCode" style="width: 100%">
+            <el-option v-for="g in groupOptions" :key="g.value" :label="g.label" :value="g.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="libForm.groupCode === 'LEASE'" label="租赁条线" required>
+          <el-radio-group v-model="libForm.leaseSegment">
+            <el-radio value="GOVERNMENT">政府物业</el-radio>
+            <el-radio value="COLLECTIVE">集体物业</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="说明"><el-input v-model="libForm.description" /></el-form-item>
       </el-form>
       <template #footer>
@@ -386,7 +413,15 @@ const dlg = ref(false)
 const catDlg = ref(false)
 const libDlg = ref(false)
 const catName = ref('')
-const libForm = ref({ categoryId: null, name: '', description: '' })
+const libForm = ref({ categoryId: null, name: '', description: '', groupCode: 'OTHER', leaseSegment: '' })
+// 分组只做业务归类：租赁分组下必须再选条线，其余分组不能带条线
+const groupOptions = [
+  { value: 'ASSET', label: '资产处置' },
+  { value: 'GUARANTEE', label: '对外担保' },
+  { value: 'LEASE', label: '资产租赁' },
+  { value: 'OTHER', label: '未归集' }
+]
+const GROUP_ORDER = { ASSET: 0, GUARANTEE: 1, LEASE: 2, OTHER: 3 }
 const form = ref({ title: '', docNo: '', issuer: '', effectDate: '', expireDate: '', sourceText: '' })
 // 切换类别：只改 library_id，并同步迁移该政策拆解出的规则
 const moveDlg = ref(false)
@@ -416,6 +451,8 @@ const dedupDlg = ref(false)
 const dedup = ref(null)
 const dedupReasonInput = ref('')
 const dedupSource = ref('paste')
+// 条线强冲突时坚持入库的原因：未填写后端一律 409
+const segmentOverrideReason = ref('')
 
 const pageSrc = computed(() => ingest.value.sourceType === 'pdf'
   ? `/api/policies/ingest/${ingest.value.fileId}/page/${pageNo.value}/image`
@@ -470,8 +507,19 @@ const parseTagType = (s) => s === 'ready' ? 'success' : s === 'failed' ? 'danger
 const isAdmin = computed(() => session.user?.roleCode === 'admin')
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '子库'}`)
 const visibleTree = computed(() => tree.value
-  .map(c => ({ ...c, libraries: (c.libraries || []).filter(lib => session.libraryIds.includes(lib.id)) }))
+  .map(c => ({
+    ...c,
+    // 按分组排序，保证租赁分组下的两个条线子库相邻
+    libraries: (c.libraries || [])
+      .filter(lib => session.libraryIds.includes(lib.id))
+      .slice()
+      .sort((a, b) => (GROUP_ORDER[a.groupCode] ?? 9) - (GROUP_ORDER[b.groupCode] ?? 9) || a.id - b.id)
+  }))
   .filter(c => c.libraries.length))
+function isLeaseGroupStart(category, lib) {
+  if (lib.groupCode !== 'LEASE') return false
+  return (category.libraries || []).find(item => item.groupCode === 'LEASE') === lib
+}
 // 只有一个子库时没有可切换目标，入口不展示
 const canMove = computed(() => visibleTree.value.reduce((n, c) => n + c.libraries.length, 0) > 1)
 
@@ -852,10 +900,12 @@ async function doConfirm() {
       issuer: draft.value.issuer
     })
     const res = await confirmIngest(ingest.value.fileId, {
-      dedupReason: ackReason.value.trim() || undefined
+      dedupReason: ackReason.value.trim() || undefined,
+      segmentOverrideReason: segmentOverrideReason.value.trim() || undefined
     })
     dlg.value = false
     ackReason.value = ''
+    segmentOverrideReason.value = ''
     await loadTree()
     await loadPolicies()
     ElMessage.success(`已入库并完成分片：${res.chunks} 片`)
@@ -881,6 +931,7 @@ function onDialogClosed() {
   draft.value = { text: '', title: '', docNo: '', issuer: '' }
   pastePreview.value = {}
   ackReason.value = ''
+  segmentOverrideReason.value = ''
   resetDedup()
   pageNo.value = 1
 }
@@ -895,9 +946,16 @@ async function addLibrary() {
   if (!libForm.value.name.trim() || !libForm.value.categoryId) {
     ElMessage.warning('选择分类并填写子库名称'); return
   }
-  const lib = await createLibrary({ ...libForm.value, name: libForm.value.name.trim() })
+  if (libForm.value.groupCode === 'LEASE' && !libForm.value.leaseSegment) {
+    ElMessage.warning('租赁子库必须选择租赁条线'); return
+  }
+  const lib = await createLibrary({
+    ...libForm.value,
+    name: libForm.value.name.trim(),
+    leaseSegment: libForm.value.groupCode === 'LEASE' ? libForm.value.leaseSegment : undefined
+  })
   libDlg.value = false
-  libForm.value = { ...libForm.value, name: '', description: '' }
+  libForm.value = { ...libForm.value, name: '', description: '', leaseSegment: '' }
   await loadTree()
   const category = tree.value.find(c => c.id === lib.categoryId)
   const created = category?.libraries.find(l => l.id === lib.id)
@@ -913,7 +971,10 @@ const statusText = (s) => s === 'decomposed' ? '已拆解' : s === 'decomposing'
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .cat { margin-bottom: 12px; }
 .cat-name { font-size: 12px; color: #8b99ad; margin-bottom: 6px; }
+.grp-name { padding: 8px 10px; border-radius: 6px; font-size: 13px; }
 .lib { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib.child { position: relative; padding-left: 26px; color: #5a6b82; }
+.lib.child::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; border-left: 1px solid #d5deea; }
 .lib:hover { background: #f2f6fb; }
 .lib.on { background: #eaf2fc; color: #2C75B8; font-weight: 700; }
 .lib em { font-style: normal; color: #8b99ad; }

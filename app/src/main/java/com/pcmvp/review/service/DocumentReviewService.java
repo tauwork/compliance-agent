@@ -12,6 +12,7 @@ import com.pcmvp.review.mapper.BizDocumentFileMapper;
 import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.BizDocumentVersionMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
+import com.pcmvp.rule.model.LeaseSegment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -75,8 +76,20 @@ public class DocumentReviewService implements DocumentReviewSink {
         view.put("records", recordViews(records.selectList(new LambdaQueryWrapper<ReviewRecord>()
                 .eq(ReviewRecord::getDocumentId, id)
                 .orderByDesc(ReviewRecord::getId))));
-        view.put("scenarios", scenarios.matching(doc.getLibraryId()));
+        view.put("scenarios", scenarios.matching(doc.getLibraryId(), auditSegment(doc)));
         return view;
+    }
+
+    /** 租赁单据的审核条线取自所属单据库，与 DocumentAuditService 保持同一口径。 */
+    private String auditSegment(BizDocument doc) {
+        String business = doc.getScenario();
+        if ((business == null || business.isBlank()) && doc.getLibraryId() != null) {
+            business = catalog.requireLibrary(doc.getLibraryId()).getScenario();
+        }
+        if (!LeaseSegment.isLease(business) || doc.getLibraryId() == null) {
+            return null;
+        }
+        return catalog.requireLibrary(doc.getLibraryId()).getLeaseSegment();
     }
 
     @Transactional

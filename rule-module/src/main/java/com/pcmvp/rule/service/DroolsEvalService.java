@@ -7,6 +7,7 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleVersion;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleVersionMapper;
+import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.RuleHit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,6 +92,14 @@ public class DroolsEvalService {
      * 已发布且启用的规则。setIds 非空时再限在这些规则集内，并仍按业务类型隔离。
      */
     public List<Rule> selectRules(String scenario, Collection<Long> setIds) {
+        return selectRules(scenario, setIds, null);
+    }
+
+    /**
+     * 已发布且启用的规则，租赁场景再按条线隔离。
+     * <p>租赁场景缺条线时一条都不放行：宁可 UNCONFIGURED，也不让政府规则跑进集体预审。
+     */
+    public List<Rule> selectRules(String scenario, Collection<Long> setIds, String leaseSegment) {
         LambdaQueryWrapper<Rule> query = new LambdaQueryWrapper<Rule>()
                 .eq(Rule::getStatus, "published")
                 .eq(Rule::getEnabled, true)
@@ -101,6 +110,12 @@ public class DroolsEvalService {
         }
         if (setIds != null && !setIds.isEmpty()) {
             query.in(Rule::getSetId, setIds);
+        }
+        if (LeaseSegment.isLease(scenario)) {
+            if (leaseSegment == null || leaseSegment.isBlank()) {
+                return List.of();
+            }
+            query.eq(Rule::getLeaseSegment, leaseSegment);
         }
         return ruleMapper.selectList(query);
     }

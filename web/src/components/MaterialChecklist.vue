@@ -52,6 +52,8 @@ import { getMaterialChecklist } from '../api'
  */
 const props = defineProps({
   scenario: { type: String, required: true },
+  // 租赁条线：模板只取同条线的材料要求
+  leaseSegment: { type: String, default: '' },
   modelValue: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['update:modelValue'])
@@ -70,7 +72,7 @@ function buildRows(items) {
 
 async function load() {
   try {
-    const items = await getMaterialChecklist(props.scenario)
+    const items = await getMaterialChecklist(props.scenario, false, props.leaseSegment)
     rows.value = buildRows(items)
     emit('update:modelValue', rows.value)
   } catch (e) {
@@ -82,7 +84,7 @@ async function load() {
 
 // 勾选变化即时同步给父表单（rows 内部字段为响应式引用，直接 emit 同一数组）
 watch(rows, v => emit('update:modelValue', v), { deep: true })
-watch(() => props.scenario, load)
+watch(() => [props.scenario, props.leaseSegment], load)
 onMounted(load)
 </script>
 

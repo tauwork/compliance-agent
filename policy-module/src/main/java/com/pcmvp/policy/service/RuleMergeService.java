@@ -195,15 +195,22 @@ public class RuleMergeService {
                     .eq(RuleSource::getRuleId, rule.getId())
                     .orderByAsc(RuleSource::getId));
             out.add(new Ctx(rule, clause, policy, owner, tier, family,
+                    planKey(rule.getLeaseSegment(), family),
                     RuleMergeKey.conditionDimension(rule.getDsl()),
                     RuleMergeKey.conditionKey(rule.getDsl()), ruleSources));
         }
         return out;
     }
 
+    /** 合并家族键前加条线：政府规则和集体规则不会出现在同一个合并计划里。 */
+    private static String planKey(String leaseSegment, String familyKey) {
+        return leaseSegment == null || leaseSegment.isBlank()
+                ? familyKey : leaseSegment + "|" + familyKey;
+    }
+
     private List<Map<String, Object>> buildPlans(List<Ctx> contexts, boolean forApply) {
         Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
-                Ctx::familyKey, LinkedHashMap::new, Collectors.toList()));
+                Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
         List<Map<String, Object>> plans = new ArrayList<>();
         for (Map.Entry<String, List<Ctx>> entry : byFamily.entrySet()) {
             List<Ctx> publicRules = entry.getValue().stream()
@@ -214,7 +221,8 @@ public class RuleMergeService {
 
             Map<String, Object> plan = new LinkedHashMap<>();
             plan.put("mergeKey", entry.getKey());
-            plan.put("stage", stageOf(entry.getKey()));
+            plan.put("leaseSegment", entry.getValue().get(0).rule().getLeaseSegment());
+            plan.put("stage", stageOf(entry.getValue().get(0).familyKey()));
             plan.put("publicBranches", branchPlans(publicRules));
             List<Map<String, Object>> companyPlans = new ArrayList<>();
             for (Map.Entry<String, List<Ctx>> company : companyRules.entrySet()) {
@@ -355,7 +363,7 @@ public class RuleMergeService {
 
     private List<Ctx> loadByFamily(String mergeKey) {
         // 轻量重查：只用于持久化时按 code 定位；避免把上下文跨事务缓存。
-        return load(null).stream().filter(c -> Objects.equals(c.familyKey(), mergeKey)).toList();
+        return load(null).stream().filter(c -> Objects.equals(c.planKey(), mergeKey)).toList();
     }
 
     private void setFamily(Rule rule, String mergeKey, int branchNo, String tier,
@@ -588,7 +596,7 @@ public class RuleMergeService {
 
     private Map<String, Object> summary(List<Ctx> contexts, List<Map<String, Object>> plans) {
         Set<String> families = new TreeSet<>();
-        for (Ctx c : contexts) families.add(c.familyKey());
+        for (Ctx c : contexts) families.add(c.planKey());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("rules", contexts.size());
         out.put("families", families.size());
@@ -612,6 +620,7 @@ public class RuleMergeService {
     }
 
     private record Ctx(Rule rule, Clause clause, Policy policy, String ownerKey, String tier,
-                       String familyKey, String dimension, String conditionKey, List<RuleSource> sources) {
+                       String familyKey, String planKey, String dimension, String conditionKey,
+                       List<RuleSource> sources) {
     }
 }

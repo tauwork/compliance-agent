@@ -74,18 +74,18 @@ public class PrecheckService {
         d.setStatus("submitted");
         d.setCreatedAt(LocalDateTime.now());
         declMapper.insert(d);
-        materialRows.save(d.getId(), "asset", d.getMaterialRows(), "asset");
+        materialRows.save(d.getId(), "asset", d.getMaterialRows(), "asset", null);
 
         // 2. 归一化事实（含派生字段，供规则DSL消费）
         Map<String, Object> fact = normalize(d);
         fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
 
         // 3. 规则集判定，再用知识库原文组织理由
-        AuditVerdict verdict = engine.judgeForm("asset", fact);
+        AuditVerdict verdict = engine.judgeForm("asset", fact, null);
         List<RuleHit> hits = verdict.hits();
 
         // 4. 生成预审意见单
-        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "asset", verdict);
+        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "asset", verdict, null);
 
         // 5. 哈希链留痕：申报快照 + 预审意见
         chain.append(d.getDeclNo(), "DECL_SUBMIT", "submit", d.getDeclNo(), d);

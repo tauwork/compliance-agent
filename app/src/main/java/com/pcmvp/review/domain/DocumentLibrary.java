@@ -27,6 +27,9 @@ public class DocumentLibrary {
 
     private String scenario;
 
+    /** 租赁条线：GOVERNMENT / COLLECTIVE；仅 scenario=lease 的库有值 */
+    private String leaseSegment;
+
     /** lease / asset / guarantee / unclassified。空表示临时单据里临时建的库。 */
     private String typeCode;
 

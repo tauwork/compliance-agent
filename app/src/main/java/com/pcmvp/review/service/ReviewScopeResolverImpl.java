@@ -40,13 +40,15 @@ public class ReviewScopeResolverImpl implements ReviewScopeResolver {
     }
 
     @Override
-    public ReviewScope resolve(String businessScenario) {
+    public ReviewScope resolve(String businessScenario, String leaseSegment) {
         List<Long> libraryIds = documentLibraries.selectList(new LambdaQueryWrapper<DocumentLibrary>()
                         .eq(DocumentLibrary::getScenario, businessScenario))
                 .stream().map(DocumentLibrary::getId).toList();
         List<ReviewScope> matched = new ArrayList<>();
         for (ReviewScenario scenario : scenarios.selectList(new LambdaQueryWrapper<ReviewScenario>()
                 .orderByAsc(ReviewScenario::getId))) {
+            // 只匹配同条线的场景：政府单据不能命中集体场景，反之亦然
+            if (!sameSegment(scenario.getLeaseSegment(), leaseSegment)) continue;
             List<Long> docs = documentLinks.selectList(new LambdaQueryWrapper<ReviewScenarioDocumentLibrary>()
                             .eq(ReviewScenarioDocumentLibrary::getScenarioId, scenario.getId()))
                     .stream().map(ReviewScenarioDocumentLibrary::getLibraryId).toList();
@@ -58,6 +60,12 @@ public class ReviewScopeResolverImpl implements ReviewScopeResolver {
             return ReviewScope.legacy(businessScenario);
         }
         return ReviewScope.merge(businessScenario, matched);
+    }
+
+    private static boolean sameSegment(String scenarioSegment, String leaseSegment) {
+        String left = scenarioSegment == null ? "" : scenarioSegment.trim();
+        String right = leaseSegment == null ? "" : leaseSegment.trim();
+        return left.equals(right);
     }
 
     private ReviewScope scopeOf(ReviewScenario scenario) {

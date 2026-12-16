@@ -21,10 +21,11 @@ public class RiskEventService {
         this.chain = chain;
     }
 
-    public List<RiskEvent> list(String status, String severity) {
+    public List<RiskEvent> list(String status, String severity, String leaseSegment) {
         LambdaQueryWrapper<RiskEvent> q = new LambdaQueryWrapper<RiskEvent>().orderByDesc(RiskEvent::getId);
         if (status != null && !status.isBlank()) q.eq(RiskEvent::getStatus, status);
         if (severity != null && !severity.isBlank()) q.eq(RiskEvent::getSeverity, severity);
+        if (leaseSegment != null && !leaseSegment.isBlank()) q.eq(RiskEvent::getLeaseSegment, leaseSegment);
         return mapper.selectList(q);
     }
 

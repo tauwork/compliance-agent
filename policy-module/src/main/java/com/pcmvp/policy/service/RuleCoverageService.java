@@ -101,7 +101,6 @@ public class RuleCoverageService {
         FIELD_HINTS.put("investor_approval_no", List.of("出资单位", "管理人审批"));
         FIELD_HINTS.put("city_approval_no", List.of("政府同意"));
         FIELD_HINTS.put("change_type", List.of("变更"));
-        FIELD_HINTS.put("contract_terms_complete", List.of("合同内容", "合同条款", "修缮", "安全责任"));
     }
 
     private final JdbcTemplate jdbc;

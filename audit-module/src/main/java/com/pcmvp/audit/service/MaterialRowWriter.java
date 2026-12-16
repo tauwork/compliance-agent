@@ -43,13 +43,15 @@ public class MaterialRowWriter {
     /**
      * 校验并保存一单的材料核对行。返回写入行数。
      * 护栏：材料名必须逐字出现在该场景 published 模板中，否则整单 400（fail-closed）。
+     * <p>租赁场景按条线取模板：另一条线的材料名一律不认。
      */
-    public int save(Long declarationId, String declKind, List<MaterialCheckRow> rows, String scenario) {
+    public int save(Long declarationId, String declKind, List<MaterialCheckRow> rows, String scenario,
+                    String leaseSegment) {
         if (rows == null || rows.isEmpty()) {
             return 0;
         }
         Map<String, MaterialChecklistItem> template = new HashMap<>();
-        for (MaterialChecklistItem item : checklist.materialChecklist(scenario, false)) {
+        for (MaterialChecklistItem item : checklist.materialChecklist(scenario, false, leaseSegment)) {
             template.put(item.materialName(), item);
         }
         Set<String> invalid = new HashSet<>();

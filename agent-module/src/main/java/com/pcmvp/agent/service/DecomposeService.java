@@ -241,12 +241,14 @@ public class DecomposeService {
                 continue;
             }
             r.setScenario(domain);
+            // 条线随政策走：草稿、归集、待办、合并都按这一条线隔离
+            r.setLeaseSegment(p.getLeaseSegment());
             r.setEnabled(false);
             candidates.add(r);
         }
-        RuleAdmission.Result admitted = ruleGate.classify(policyId, candidates);
+        RuleAdmission.Result admitted = ruleGate.classify(policyId, p.getLeaseSegment(), candidates);
         for (Rule r : admitted.toInsert()) {
-            ruleService.place(r);
+            ruleService.place(r, p.getLeaseSegment());
             ruleMapper.insert(r);
             recordRuleSource(p, r, r.getScenario(), mode, r.getEvidenceQuote());
             stored.add(r);
@@ -2125,9 +2127,11 @@ public class DecomposeService {
             String key = scenario + ":" + setId;
             if (!seen.add(key)) continue;
             try {
+                // 只绑同条线的审核场景：政府规则不能挂到集体场景上
                 List<Long> scenarioIds = jdbc.queryForList(
-                        "SELECT id FROM review_scenario WHERE doc_type = ? ORDER BY id LIMIT 1",
-                        Long.class, scenario);
+                        "SELECT id FROM review_scenario WHERE doc_type = ? "
+                                + "AND lease_segment IS NOT DISTINCT FROM ? ORDER BY id LIMIT 1",
+                        Long.class, scenario, r.getLeaseSegment());
                 if (scenarioIds.isEmpty()) continue;
                 jdbc.update("INSERT INTO review_scenario_rule_set (scenario_id, set_id) VALUES (?, ?) "
                                 + "ON CONFLICT (scenario_id, set_id) DO NOTHING",

@@ -73,6 +73,18 @@ public class Policy {
     /** 对应的 policy_source_file.id；粘贴政策为空 */
     private Long sourceFileId;
 
+    /** 租赁条线：从所属子库继承，非租赁政策为空 */
+    private String leaseSegment;
+
+    /** 适用主体类型，逗号分隔；空表示不限。条线内部再按主体判定政策是否在场。 */
+    private String applicableSubjectTypes;
+
+    /** 适用地域，逗号分隔；空表示不限。 */
+    private String applicableJurisdictions;
+
+    /** 适用物业范围，逗号分隔；空表示不限。 */
+    private String applicablePropertyScopes;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

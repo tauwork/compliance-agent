@@ -40,5 +40,8 @@ public class PrecheckOpinion {
     /** rule_version 或 rule-dsl-fallback。 */
     private String ruleSetVersion;
 
+    /** 判定当时的租赁条线快照：GOVERNMENT / COLLECTIVE，非租赁为空 */
+    private String leaseSegment;
+
     private LocalDateTime createdAt;
 }

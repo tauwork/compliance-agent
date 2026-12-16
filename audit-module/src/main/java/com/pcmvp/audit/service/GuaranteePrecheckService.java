@@ -58,15 +58,15 @@ public class GuaranteePrecheckService {
         d.setStatus("submitted");
         d.setCreatedAt(LocalDateTime.now());
         declMapper.insert(d);
-        materialRows.save(d.getId(), "guarantee", d.getMaterialRows(), "guarantee");
+        materialRows.save(d.getId(), "guarantee", d.getMaterialRows(), "guarantee", null);
 
         Map<String, Object> fact = normalize(d);
         fact.putAll(MaterialRowWriter.materialFacts(d.getMaterialRows()));
-        AuditVerdict verdict = engine.judgeForm("guarantee", fact);
+        AuditVerdict verdict = engine.judgeForm("guarantee", fact, null);
         List<RuleHit> hits = verdict.hits();
-        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", verdict);
+        PrecheckOpinion opinion = support.buildOpinion(d.getId(), "guarantee", verdict, null);
         support.appendChain(d.getDeclNo(), d, opinion, hits);
-        support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, hits);
+        support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, hits, null);
 
         log.info("precheck submit scenario=guarantee declNo={} result={} hits={} cost={}ms",
                 d.getDeclNo(), opinion.getResult(), hits.size(), System.currentTimeMillis() - start);

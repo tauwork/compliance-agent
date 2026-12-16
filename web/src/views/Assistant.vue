@@ -58,6 +58,7 @@
                 <div v-if="m.kind === 'precheck'" class="pcard" :class="'is-' + (m.result || 'pass').toLowerCase()">
                   <div class="pcard-h">
                     <b>预审意见 · {{ m.declNo }}</b>
+                    <el-tag v-if="m.leaseSegment" type="info" size="small">{{ segmentLabel(m.leaseSegment) }}</el-tag>
                     <el-tag :type="resultTag(m.result)" size="small">{{ resultText(m.result) }}</el-tag>
                   </div>
                   <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
@@ -203,6 +204,36 @@
               </el-form>
               <el-form v-else :model="leaseForm" label-width="168px" size="small">
                 <el-row :gutter="12">
+                  <el-col :span="24">
+                    <el-form-item label="业务条线" required>
+                      <el-radio-group v-model="leaseForm.leaseSegment">
+                        <el-radio-button value="GOVERNMENT">政府物业租赁</el-radio-button>
+                        <el-radio-button value="COLLECTIVE">集体物业租赁</el-radio-button>
+                      </el-radio-group>
+                      <span class="segment-tip">预审只执行所选条线的规则，未选条线不能提交</span>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="申报主体类型">
+                      <el-select v-model="leaseForm.subjectType" clearable placeholder="用于判定政策是否适用">
+                        <el-option label="行政事业单位" value="GOVERNMENT_UNIT"/>
+                        <el-option label="集体企业" value="COLLECTIVE_ENTERPRISE"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="所在地域">
+                      <el-input v-model="leaseForm.jurisdiction" placeholder="如 南山区" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="8">
+                    <el-form-item label="物业范围">
+                      <el-select v-model="leaseForm.propertyScope" clearable placeholder="用于判定政策是否适用">
+                        <el-option label="政府物业" value="GOVERNMENT_PROPERTY"/>
+                        <el-option label="集体物业" value="COLLECTIVE_PROPERTY"/>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
                   <el-col :span="12"><el-form-item label="租赁资产名称"><el-input v-model="leaseForm.assetName" /></el-form-item></el-col>
                   <el-col :span="12">
                     <el-form-item label="资产类型">
@@ -269,8 +300,8 @@
                   <el-col :span="24">
                     <el-form-item label="读取附件">
                       <input ref="leaseFileInput" type="file" multiple accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg" style="display:none" @change="onLeaseFiles" />
-                      <el-button size="small" :loading="extractBusy" @click="pickLeaseFiles">选择附件并读取</el-button>
-                      <span class="extract-hint">支持合同、批复、备案、权属证明；读取结果只作预填，请逐项核对。</span>
+                      <el-button size="small" :loading="extractBusy" :disabled="!leaseForm.leaseSegment" @click="pickLeaseFiles">选择附件并读取</el-button>
+                      <span class="extract-hint">先选业务条线再读取：只核对本条线的材料与应写明内容；读取结果只作预填，请逐项核对。</span>
                     </el-form-item>
                   </el-col>
                   <el-col :span="12">
@@ -317,7 +348,7 @@
                   </el-col>
                 </el-row>
 
-                <MaterialChecklist v-model="leaseForm.materialRows" scenario="lease" />
+                <MaterialChecklist v-model="leaseForm.materialRows" scenario="lease" :lease-segment="leaseForm.leaseSegment" />
 
                 <div v-if="extractResult" class="extract-panel">
                   <div class="extract-head">
@@ -328,29 +359,19 @@
                     <span v-if="extractNote" class="extract-note">{{ extractNote }}</span>
                     <el-button link type="primary" size="small" @click="extractResult = null">收起</el-button>
                   </div>
-                  <div v-if="extractResult.contractTermsComplete === false" class="extract-warn">
-                    合同缺少必备条款：{{ extractResult.contractTermsMissing }}
-                  </div>
                   <div class="extract-grid">
-                    <div>
-                      <div class="extract-sub">第二十一条 合同必备条款</div>
-                      <div v-for="(v, k) in extractResult.contractTerms" :key="k" class="extract-line">
-                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
-                        <span>{{ termName(k) }}</span>
+                    <div v-if="extractMaterialRows.length">
+                      <div class="extract-sub">本条线应提交材料</div>
+                      <div v-for="row in extractMaterialRows" :key="row.name" class="extract-line">
+                        <el-tag size="small" :type="statusTag(row.status)">{{ statusText(row.status) }}</el-tag>
+                        <span>{{ row.name }}</span>
                       </div>
                     </div>
-                    <div>
-                      <div class="extract-sub">第十五条 申报材料</div>
-                      <div v-for="(v, k) in extractResult.materials" :key="k" class="extract-line">
-                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
-                        <span>{{ materialName(k) }}</span>
-                      </div>
-                    </div>
-                    <div v-if="extractResult.planItems">
-                      <div class="extract-sub">出租方案内容（9 项）</div>
-                      <div v-for="(v, k) in extractResult.planItems" :key="k" class="extract-line">
-                        <el-tag size="small" :type="statusTag(v)">{{ statusText(v) }}</el-tag>
-                        <span>{{ planName(k) }}</span>
+                    <div v-if="extractContentRows.length">
+                      <div class="extract-sub">材料应写明内容</div>
+                      <div v-for="row in extractContentRows" :key="row.key" class="extract-line">
+                        <el-tag size="small" :type="statusTag(row.status)">{{ statusText(row.status) }}</el-tag>
+                        <span>{{ row.key }}</span>
                       </div>
                     </div>
                   </div>
@@ -486,7 +507,8 @@
                 </el-row>
               </el-form>
               <div class="draft-ops">
-                <el-button type="primary" size="small" :loading="precheckBusy" :disabled="loading" @click="runPrecheck">提交并预审</el-button>
+                <el-button type="primary" size="small" :loading="precheckBusy"
+                  :disabled="loading || (scene === 'lease' && !leaseForm.leaseSegment)" @click="runPrecheck">提交并预审</el-button>
               </div>
             </div>
             <div class="inputbox">
@@ -543,6 +565,8 @@ const guaForm = ref({
   materialRows: []
 })
 const leaseForm = ref({
+  leaseSegment: '',
+  subjectType: '', jurisdiction: '', propertyScope: '',
   assetName: '南山某临街商铺（演示）', assetType: '商铺',
   leaseTermMonths: 84, monthlyRent: 2.8,
   leaseMethod: 'NON_PUBLIC', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
@@ -778,23 +802,6 @@ function subjectOf(id, form) {
   return form.assetName
 }
 
-const TERM_NAME = {
-  party: '当事人及住所', property: '物业基本情况', use_term: '用途和期限',
-  rent: '租金及调整支付', delivery: '交付日期', repair: '使用要求和修缮责任',
-  safety: '安全管理责任', sublease: '转租约定', return_state: '返还状态和增添物',
-  change_terminate: '变更解除条件', breach: '违约责任', dispute: '纠纷解决方式', law: '法律适用'
-}
-const MATERIAL_NAME = {
-  material_plan: '出租方案', material_form: '出租申报审批表',
-  material_base_proof: '招租底价依据/评估报告备案', material_ownership: '房屋所有权证/土地使用权证/权属承诺函',
-  material_coowner: '共有人同意/意向承租方主体证明/意向协议',
-  material_office_affairs: '机关事务管理部门意见', material_qualification: '承租资格条件说明及法制机构意见'
-}
-const PLAN_NAME = {
-  location: '拟出租物业地理位置', ownership: '产权情况', status: '实物现状', reason: '出租理由',
-  method: '招租方式', area: '出租面积', term: '出租期限', price: '月租金评估价或底价',
-  operation: '是否以物业为主体对外委托运营'
-}
 const extractSourceText = computed(() => {
   const s = extractResult.value?.source
   if (s === 'LLM') return '模型抽取'
@@ -802,13 +809,22 @@ const extractSourceText = computed(() => {
   return '未抽取'
 })
 
-function termName(k) { return TERM_NAME[k] || k }
-function materialName(k) { return MATERIAL_NAME[k] || k }
-function planName(k) { return PLAN_NAME[k] || k }
+/** 本条线应提交材料：材料名 → 三态。 */
+const extractMaterialRows = computed(() =>
+  Object.entries(extractResult.value?.materials || {}).map(([name, status]) => ({ name, status })))
+
+/** 材料应写明内容：「材料名｜内容」→ 三态。 */
+const extractContentRows = computed(() =>
+  Object.entries(extractResult.value?.contents || {}).map(([key, status]) => ({ key, status })))
+
 function statusText(s) { return s === 'FOUND' ? '已找到' : s === 'MISSING' ? '缺失' : '未检出' }
 function statusTag(s) { return s === 'FOUND' ? 'success' : s === 'MISSING' ? 'danger' : 'info' }
 
 function pickLeaseFiles() {
+  if (!leaseForm.value.leaseSegment) {
+    ElMessage.warning('请先选择业务条线（政府物业 / 集体物业）')
+    return
+  }
   leaseFileInput.value?.click()
 }
 
@@ -819,7 +835,7 @@ async function onLeaseFiles(e) {
   extractBusy.value = true
   extractNote.value = ''
   try {
-    const r = await extractLeaseAttachments(files)
+    const r = await extractLeaseAttachments(files, leaseForm.value.leaseSegment)
     applyExtraction(r)
     ElMessage.success('附件读取完成，请核对预填结果')
   } catch (err) {
@@ -842,17 +858,15 @@ function applyExtraction(r) {
   leaseForm.value.extractionNote = r.note || ''
 }
 
-// 抽取三态预填材料核对行：材料名/内容名 exact match 模板（后端已按域级中文名索引），
+// 抽取三态预填材料核对行：材料名与「材料名｜内容」exact match 模板，
 // 匹配不上忽略（不预填即保持 null，提交后由 fail-closed 语义判定）。FOUND/MISSING 直接写入勾选。
 function applyMaterialRows(r) {
-  const byName = r.materialsByName || {}
-  const planByName = r.planItemsByName || {}
+  const byName = r.materials || {}
+  const byContent = r.contents || {}
   for (const row of leaseForm.value.materialRows || []) {
-    const st = byName[row.materialName]
-    if (st === 'FOUND') row.submitted = true
-    else if (st === 'MISSING') row.submitted = false
+    if (byName[row.materialName] === 'FOUND') row.submitted = true
     for (const c of row.contents || []) {
-      const cst = planByName[c.content]
+      const cst = byContent[row.materialName + '｜' + c.content]
       if (cst === 'FOUND') c.present = true
       else if (cst === 'MISSING') c.present = false
     }
@@ -870,6 +884,10 @@ function resultTag(result) {
   return 'info'
 }
 
+function segmentLabel(segment) {
+  return { GOVERNMENT: '政府物业租赁', COLLECTIVE: '集体物业租赁' }[segment] || '未选条线'
+}
+
 function applyRevision(m) {
   const target = m.scenario === 'guarantee' ? guaForm : m.scenario === 'lease' ? leaseForm : assetForm
   Object.assign(target.value, JSON.parse(JSON.stringify(m.next)))
@@ -884,6 +902,10 @@ async function runPrecheck() {
     ElMessage.warning(id === 'guarantee' ? '被担保方必填' : id === 'lease' ? '租赁资产名称必填' : '资产名称必填')
     return
   }
+  if (id === 'lease' && !form.leaseSegment) {
+    ElMessage.warning('请先选择业务条线（政府物业 / 集体物业）')
+    return
+  }
   if (precheckBusy.value || loading.value) return
   const snapshot = JSON.parse(JSON.stringify(form))
   precheckBusy.value = true
@@ -892,7 +914,7 @@ async function runPrecheck() {
     kind: 'precheck-user',
     scenario: id,
     form: snapshot,
-    text: `发起${scenarioName(id)}预审：${name}`
+    text: `发起${scenarioName(id)}预审：${name}` + (id === 'lease' ? `（${segmentLabel(form.leaseSegment)}）` : '')
   })
   await scrollBottom()
   try {
@@ -907,6 +929,7 @@ async function runPrecheck() {
       scenario: id,
       form: snapshot,
       declNo: r.declaration?.declNo || '',
+      leaseSegment: id === 'lease' ? form.leaseSegment : '',
       result: r.opinion?.result || 'PASS',
       hits,
       rows,
@@ -1007,6 +1030,7 @@ watch(() => session.user?.id, () => {
 </script>
 
 <style scoped>
+.segment-tip { margin-left: 12px; font-size: 12px; color: #909399; }
 /* 高度接管视口：标题区之下整块铺满，输入框不再被挤到屏幕外 */
 .assist { max-width: 1100px; height: calc(100vh - var(--header-h) - var(--main-pad) * 2); display: flex; flex-direction: column; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

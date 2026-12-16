@@ -13,11 +13,14 @@
             <el-button link size="small" type="danger" @click="removeCategory(c)">删除</el-button>
           </span>
         </div>
-        <div v-for="set in c.sets" :key="set.id" class="lib" :class="{ on: setId === set.id }"
-             @click="pick(c, set)">
-          <span>{{ set.name }}</span>
-          <em>{{ set.ruleCount }}</em>
-        </div>
+        <template v-for="set in c.sets" :key="set.id">
+          <!-- 租赁分组标题只做分组，不可点击；叶子才是规则集 -->
+          <div v-if="isLeaseGroupStart(c, set)" class="grp-name">资产租赁</div>
+          <div class="lib" :class="{ on: setId === set.id, child: set.groupCode === 'LEASE' }" @click="pick(c, set)">
+            <span>{{ set.name }}</span>
+            <em>{{ set.ruleCount }}</em>
+          </div>
+        </template>
       </div>
     </aside>
 
@@ -237,6 +240,17 @@
           </el-select>
         </el-form-item>
         <el-form-item label="名称"><el-input v-model="setForm.name" /></el-form-item>
+        <el-form-item label="所属分组">
+          <el-select v-model="setForm.groupCode" style="width: 100%">
+            <el-option v-for="g in groupOptions" :key="g.value" :label="g.label" :value="g.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="setForm.groupCode === 'LEASE'" label="租赁条线" required>
+          <el-radio-group v-model="setForm.leaseSegment">
+            <el-radio value="GOVERNMENT">政府物业</el-radio>
+            <el-radio value="COLLECTIVE">集体物业</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="说明"><el-input v-model="setForm.description" /></el-form-item>
       </el-form>
       <template #footer>
@@ -402,7 +416,19 @@ const renameId = ref(null)
 const renameName = ref('')
 const setDlg = ref(false)
 const catName = ref('')
-const setForm = ref({ categoryId: null, name: '', description: '' })
+const setForm = ref({ categoryId: null, name: '', description: '', groupCode: 'OTHER', leaseSegment: '' })
+// 分组只做业务归类：租赁分组下必须再选条线，其余分组不能带条线
+const groupOptions = [
+  { value: 'ASSET', label: '资产处置' },
+  { value: 'GUARANTEE', label: '对外担保' },
+  { value: 'LEASE', label: '资产租赁' },
+  { value: 'OTHER', label: '未归集' }
+]
+const GROUP_ORDER = { ASSET: 0, GUARANTEE: 1, LEASE: 2, OTHER: 3 }
+function isLeaseGroupStart(category, set) {
+  if (set.groupCode !== 'LEASE') return false
+  return (category.sets || []).find(item => item.groupCode === 'LEASE') === set
+}
 
 // 归点：发布前必选判定点（目录 = lease-decision-view.yml 纯域词汇）
 const points = ref([])
@@ -716,7 +742,12 @@ async function confirmPoints() {
 
 async function load() {
   const [nextTree, nextRules] = await Promise.all([getRuleTree(), getRules(), loadReviews()])
-  tree.value = nextTree
+  // 按分组排序，保证租赁分组下的两个条线规则集相邻
+  tree.value = nextTree.map(c => ({
+    ...c,
+    sets: (c.sets || []).slice().sort((a, b) =>
+      (GROUP_ORDER[a.groupCode] ?? 9) - (GROUP_ORDER[b.groupCode] ?? 9) || a.id - b.id)
+  }))
   rules.value = nextRules
   const flat = tree.value.flatMap(c => (c.sets || []).map(set => ({ c, set })))
   const current = flat.find(x => x.set.id === setId.value)
@@ -833,9 +864,17 @@ async function addSet() {
     ElMessage.warning('选择分类并填写规则集名称')
     return
   }
-  const created = await createRuleSet({ ...setForm.value, name: setForm.value.name.trim() })
+  if (setForm.value.groupCode === 'LEASE' && !setForm.value.leaseSegment) {
+    ElMessage.warning('租赁规则集必须选择租赁条线')
+    return
+  }
+  const created = await createRuleSet({
+    ...setForm.value,
+    name: setForm.value.name.trim(),
+    leaseSegment: setForm.value.groupCode === 'LEASE' ? setForm.value.leaseSegment : undefined
+  })
   setDlg.value = false
-  setForm.value = { ...setForm.value, name: '', description: '' }
+  setForm.value = { ...setForm.value, name: '', description: '', leaseSegment: '' }
   await load()
   const category = tree.value.find(c => c.id === created.categoryId)
   const set = category?.sets.find(s => s.id === created.id)
@@ -1039,10 +1078,13 @@ onMounted(() => {
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .cat { margin-bottom: 12px; }
 .cat-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 12px; color: #8b99ad; margin-bottom: 6px; }
+.grp-name { padding: 8px 10px; border-radius: 6px; font-size: 13px; }
 .cat-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-ops { display: flex; flex: none; }
 .cat-ops .el-button { margin-left: 0; padding: 0 2px; height: auto; }
 .lib { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.lib.child { position: relative; padding-left: 26px; color: #5a6b82; }
+.lib.child::before { content: ''; position: absolute; left: 14px; top: 6px; bottom: 6px; border-left: 1px solid #d5deea; }
 .lib:hover { background: #f2f6fb; }
 .lib.on { background: #eaf2fc; color: #1e4e8c; font-weight: 700; }
 .lib em { font-style: normal; color: #8b99ad; }

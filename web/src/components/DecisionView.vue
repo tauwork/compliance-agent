@@ -1,6 +1,7 @@
 <template>
   <div class="dv" v-if="view">
     <div class="dv-meta">
+      <span v-if="view.leaseSegment">条线：<b>{{ segmentLabel }}</b></span>
       <span>路径：<b>{{ pathLabel }}</b></span>
       <span class="dv-policies">
         在场政策：<b v-if="!policyRows.length">—</b>
@@ -10,6 +11,12 @@
             {{ ev.matchedParty }}（{{ roleLabel(ev.matchedPartyRole) }}）命中字号「{{ ev.ownerCompanyKey || ev.ownerCompany }}」
           </span>
         </template>
+      </span>
+    </div>
+    <div v-if="notApplicable.length" class="dv-notapplicable">
+      本单不适用的政策：
+      <span v-for="(p, i) in notApplicable" :key="i" class="dv-na-item">
+        <b>{{ p.policyTitle }}</b>（{{ p.reason }}）
       </span>
     </div>
     <div class="dv-hits">
@@ -145,6 +152,9 @@ const dvPaths = {
 const dvRoles = { LESSOR: '出租方', LESSEE: '承租方', THIRD: '第三方' }
 
 const policyRows = computed(() => props.view?.policies || [])
+const notApplicable = computed(() => props.view?.notApplicablePolicies || [])
+const segmentLabel = computed(() =>
+  ({ GOVERNMENT: '政府物业租赁', COLLECTIVE: '集体物业租赁' })[props.view?.leaseSegment] || '—')
 const pathLabel = computed(() => dvPaths[props.view?.path] || props.view?.path || '—')
 const hitRules = computed(() => (props.view?.points || [])
   .flatMap(p => p.rules || []).filter(r => r.hit))
@@ -180,6 +190,8 @@ function reasonLabel(reason) {
 .dv-policies { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .dv-policy:not(:first-child)::before { content: '、'; color: #8b97a8; margin-right: 6px; }
 .dv-evidence { font-size: 12px; color: #1e4e8c; background: #eef4fb; border-radius: 4px; padding: 1px 6px; margin-left: 4px; }
+.dv-notapplicable { margin-bottom: 8px; font-size: 12px; color: #8a6d3b; background: #fffaf2; border-left: 3px solid #e6a23c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
+.dv-na-item { margin-left: 6px; }
 .dv-hits { background: #fdf6f5; border: 1px solid #f0d9d5; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .dv-hits-h { font-size: 12.5px; font-weight: 700; color: #b4321f; margin-bottom: 4px; }
 .dv-hits-h.none { color: #1E9E6A; }

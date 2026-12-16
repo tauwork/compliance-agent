@@ -3,6 +3,7 @@ package com.pcmvp.policy.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pcmvp.policy.audit.PolicyAudit;
+import com.pcmvp.policy.classify.LeaseSegmentDetector;
 import com.pcmvp.policy.classify.PolicyScenarioDetector;
 import com.pcmvp.policy.dedup.DedupCheck;
 import com.pcmvp.policy.dedup.PolicyDedupService;
@@ -23,6 +24,9 @@ import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
+import com.pcmvp.rule.model.GroupCode;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -59,6 +63,7 @@ public class PolicyService {
     private final PolicyDocService docService;
     private final PolicyDedupService dedupService;
     private final PolicyScenarioDetector scenarioDetector;
+    private final LeaseSegmentDetector segmentDetector;
     private final ObjectProvider<PolicyAudit> auditProvider;
 
     public PolicyService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
@@ -66,7 +71,7 @@ public class PolicyService {
                          RuleSetMapper ruleSetMapper, RuleCategoryMapper ruleCategoryMapper,
                          PolicyCategoryMapper categoryMapper, PolicyLibraryMapper libraryMapper,
                          PolicyDocService docService, PolicyDedupService dedupService,
-                         PolicyScenarioDetector scenarioDetector,
+                         PolicyScenarioDetector scenarioDetector, LeaseSegmentDetector segmentDetector,
                          ObjectProvider<PolicyAudit> auditProvider) {
         this.policyMapper = policyMapper;
         this.clauseMapper = clauseMapper;
@@ -79,6 +84,7 @@ public class PolicyService {
         this.docService = docService;
         this.dedupService = dedupService;
         this.scenarioDetector = scenarioDetector;
+        this.segmentDetector = segmentDetector;
         this.auditProvider = auditProvider;
     }
 
@@ -96,6 +102,8 @@ public class PolicyService {
                 row.put("id", lib.getId());
                 row.put("name", lib.getName());
                 row.put("description", lib.getDescription());
+                row.put("groupCode", lib.getGroupCode());
+                row.put("leaseSegment", lib.getLeaseSegment());
                 row.put("policyCount", count);
                 libs.add(row);
             }
@@ -121,20 +129,71 @@ public class PolicyService {
     }
 
     @Transactional
-    public PolicyLibrary createLibrary(Long categoryId, String name, String description) {
+    public PolicyLibrary createLibrary(Long categoryId, String name, String description,
+                                       String groupCode, String leaseSegment) {
         if (categoryMapper.selectById(categoryId) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类不存在");
         }
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "子库名称必填");
         }
+        GroupCode group = GroupCode.parse(groupCode);
+        if (group == null) {
+            group = GroupCode.OTHER;
+        }
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        if (group.isLease() && segment == null) {
+            throw SegmentException.required("租赁子库必须选择租赁条线（政府物业 / 集体物业）");
+        }
+        if (!group.isLease() && segment != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非租赁分组不能设置租赁条线");
+        }
         PolicyLibrary lib = new PolicyLibrary();
         lib.setCategoryId(categoryId);
         lib.setName(name.trim());
         lib.setDescription(description);
+        lib.setScenario(group.scenario());
+        lib.setGroupCode(group.name());
+        lib.setLeaseSegment(segment == null ? null : segment.name());
         lib.setCreatedAt(LocalDateTime.now());
         libraryMapper.insert(lib);
+        if (group.isLease()) {
+            ensureRuleSet(lib);
+        }
         return lib;
+    }
+
+    /** 建租赁子库时同步建同名、同分组、同条线的规则集，避免子库建了但规则无处可放。 */
+    private void ensureRuleSet(PolicyLibrary lib) {
+        PolicyCategory category = categoryMapper.selectById(lib.getCategoryId());
+        RuleCategory ruleCategory = null;
+        if (category != null && category.getName() != null) {
+            ruleCategory = ruleCategoryMapper.selectOne(new LambdaQueryWrapper<RuleCategory>()
+                    .eq(RuleCategory::getName, category.getName())
+                    .orderByAsc(RuleCategory::getId)
+                    .last("LIMIT 1"));
+        }
+        if (ruleCategory == null) {
+            log.warn("skip auto rule set: no rule category for library {} categoryId={}", lib.getName(), lib.getCategoryId());
+            return;
+        }
+        Long exists = ruleSetMapper.selectCount(new LambdaQueryWrapper<RuleSet>()
+                .eq(RuleSet::getCategoryId, ruleCategory.getId())
+                .eq(RuleSet::getName, lib.getName())
+                .eq(RuleSet::getGroupCode, lib.getGroupCode())
+                .eq(RuleSet::getLeaseSegment, lib.getLeaseSegment()));
+        if (exists != null && exists > 0) {
+            return;
+        }
+        RuleSet set = new RuleSet();
+        set.setCategoryId(ruleCategory.getId());
+        set.setName(lib.getName());
+        set.setDescription(lib.getDescription());
+        set.setScenario(lib.getScenario());
+        set.setGroupCode(lib.getGroupCode());
+        set.setLeaseSegment(lib.getLeaseSegment());
+        set.setCreatedAt(LocalDateTime.now());
+        ruleSetMapper.insert(set);
     }
 
     public List<Policy> list(Long libraryId, String validity) {
@@ -171,6 +230,14 @@ public class PolicyService {
         String reason = p.getDedupReason() == null ? null : p.getDedupReason().trim();
         if (check.needsAck() && (reason == null || reason.isEmpty())) {
             throw PolicyDuplicateException.needsAck(check);
+        }
+        // 粘贴入库不提供条线覆盖：内容与所选子线条线强冲突时直接要求换子库，避免绕过
+        PolicyLibrary library = p.getLibraryId() == null ? null : libraryMapper.selectById(p.getLibraryId());
+        LeaseSegmentDetector.Check segmentCheck = segmentDetector.check(
+                library == null ? null : library.getLeaseSegment(), p.getTitle(), p.getSourceText(), null);
+        if ("block".equals(segmentCheck.conflict())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "内容更像" + LeaseSegmentDetector.label(segmentCheck.detected()) + "，请切换子库后再入库");
         }
         Policy saved = insertDraft(p);
         docService.rebuild(saved.getId());
@@ -211,6 +278,15 @@ public class PolicyService {
                     .eq(PolicyLibrary::getName, "未归类").last("LIMIT 1"));
             if (fallback != null) p.setLibraryId(fallback.getId());
         }
+        PolicyLibrary library = p.getLibraryId() == null ? null : libraryMapper.selectById(p.getLibraryId());
+        if (library != null) {
+            boolean leaseLibrary = GroupCode.LEASE.name().equals(library.getGroupCode());
+            if (leaseLibrary && (library.getLeaseSegment() == null || library.getLeaseSegment().isBlank())) {
+                throw SegmentException.required("租赁子库缺少租赁条线，政策无法入库");
+            }
+            // 条线以子库为准：政策不允许自带与子库不一致的条线
+            p.setLeaseSegment(library.getLeaseSegment());
+        }
         policyMapper.insert(p);
         return p;
     }
@@ -244,10 +320,12 @@ public class PolicyService {
                 && !Objects.equals(in.getLibraryId(), existing.getLibraryId());
         RuleSet targetSet = null;
         String scenario = null;
+        String segment = null;
         if (libraryChanged) {
             PolicyLibrary target = requireLibrary(in.getLibraryId());
             targetSet = resolveRuleSet(target);
             scenario = scenarioOf(target, targetSet);
+            segment = target.getLeaseSegment();
         }
         policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
                 .eq(Policy::getId, id)
@@ -255,11 +333,34 @@ public class PolicyService {
                 // 归属企业允许人工编辑修正，请求体透传这两列
                 .set(in.getOwnerCompany() != null, Policy::getOwnerCompany, in.getOwnerCompany())
                 .set(in.getOwnerCompanyKey() != null, Policy::getOwnerCompanyKey, in.getOwnerCompanyKey())
-                .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId()));
+                // 适用维度允许人工编辑：空串表示该维度不限
+                .set(in.getApplicableSubjectTypes() != null, Policy::getApplicableSubjectTypes,
+                        normalizeCsv(in.getApplicableSubjectTypes()))
+                .set(in.getApplicableJurisdictions() != null, Policy::getApplicableJurisdictions,
+                        normalizeCsv(in.getApplicableJurisdictions()))
+                .set(in.getApplicablePropertyScopes() != null, Policy::getApplicablePropertyScopes,
+                        normalizeCsv(in.getApplicablePropertyScopes()))
+                .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId())
+                .set(libraryChanged, Policy::getLeaseSegment, segment));
         if (libraryChanged && !"composite".equals(existing.getClassification())) {
-            syncRelatedRules(id, targetSet, scenario);
+            syncRelatedRules(id, targetSet, scenario, segment);
         }
         return get(id);
+    }
+
+    /** 逗号分隔的适用维度值：去空白、去空项、去重，原样保留顺序。 */
+    private static String normalizeCsv(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        List<String> values = new ArrayList<>();
+        for (String part : raw.split("[,，]")) {
+            String value = part.trim();
+            if (!value.isEmpty() && !values.contains(value)) {
+                values.add(value);
+            }
+        }
+        return String.join(",", values);
     }
 
     /**
@@ -267,6 +368,7 @@ public class PolicyService {
      * <p>原文、条款、分片和问答不重建：它们只依赖政策本体，不依赖类别。
      * 规则按「同分类名 + 同子库名 → 同子库名 → 场景 → 未归集」顺序寻找目标规则集，
      * 找不到时回落到「未归集」，避免规则继续留在原类别的规则集里。
+     * <p>条线随子库走：政策与规则一起改，避免政策在政府子库而规则还挂在集体条线。
      */
     @Transactional
     public Map<String, Object> changeLibrary(Long id, Long libraryId) {
@@ -281,14 +383,17 @@ public class PolicyService {
         PolicyCategory targetCategory = categoryMapper.selectById(target.getCategoryId());
         RuleSet targetSet = resolveRuleSet(target);
         String scenario = scenarioOf(target, targetSet);
+        String fromSegment = p.getLeaseSegment();
+        String toSegment = target.getLeaseSegment();
         Long fromLibraryId = p.getLibraryId();
 
         policyMapper.update(null, new LambdaUpdateWrapper<Policy>()
                 .eq(Policy::getId, id)
                 .set(Policy::getLibraryId, libraryId)
+                .set(Policy::getLeaseSegment, toSegment)
                 .set(Policy::getUpdatedAt, LocalDateTime.now()));
         int movedRules = "composite".equals(p.getClassification())
-                ? 0 : syncRelatedRules(id, targetSet, scenario);
+                ? 0 : syncRelatedRules(id, targetSet, scenario, toSegment);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("fromLibraryId", fromLibraryId);
@@ -296,6 +401,8 @@ public class PolicyService {
         payload.put("toLibraryName", target.getName());
         payload.put("toRuleSetId", targetSet == null ? null : targetSet.getId());
         payload.put("toRuleSetName", targetSet == null ? null : targetSet.getName());
+        payload.put("fromSegment", fromSegment);
+        payload.put("toSegment", toSegment);
         payload.put("movedRules", movedRules);
         audit("POLICY_LIBRARY_CHANGE", id, payload);
 
@@ -309,6 +416,8 @@ public class PolicyService {
         out.put("ruleSetId", targetSet == null ? null : targetSet.getId());
         out.put("ruleSetName", targetSet == null ? null : targetSet.getName());
         out.put("scenario", scenario);
+        out.put("fromSegment", fromSegment);
+        out.put("toSegment", toSegment);
         out.put("movedRules", movedRules);
         return out;
     }
@@ -321,8 +430,13 @@ public class PolicyService {
         return target;
     }
 
-    /** 解析目标子库对应的规则集，优先按分类名/规则集名对应，最后回落到「未归集」。 */
+    /**
+     * 解析目标子库对应的规则集：同名优先，且必须同分组同条线。
+     * 租赁子库只认同条线规则集，找不到直接拒绝——不允许把政府政策挂到集体规则集，也不允许回落未归集。
+     */
     private RuleSet resolveRuleSet(PolicyLibrary library) {
+        GroupCode group = GroupCode.parse(library.getGroupCode());
+        String segment = library.getLeaseSegment();
         PolicyCategory policyCategory = categoryMapper.selectById(library.getCategoryId());
         if (policyCategory != null && policyCategory.getName() != null) {
             RuleCategory ruleCategory = ruleCategoryMapper.selectOne(new LambdaQueryWrapper<RuleCategory>()
@@ -333,6 +447,8 @@ public class PolicyService {
                 RuleSet byName = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
                         .eq(RuleSet::getCategoryId, ruleCategory.getId())
                         .eq(RuleSet::getName, library.getName())
+                        .eq(group != null, RuleSet::getGroupCode, group == null ? null : group.name())
+                        .eq(segment != null, RuleSet::getLeaseSegment, segment)
                         .orderByAsc(RuleSet::getId)
                         .last("LIMIT 1"));
                 if (byName != null) {
@@ -342,15 +458,19 @@ public class PolicyService {
         }
         RuleSet byName = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
                 .eq(RuleSet::getName, library.getName())
+                .eq(group != null, RuleSet::getGroupCode, group == null ? null : group.name())
+                .eq(segment != null, RuleSet::getLeaseSegment, segment)
                 .orderByAsc(RuleSet::getId)
                 .last("LIMIT 1"));
         if (byName != null) {
             return byName;
         }
-        String scenario = scenarioOfLibraryName(library.getName());
-        if (scenario != null) {
+        if (group != null && group.isLease()) {
+            throw SegmentException.required("缺少「" + library.getName() + "」规则集，政策拆出的规则无处归集，请先创建");
+        }
+        if (group != null && group.scenario() != null) {
             RuleSet byScenario = ruleSetMapper.selectOne(new LambdaQueryWrapper<RuleSet>()
-                    .eq(RuleSet::getScenario, scenario)
+                    .eq(RuleSet::getScenario, group.scenario())
                     .orderByAsc(RuleSet::getId)
                     .last("LIMIT 1"));
             if (byScenario != null) {
@@ -389,10 +509,10 @@ public class PolicyService {
     }
 
     /**
-     * 把政策拆解出的规则迁到目标规则集，并同步规则场景。
+     * 把政策拆解出的规则迁到目标规则集，并同步规则场景与条线。
      * <p>判定归属用条款关联和 D-{policyId}- 编号，与详情页「规则」Tab 的口径一致。
      */
-    private int syncRelatedRules(Long policyId, RuleSet targetSet, String scenario) {
+    private int syncRelatedRules(Long policyId, RuleSet targetSet, String scenario, String segment) {
         List<Long> clauseIds = clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
                         .eq(Clause::getPolicyId, policyId))
                 .stream().map(Clause::getId).toList();
@@ -407,6 +527,7 @@ public class PolicyService {
         for (Rule rule : related) {
             rule.setSetId(setId);
             rule.setScenario(scenario);
+            rule.setLeaseSegment(segment);
             rule.touch();
             ruleMapper.updateById(rule);
         }

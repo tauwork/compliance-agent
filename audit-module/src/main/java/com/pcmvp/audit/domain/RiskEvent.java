@@ -27,6 +27,9 @@ public class RiskEvent {
 
     private String severity;    // 红/黄
 
+    /** 租赁条线：GOVERNMENT / COLLECTIVE，非租赁为空 */
+    private String leaseSegment;
+
     private String summary;
 
     private String detail;      // 触发事实快照JSON

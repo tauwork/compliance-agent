@@ -21,6 +21,9 @@ public class InspectionFinding {
 
     private String scenario;
 
+    /** 该申报所属租赁条线：GOVERNMENT / COLLECTIVE，非租赁为空 */
+    private String leaseSegment;
+
     private String declNo;
 
     private String subject;

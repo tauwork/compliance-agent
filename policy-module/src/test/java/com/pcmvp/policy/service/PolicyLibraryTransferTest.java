@@ -46,6 +46,7 @@ class PolicyLibraryTransferTest {
         TableInfoHelper.initTableInfo(assistant, Rule.class);
         TableInfoHelper.initTableInfo(assistant, RuleCategory.class);
         TableInfoHelper.initTableInfo(assistant, RuleSet.class);
+        TableInfoHelper.initTableInfo(assistant, com.pcmvp.rule.domain.RuleReview.class);
     }
 
     @Test
@@ -62,16 +63,19 @@ class PolicyLibraryTransferTest {
         PolicyDedupService dedupService = mock(PolicyDedupService.class);
         com.pcmvp.policy.classify.PolicyScenarioDetector scenarioDetector =
                 mock(com.pcmvp.policy.classify.PolicyScenarioDetector.class);
+        com.pcmvp.policy.classify.LeaseSegmentDetector segmentDetector =
+                mock(com.pcmvp.policy.classify.LeaseSegmentDetector.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<PolicyAudit> audit = mock(ObjectProvider.class);
 
         PolicyService service = new PolicyService(policyMapper, clauseMapper, obligationMapper, ruleMapper,
-                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper, docService, dedupService,
-                scenarioDetector, audit);
+                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper,
+                docService, dedupService, scenarioDetector, segmentDetector, audit);
 
         Policy policy = new Policy();
         policy.setId(7L);
         policy.setLibraryId(1L);
+        policy.setLeaseSegment("COLLECTIVE");
         when(policyMapper.selectById(7L)).thenReturn(policy);
 
         PolicyCategory category = new PolicyCategory();
@@ -82,7 +86,9 @@ class PolicyLibraryTransferTest {
         PolicyLibrary target = new PolicyLibrary();
         target.setId(3L);
         target.setCategoryId(1L);
-        target.setName("资产租赁");
+        target.setName("政府物业租赁");
+        target.setGroupCode("LEASE");
+        target.setLeaseSegment("GOVERNMENT");
         when(libraryMapper.selectById(3L)).thenReturn(target);
 
         RuleCategory ruleCategory = new RuleCategory();
@@ -92,8 +98,10 @@ class PolicyLibraryTransferTest {
 
         RuleSet targetSet = new RuleSet();
         targetSet.setId(3L);
-        targetSet.setName("资产租赁");
+        targetSet.setName("政府物业租赁");
         targetSet.setScenario("lease");
+        targetSet.setGroupCode("LEASE");
+        targetSet.setLeaseSegment("GOVERNMENT");
         when(ruleSetMapper.selectOne(any())).thenReturn(targetSet);
 
         Clause clause = new Clause();
@@ -105,16 +113,21 @@ class PolicyLibraryTransferTest {
         rule.setCode("D-7-1");
         rule.setSetId(1L);
         rule.setScenario("asset");
+        rule.setLeaseSegment("COLLECTIVE");
         when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
 
         Map<String, Object> result = service.changeLibrary(7L, 3L);
 
         assertEquals(3L, result.get("ruleSetId"));
-        assertEquals("资产租赁", result.get("ruleSetName"));
+        assertEquals("政府物业租赁", result.get("ruleSetName"));
         assertEquals("lease", result.get("scenario"));
         assertEquals(1, result.get("movedRules"));
         assertEquals(3L, rule.getSetId());
         assertEquals("lease", rule.getScenario());
+        // 政策跨条线迁移后，规则条线一起改
+        assertEquals("GOVERNMENT", rule.getLeaseSegment());
+        assertEquals("COLLECTIVE", result.get("fromSegment"));
+        assertEquals("GOVERNMENT", result.get("toSegment"));
         verify(ruleMapper).updateById(rule);
         verify(policyMapper).update(any(), any(Wrapper.class));
     }

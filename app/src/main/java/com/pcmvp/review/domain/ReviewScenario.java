@@ -22,6 +22,9 @@ public class ReviewScenario {
 
     private String docType;
 
+    /** 审核场景绑定的租赁条线：GOVERNMENT / COLLECTIVE */
+    private String leaseSegment;
+
     private String remark;
 
     private LocalDateTime createdAt;

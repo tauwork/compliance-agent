@@ -10,6 +10,14 @@
         </dl>
       </section>
       <section class="block">
+        <h3>政策适用</h3>
+        <dl class="grid">
+          <div><dt>申报主体类型</dt><dd>{{ show(subjectTypeLabel(form.subjectType)) }}</dd></div>
+          <div><dt>所在地域</dt><dd>{{ show(form.jurisdiction) }}</dd></div>
+          <div><dt>物业范围</dt><dd>{{ show(propertyScopeLabel(form.propertyScope)) }}</dd></div>
+        </dl>
+      </section>
+      <section class="block">
         <h3>甲方信息</h3>
         <el-table :data="form.partiesA" size="small" empty-text="暂无甲方">
           <el-table-column prop="partyType" label="甲方类型" min-width="100" />
@@ -82,6 +90,27 @@
               <el-option label="是" value="是" />
               <el-option label="否" value="否" />
               <el-option label="未达到规模无需上平台" value="未达到规模无需上平台" />
+            </el-select>
+          </el-form-item>
+        </div>
+      </section>
+
+      <section class="block">
+        <h3>政策适用</h3>
+        <div class="fields">
+          <el-form-item label="申报主体类型">
+            <el-select v-model="form.subjectType" clearable placeholder="用于判定政策是否适用" style="width: 100%">
+              <el-option label="行政事业单位" value="GOVERNMENT_UNIT" />
+              <el-option label="集体企业" value="COLLECTIVE_ENTERPRISE" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="所在地域">
+            <el-input v-model="form.jurisdiction" placeholder="如 南山区" />
+          </el-form-item>
+          <el-form-item label="物业范围">
+            <el-select v-model="form.propertyScope" clearable placeholder="用于判定政策是否适用" style="width: 100%">
+              <el-option label="政府物业" value="GOVERNMENT_PROPERTY" />
+              <el-option label="集体物业" value="COLLECTIVE_PROPERTY" />
             </el-select>
           </el-form-item>
         </div>
@@ -332,6 +361,12 @@ function formatTime(v) {
 function show(value, unit) {
   if (value == null || String(value).trim() === '') return '—'
   return unit ? `${value} ${unit}` : String(value)
+}
+function subjectTypeLabel(v) {
+  return { GOVERNMENT_UNIT: '行政事业单位', COLLECTIVE_ENTERPRISE: '集体企业' }[v] || v
+}
+function propertyScopeLabel(v) {
+  return { GOVERNMENT_PROPERTY: '政府物业', COLLECTIVE_PROPERTY: '集体物业' }[v] || v
 }
 function cellValue(value) {
   if (value == null || value === '') return '—'

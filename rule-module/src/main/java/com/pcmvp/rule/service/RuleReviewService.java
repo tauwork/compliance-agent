@@ -43,8 +43,10 @@ public class RuleReviewService {
         this.catalog = catalog;
     }
 
+    /** 已解决指纹：条线已并入指纹公式，另一条线的已驳回/已合并不会压掉本条线同指纹的新规则。 */
     public Set<String> resolvedFingerprints() {
-        return reviews.selectList(new LambdaQueryWrapper<RuleReview>().eq(RuleReview::getStatus, "resolved"))
+        return reviews.selectList(new LambdaQueryWrapper<RuleReview>()
+                        .eq(RuleReview::getStatus, "resolved"))
                 .stream().map(RuleReview::getFingerprint).collect(Collectors.toSet());
     }
 
@@ -243,9 +245,11 @@ public class RuleReviewService {
 
     private void rememberReject(RuleReview row, Rule loser) {
         String canon = RuleCanonical.of(loser.getDsl());
-        String fingerprint = RuleCanonical.fingerprint("reject", canon,
-                loser.getSeverity() == null ? "" : loser.getSeverity());
-        if (reviews.selectCount(new LambdaQueryWrapper<RuleReview>().eq(RuleReview::getFingerprint, fingerprint)) > 0) {
+        String fingerprint = RuleCanonical.fingerprint("reject",
+                loser.getLeaseSegment() == null ? "" : loser.getLeaseSegment(),
+                canon, loser.getSeverity() == null ? "" : loser.getSeverity());
+        if (reviews.selectCount(new LambdaQueryWrapper<RuleReview>()
+                .eq(RuleReview::getFingerprint, fingerprint)) > 0) {
             return;
         }
         RuleReview memory = new RuleReview();

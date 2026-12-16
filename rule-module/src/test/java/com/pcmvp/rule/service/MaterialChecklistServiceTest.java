@@ -101,6 +101,11 @@ class MaterialChecklistServiceTest {
 
     @Test
     void blankScenarioReturnsEmpty() {
-        assertTrue(service.materialChecklist(" ", false).isEmpty());
+        assertTrue(service.materialChecklist(" ", false, null).isEmpty());
+    }
+
+    @Test
+    void leaseScenarioWithoutSegmentReturnsEmpty() {
+        assertTrue(service.materialChecklist("lease", false, null).isEmpty());
     }
 }

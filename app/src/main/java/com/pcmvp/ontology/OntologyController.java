@@ -46,7 +46,9 @@ public class OntologyController {
         Object categoryId = body.get("categoryId");
         Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
         Object description = body.get("description");
-        return ontology.createLibrary(id, text(body.get("name")), description == null ? null : description.toString());
+        return ontology.createLibrary(id, text(body.get("name")),
+                description == null ? null : description.toString(),
+                text(body.get("scenario")), text(body.get("leaseSegment")));
     }
 
     @GetMapping

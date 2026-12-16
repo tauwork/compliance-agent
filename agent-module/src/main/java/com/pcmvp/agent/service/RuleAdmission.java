@@ -40,7 +40,7 @@ public final class RuleAdmission {
     public record Result(List<Rule> toInsert, List<Decision> decisions) {
     }
 
-    public static Result classify(long policyId, List<Rule> incoming, List<Rule> published,
+    public static Result classify(long policyId, String leaseSegment, List<Rule> incoming, List<Rule> published,
                                   Set<String> resolved, Map<Long, Long> clausePolicy,
                                   BiFunction<Long, Long, String> scopeLabel) {
         Map<String, Rule> publishedByKey = new LinkedHashMap<>();
@@ -67,7 +67,7 @@ public final class RuleAdmission {
             draft.setEnabled(false);
             String canon = RuleCanonical.of(draft.getDsl());
             String severity = sev(draft);
-            if (resolved.contains(fingerprint("reject", canon, severity))) {
+            if (resolved.contains(fingerprint(leaseSegment, "reject", canon, severity))) {
                 continue;
             }
             String key = key(canon, severity);
@@ -75,14 +75,14 @@ public final class RuleAdmission {
             Rule same = publishedByKey.get(key);
             if (same != null && label(scopeLabel, policyOf(same, policyId, clausePolicy, false), draftPolicy) != null) {
                 if (draft.getItemId() != null && !draft.getItemId().equals(same.getItemId())) {
-                    add(decisions, seen, resolved, basis(same, draft, label(scopeLabel,
+                    add(decisions, seen, resolved, basis(leaseSegment, same, draft, label(scopeLabel,
                             policyOf(same, policyId, clausePolicy, false), draftPolicy)));
                 }
                 continue;
             }
             Rule onItem = draft.getItemId() == null ? null : publishedByItem.get(draft.getItemId());
             if (onItem != null && !canon.equals(RuleCanonical.of(onItem.getDsl()))) {
-                add(decisions, seen, resolved, update(onItem, draft, label(scopeLabel,
+                add(decisions, seen, resolved, update(leaseSegment, onItem, draft, label(scopeLabel,
                         policyOf(onItem, policyId, clausePolicy, false), draftPolicy)));
                 continue;
             }
@@ -90,25 +90,26 @@ public final class RuleAdmission {
             if (publishedConflict != null) {
                 Rule kept = admit(draft, key, toInsert, admitted);
                 if (kept != draft && draft.getItemId() != null) {
-                    add(decisions, seen, resolved, basis(kept, draft, label(scopeLabel, draftPolicy, draftPolicy)));
+                    add(decisions, seen, resolved, basis(leaseSegment, kept, draft,
+                            label(scopeLabel, draftPolicy, draftPolicy)));
                 }
-                add(decisions, seen, resolved, conflict(publishedConflict, kept, label(scopeLabel,
+                add(decisions, seen, resolved, conflict(leaseSegment, publishedConflict, kept, label(scopeLabel,
                         policyOf(publishedConflict, policyId, clausePolicy, false), draftPolicy)));
                 continue;
             }
             Rule prior = admitted.get(key);
             if (prior != null) {
-                add(decisions, seen, resolved, basis(prior, draft, label(scopeLabel,
+                add(decisions, seen, resolved, basis(leaseSegment, prior, draft, label(scopeLabel,
                         policyOf(prior, policyId, clausePolicy, false), draftPolicy)));
                 continue;
             }
             Rule otherNew = otherSeverity(admitted, canon, key);
             Rule kept = admit(draft, key, toInsert, admitted);
             if (otherNew != null) {
-                add(decisions, seen, resolved, conflict(otherNew, kept, label(scopeLabel,
+                add(decisions, seen, resolved, conflict(leaseSegment, otherNew, kept, label(scopeLabel,
                         policyOf(otherNew, policyId, clausePolicy, false), draftPolicy)));
             } else {
-                add(decisions, seen, resolved, fresh(kept, label(scopeLabel, draftPolicy, draftPolicy)));
+                add(decisions, seen, resolved, fresh(leaseSegment, kept, label(scopeLabel, draftPolicy, draftPolicy)));
             }
         }
 
@@ -132,9 +133,9 @@ public final class RuleAdmission {
                     continue;
                 }
                 if (RuleCanonical.narrower(a.getDsl(), b.getDsl())) {
-                    add(decisions, seen, resolved, coverage(b, a, scope));
+                    add(decisions, seen, resolved, coverage(leaseSegment, b, a, scope));
                 } else if (RuleCanonical.narrower(b.getDsl(), a.getDsl())) {
-                    add(decisions, seen, resolved, coverage(a, b, scope));
+                    add(decisions, seen, resolved, coverage(leaseSegment, a, b, scope));
                 }
             }
         }
@@ -184,49 +185,55 @@ public final class RuleAdmission {
         decisions.add(decision);
     }
 
-    private static Decision basis(Rule rule, Rule extra, String scope) {
-        return new Decision("add_basis", fingerprint("basis", RuleCanonical.of(extra.getDsl()),
+    private static Decision basis(String leaseSegment, Rule rule, Rule extra, String scope) {
+        return new Decision("add_basis", fingerprint(leaseSegment, "basis", RuleCanonical.of(extra.getDsl()),
                 String.valueOf(rule.getItemId()), String.valueOf(extra.getItemId())), scope, rule, extra, extra.getItemId(), extra.getClauseRef(),
                 extra.getEvidenceQuote(), extra.getDsl(), extra.getName(), extra.getSeverity(),
                 "标准与「" + rule.getName() + "」相同，可补充依据 " + text(extra.getClauseRef()), null);
     }
 
-    private static Decision update(Rule published, Rule draft, String scope) {
-        return new Decision("update", fingerprint("update", String.valueOf(published.getId()), RuleCanonical.of(draft.getDsl())),
+    private static Decision update(String leaseSegment, Rule published, Rule draft, String scope) {
+        return new Decision("update", fingerprint(leaseSegment, "update", String.valueOf(published.getId()),
+                RuleCanonical.of(draft.getDsl())),
                 scope, published, null, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
                 draft.getDsl(), draft.getName(), draft.getSeverity(),
                 "「" + published.getName() + "」的判断标准有变化",
                 draft.getCheckHint());
     }
 
-    private static Decision conflict(Rule left, Rule right, String scope) {
+    private static Decision conflict(String leaseSegment, Rule left, Rule right, String scope) {
         // fingerprint 含双方条款项 ID：跨政策对同一已发布规则的同类冲突各自成待办，
         // 否则先入库的政策会占用全局指纹，后入库政策的冲突决策被 replacePending
         // 按 fingerprint 跳过，草稿已插入却没有待办（孤儿草稿，D-8-16 即此情形）。
-        return new Decision("conflict", fingerprint("conflict", RuleCanonical.of(left.getDsl()), sev(left), sev(right),
-                        String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
+        return new Decision("conflict", fingerprint(leaseSegment, "conflict", RuleCanonical.of(left.getDsl()), sev(left),
+                sev(right), String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
                 scope, left, right, right.getItemId(), right.getClauseRef(), right.getEvidenceQuote(),
                 null, null, null,
                 "条件相同，级别分别为 " + sev(left) + " 和 " + sev(right), null);
     }
 
-    private static Decision fresh(Rule draft, String scope) {
-        return new Decision("new_rule", fingerprint("new", String.valueOf(draft.getItemId()), RuleCanonical.of(draft.getDsl())),
+    private static Decision fresh(String leaseSegment, Rule draft, String scope) {
+        return new Decision("new_rule", fingerprint(leaseSegment, "new", String.valueOf(draft.getItemId()),
+                RuleCanonical.of(draft.getDsl())),
                 scope, null, draft, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
                 draft.getDsl(), draft.getName(), draft.getSeverity(),
                 "新规则：" + draft.getName(), null);
     }
 
-    private static Decision coverage(Rule wider, Rule narrower, String scope) {
-        return new Decision("coverage", fingerprint("coverage", RuleCanonical.of(wider.getDsl()), RuleCanonical.of(narrower.getDsl()),
-                String.valueOf(wider.getItemId()), String.valueOf(narrower.getItemId())),
+    private static Decision coverage(String leaseSegment, Rule wider, Rule narrower, String scope) {
+        return new Decision("coverage", fingerprint(leaseSegment, "coverage", RuleCanonical.of(wider.getDsl()),
+                RuleCanonical.of(narrower.getDsl()), String.valueOf(wider.getItemId()), String.valueOf(narrower.getItemId())),
                 scope, wider, narrower, narrower.getItemId(), narrower.getClauseRef(), narrower.getEvidenceQuote(),
                 null, null, null,
                 "「" + narrower.getName() + "」的条件完全落在「" + wider.getName() + "」里，级别相同", null);
     }
 
-    private static String fingerprint(String type, String... parts) {
-        return RuleCanonical.fingerprint(type, parts);
+    /** 条线是指纹的第一段：另一条线的同指纹待办互不相干，非租赁传空串。 */
+    private static String fingerprint(String leaseSegment, String type, String... parts) {
+        String[] all = new String[parts.length + 1];
+        all[0] = leaseSegment == null ? "" : leaseSegment;
+        System.arraycopy(parts, 0, all, 1, parts.length);
+        return RuleCanonical.fingerprint(type, all);
     }
 
     private static String label(BiFunction<Long, Long, String> scopeLabel, Long left, Long right) {

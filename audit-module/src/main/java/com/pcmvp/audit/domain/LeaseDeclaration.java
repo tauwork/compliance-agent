@@ -105,16 +105,13 @@ public class LeaseDeclaration {
     private Boolean nonpublicTenantProof;
     private Boolean nonpublicIntentAgreement;
 
-    /** 不落申报表。GOVERNMENT_UNIT / COLLECTIVE_ENTERPRISE，空则预审不过滤政策。 */
-    @TableField(exist = false)
+    /** 申报主体类型：GOVERNMENT_UNIT / COLLECTIVE_ENTERPRISE。政策适用判定的事实来源，空则该维度不筛选。 */
     private String subjectType;
 
-    /** 不落申报表。如南山区、深圳市本级。空则不过滤地域。 */
-    @TableField(exist = false)
+    /** 申报所在地域，如南山区、深圳市本级。空则该维度不筛选。 */
     private String jurisdiction;
 
-    /** 不落申报表。空时按主体补 GOVERNMENT_PROPERTY 或 COLLECTIVE_PROPERTY。 */
-    @TableField(exist = false)
+    /** 物业范围：GOVERNMENT_PROPERTY / COLLECTIVE_PROPERTY。空则该维度不筛选。 */
     private String propertyScope;
 
     /** 提交时随表单带来的材料核对行，经 MaterialRowWriter 写入 declaration_material，不入申报表。 */
@@ -124,6 +121,9 @@ public class LeaseDeclaration {
     private String submitter;
 
     private String status;
+
+    /** 本次申报的租赁条线：GOVERNMENT / COLLECTIVE，预审必填 */
+    private String leaseSegment;
 
     private LocalDateTime createdAt;
 }

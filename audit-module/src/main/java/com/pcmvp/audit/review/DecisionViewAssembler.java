@@ -63,17 +63,23 @@ public class DecisionViewAssembler {
         }
     }
 
-    public Map<String, Object> assemble(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits) {
+    /**
+     * @param leaseSegment 租赁条线：只装配同条线规则，未命中但仍展示的规则也必须同条线
+     */
+    public Map<String, Object> assemble(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
+                                        String leaseSegment) {
         List<Long> policyIds = v == null || v.policyIds() == null ? List.of() : v.policyIds();
-        var scoped = inScopeRules(policyIds);
-        return build(fact, v, hits, scoped.rules(), scoped.policyOf(), scoped.hintOf());
+        var scoped = inScopeRules(policyIds, leaseSegment);
+        Map<String, Object> out = build(fact, v, hits, scoped.rules(), scoped.policyOf(), scoped.hintOf());
+        out.put("leaseSegment", leaseSegment);
+        return out;
     }
 
     /** 在场规则：已发布且启用的目录场景规则，经 rule_source 过滤出 policyId ∈ 在场政策。
      *  在场政策由 LeaseRuleScope 给出（公共政策全量在场 + 字号命中的企业制度）；
      *  无当事人时引擎跑全部公共政策规则（legacy 路径，policyIds 只含公共政策），视图不过滤，保持与命中一致。 */
-    Scoped inScopeRules(List<Long> policyIds) {
-        List<Rule> all = eval.selectRules(catalog.scenario(), null);
+    Scoped inScopeRules(List<Long> policyIds, String leaseSegment) {
+        List<Rule> all = eval.selectRules(catalog.scenario(), null, leaseSegment);
         if (all.isEmpty()) {
             return new Scoped(List.of(), Map.of(), Map.of());
         }
@@ -165,6 +171,8 @@ public class DecisionViewAssembler {
         out.put("policies", policyRows(v == null || v.policyIds() == null ? List.of() : v.policyIds(),
                 institutionHits));
         out.put("applicableSystems", institutionHits);
+        out.put("notApplicablePolicies",
+                v == null || v.notApplicablePolicies() == null ? List.of() : v.notApplicablePolicies());
         out.put("path", path);
         out.put("platform", fact == null ? "" : str(fact.get("platform_type")));
         out.put("points", points);

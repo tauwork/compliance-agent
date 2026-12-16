@@ -15,6 +15,7 @@ import com.pcmvp.audit.mapper.InspectionRunMapper;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.rule.model.LeaseSegment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -68,13 +69,14 @@ public class InspectionService {
     }
 
     @Transactional
-    public Map<String, Object> run(String scenario) {
+    public Map<String, Object> run(String scenario, String leaseSegment) {
         long start = System.currentTimeMillis();
         String scope = scenario == null || scenario.isBlank() ? "all" : scenario;
         if (!SCOPES.contains(scope)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "场景仅支持 all/asset/guarantee/lease");
         }
-        log.info("inspection start scope={}", scope);
+        LeaseSegment only = LeaseSegment.parse(leaseSegment);
+        log.info("inspection start scope={} segment={}", scope, only);
         List<InspectionFinding> rows = new ArrayList<>();
         int newRisks = 0;
         if ("all".equals(scope) || "asset".equals(scope)) {
@@ -84,7 +86,7 @@ public class InspectionService {
             newRisks += scanGuarantees(rows);
         }
         if ("all".equals(scope) || "lease".equals(scope)) {
-            newRisks += scanLeases(rows);
+            newRisks += scanLeases(rows, only);
         }
 
         int red = 0, yellow = 0, pass = 0;
@@ -95,6 +97,7 @@ public class InspectionService {
         }
         InspectionRun run = new InspectionRun();
         run.setScenario(scope);
+        run.setLeaseSegment(only == null ? null : only.name());
         run.setScanned(rows.size());
         run.setHitDecls(red + yellow);
         run.setRedCount(red);
@@ -109,8 +112,9 @@ public class InspectionService {
         }
         chain.append("INSP-" + run.getId(), "INSPECTION", "scan", String.valueOf(run.getId()),
                 Map.of("scenario", scope, "scanned", rows.size(), "hitDecls", red + yellow, "newRisks", newRisks));
-        log.info("inspection completed runId={} scope={} scanned={} red={} yellow={} pass={} newRisks={} cost={}ms",
-                run.getId(), scope, rows.size(), red, yellow, pass, newRisks, System.currentTimeMillis() - start);
+        log.info("inspection completed runId={} scope={} segment={} scanned={} red={} yellow={} pass={} newRisks={} cost={}ms",
+                run.getId(), scope, only, rows.size(), red, yellow, pass, newRisks,
+                System.currentTimeMillis() - start);
         return detail(run.getId());
     }
 
@@ -138,9 +142,9 @@ public class InspectionService {
         int created = 0;
         for (Declaration d : assetPrecheck.declarations()) {
             Map<String, Object> fact = replay(d.getId(), "asset", assetPrecheck.normalize(d));
-            AuditVerdict verdict = engine.judgeForm("asset", fact);
-            created += support.createRiskEvents(d.getDeclNo(), d.getAssetName(), fact, verdict.hits());
-            rows.add(finding("asset", d.getDeclNo(), d.getAssetName(), verdict, assetForm(d)));
+            AuditVerdict verdict = engine.judgeForm("asset", fact, null);
+            created += support.createRiskEvents(d.getDeclNo(), d.getAssetName(), fact, verdict.hits(), null);
+            rows.add(finding("asset", d.getDeclNo(), d.getAssetName(), verdict, assetForm(d), null));
         }
         return created;
     }
@@ -149,25 +153,40 @@ public class InspectionService {
         int created = 0;
         for (GuaranteeDeclaration d : guaranteePrecheck.declarations()) {
             Map<String, Object> fact = replay(d.getId(), "guarantee", guaranteePrecheck.normalize(d));
-            AuditVerdict verdict = engine.judgeForm("guarantee", fact);
-            created += support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact, verdict.hits());
-            rows.add(finding("guarantee", d.getDeclNo(), d.getGuaranteeee(), verdict, guaranteeForm(d)));
+            AuditVerdict verdict = engine.judgeForm("guarantee", fact, null);
+            created += support.createRiskEvents(d.getDeclNo(), "对外担保：" + d.getGuaranteeee(), fact,
+                    verdict.hits(), null);
+            rows.add(finding("guarantee", d.getDeclNo(), d.getGuaranteeee(), verdict, guaranteeForm(d), null));
         }
         return created;
     }
 
-    private int scanLeases(List<InspectionFinding> rows) {
+    /**
+     * 租赁巡检按申报单自身条线判定，两条线都跑；指定条线时只扫该条线。
+     * 条线缺失的脏数据跳过并留痕，不让整轮巡检中止。
+     */
+    private int scanLeases(List<InspectionFinding> rows, LeaseSegment only) {
         int created = 0;
         for (LeaseDeclaration d : leasePrecheck.declarations()) {
+            LeaseSegment segment = LeaseSegment.parse(d.getLeaseSegment());
+            if (segment == null) {
+                log.warn("inspection skipped: declaration without lease segment declNo={}", d.getDeclNo());
+                continue;
+            }
+            if (only != null && only != segment) {
+                continue;
+            }
             Map<String, Object> fact = replay(d.getId(), "lease", leasePrecheck.normalize(d));
+            fact.put("lease_segment", segment.name());
             // 材料核对事实以 declaration_material 行数据为准（快照/normalize 均不含 M 规则事实）
             fact.putAll(MaterialRowWriter.factsOfRows(materialMapper.selectList(
                     new LambdaQueryWrapper<DeclarationMaterial>()
                             .eq(DeclarationMaterial::getDeclarationId, d.getId())
                             .eq(DeclarationMaterial::getDeclKind, "lease"))));
-            AuditVerdict verdict = engine.judgeForm("lease", fact);
-            created += support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact, verdict.hits());
-            rows.add(finding("lease", d.getDeclNo(), d.getAssetName(), verdict, leaseForm(d)));
+            AuditVerdict verdict = engine.judgeForm("lease", fact, segment.name());
+            created += support.createRiskEvents(d.getDeclNo(), "资产租赁：" + d.getAssetName(), fact,
+                    verdict.hits(), segment.name());
+            rows.add(finding("lease", d.getDeclNo(), d.getAssetName(), verdict, leaseForm(d), segment.name()));
         }
         return created;
     }
@@ -182,9 +201,10 @@ public class InspectionService {
     }
 
     private InspectionFinding finding(String scenario, String declNo, String subject,
-                                      AuditVerdict verdict, Map<String, Object> form) {
+                                      AuditVerdict verdict, Map<String, Object> form, String leaseSegment) {
         InspectionFinding row = new InspectionFinding();
         row.setScenario(scenario);
+        row.setLeaseSegment(leaseSegment);
         row.setDeclNo(declNo);
         row.setSubject(subject);
         row.setResult(verdict.result());
@@ -201,6 +221,7 @@ public class InspectionService {
     private Map<String, Object> toView(InspectionFinding row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("scenario", row.getScenario());
+        view.put("leaseSegment", row.getLeaseSegment());
         view.put("declNo", row.getDeclNo());
         view.put("subject", row.getSubject());
         view.put("result", row.getResult());

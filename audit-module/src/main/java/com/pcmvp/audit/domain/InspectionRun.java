@@ -21,6 +21,9 @@ public class InspectionRun {
 
     private String scenario;
 
+    /** 本轮巡检限定的租赁条线：GOVERNMENT / COLLECTIVE；空表示不限条线 */
+    private String leaseSegment;
+
     private Integer scanned;
 
     private Integer hitDecls;

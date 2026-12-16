@@ -28,6 +28,8 @@ import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.SegmentException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -88,11 +90,12 @@ public class ReviewScenarioService {
         return out;
     }
 
-    /** 只返回勾选了这张单据所在单据库的场景。一个库都没勾的场景不参与审核。 */
-    public List<Map<String, Object>> matching(Long libraryId) {
+    /** 只返回勾选了这张单据所在单据库、且条线一致的场景。一个库都没勾的场景不参与审核。 */
+    public List<Map<String, Object>> matching(Long libraryId, String leaseSegment) {
         if (libraryId == null) return List.of();
         return scenarios.selectList(new LambdaQueryWrapper<ReviewScenario>().orderByAsc(ReviewScenario::getId))
                 .stream()
+                .filter(row -> sameSegment(row.getLeaseSegment(), leaseSegment))
                 .filter(row -> documentLibraryIds(row.getId()).contains(libraryId))
                 .map(this::view)
                 .toList();
@@ -100,25 +103,30 @@ public class ReviewScenarioService {
 
     @Transactional
     public Map<String, Object> create(String name, String remark, List<Long> documentLibraryIds,
-                                      List<Long> libraryIds, List<Long> ruleSetIds, List<Long> ontologyLibraryIds) {
+                                      List<Long> libraryIds, List<Long> ruleSetIds, List<Long> ontologyLibraryIds,
+                                      String leaseSegment) {
         ReviewScenario row = new ReviewScenario();
         row.setName(requireName(name));
         row.setRemark(blankToNull(remark));
+        row.setLeaseSegment(normalizeSegment(leaseSegment));
         row.setCreatedAt(LocalDateTime.now());
         scenarios.insert(row);
-        replaceLinks(row.getId(), documentLibraryIds, libraryIds, ruleSetIds, ontologyLibraryIds);
-        return view(row);
+        replaceLinks(row.getId(), row.getLeaseSegment(), documentLibraryIds, libraryIds, ruleSetIds, ontologyLibraryIds);
+        return view(require(row.getId()));
     }
 
     @Transactional
     public Map<String, Object> update(long id, String name, String remark, List<Long> documentLibraryIds,
-                                      List<Long> libraryIds, List<Long> ruleSetIds, List<Long> ontologyLibraryIds) {
+                                      List<Long> libraryIds, List<Long> ruleSetIds, List<Long> ontologyLibraryIds,
+                                      String leaseSegment) {
         require(id);
+        String segment = normalizeSegment(leaseSegment);
         scenarios.update(null, new LambdaUpdateWrapper<ReviewScenario>()
                 .eq(ReviewScenario::getId, id)
                 .set(ReviewScenario::getName, requireName(name))
-                .set(ReviewScenario::getRemark, blankToNull(remark)));
-        replaceLinks(id, documentLibraryIds, libraryIds, ruleSetIds, ontologyLibraryIds);
+                .set(ReviewScenario::getRemark, blankToNull(remark))
+                .set(ReviewScenario::getLeaseSegment, segment));
+        replaceLinks(id, segment, documentLibraryIds, libraryIds, ruleSetIds, ontologyLibraryIds);
         return view(require(id));
     }
 
@@ -128,8 +136,12 @@ public class ReviewScenarioService {
         scenarios.deleteById(id);
     }
 
-    private void replaceLinks(long scenarioId, List<Long> documentLibraryIds, List<Long> libraryIds,
-                              List<Long> ruleSetIds, List<Long> ontologyLibraryIds) {
+    /**
+     * 重建场景链接。场景的业务类型由勾选的单据库决定（必须同一类型），
+     * 条线与单据库、知识库、规则集、本体库全部必须一致，不允许跨条线勾选。
+     */
+    private void replaceLinks(long scenarioId, String scenarioSegment, List<Long> documentLibraryIds,
+                              List<Long> libraryIds, List<Long> ruleSetIds, List<Long> ontologyLibraryIds) {
         scenarioDocuments.delete(new LambdaQueryWrapper<ReviewScenarioDocumentLibrary>()
                 .eq(ReviewScenarioDocumentLibrary::getScenarioId, scenarioId));
         scenarioLibraries.delete(new LambdaQueryWrapper<ReviewScenarioLibrary>()
@@ -138,34 +150,61 @@ public class ReviewScenarioService {
                 .eq(ReviewScenarioRuleSet::getScenarioId, scenarioId));
         scenarioOntologies.delete(new LambdaQueryWrapper<ReviewScenarioOntology>()
                 .eq(ReviewScenarioOntology::getScenarioId, scenarioId));
+        String docType = null;
+        List<DocumentLibrary> docs = new ArrayList<>();
         for (Long libraryId : distinct(documentLibraryIds)) {
-            if (documentLibraries.selectById(libraryId) == null) continue;
+            DocumentLibrary lib = documentLibraries.selectById(libraryId);
+            if (lib == null) continue;
+            if (docType == null) {
+                docType = lib.getScenario();
+            } else if (!docType.equals(lib.getScenario())) {
+                throw new IllegalArgumentException("一个审核场景只能勾选同一业务类型的单据库");
+            }
+            docs.add(lib);
+        }
+        if ("lease".equals(docType) && scenarioSegment == null) {
+            throw SegmentException.required("租赁审核场景必须选择租赁条线（政府物业 / 集体物业）");
+        }
+        if (!"lease".equals(docType) && scenarioSegment != null) {
+            throw SegmentException.linkMismatch("只有租赁审核场景才能设置租赁条线");
+        }
+        for (DocumentLibrary lib : docs) {
+            requireSameSegment(scenarioSegment, lib.getLeaseSegment(), "单据库「" + lib.getName() + "」");
             ReviewScenarioDocumentLibrary link = new ReviewScenarioDocumentLibrary();
             link.setScenarioId(scenarioId);
-            link.setLibraryId(libraryId);
+            link.setLibraryId(lib.getId());
             scenarioDocuments.insert(link);
         }
         for (Long libraryId : distinct(libraryIds)) {
-            if (policyLibraries.selectById(libraryId) == null) continue;
+            PolicyLibrary lib = policyLibraries.selectById(libraryId);
+            if (lib == null) continue;
+            requireSameSegment(scenarioSegment, lib.getLeaseSegment(), "知识库「" + lib.getName() + "」");
             ReviewScenarioLibrary link = new ReviewScenarioLibrary();
             link.setScenarioId(scenarioId);
             link.setLibraryId(libraryId);
             scenarioLibraries.insert(link);
         }
         for (Long setId : distinct(ruleSetIds)) {
-            if (ruleSets.selectById(setId) == null) continue;
+            RuleSet set = ruleSets.selectById(setId);
+            if (set == null) continue;
+            requireSameSegment(scenarioSegment, set.getLeaseSegment(), "规则集「" + set.getName() + "」");
             ReviewScenarioRuleSet link = new ReviewScenarioRuleSet();
             link.setScenarioId(scenarioId);
             link.setSetId(setId);
             scenarioRuleSets.insert(link);
         }
         for (Long libraryId : distinct(ontologyLibraryIds)) {
-            if (ontologyLibraries.selectById(libraryId) == null) continue;
+            OntologyLibrary lib = ontologyLibraries.selectById(libraryId);
+            if (lib == null) continue;
+            requireSameSegment(scenarioSegment, lib.getLeaseSegment(), "本体库「" + lib.getName() + "」");
             ReviewScenarioOntology link = new ReviewScenarioOntology();
             link.setScenarioId(scenarioId);
             link.setLibraryId(libraryId);
             scenarioOntologies.insert(link);
         }
+        scenarios.update(null, new LambdaUpdateWrapper<ReviewScenario>()
+                .eq(ReviewScenario::getId, scenarioId)
+                .set(ReviewScenario::getDocType, docType));
     }
 
     private Map<String, Object> view(ReviewScenario row) {
@@ -208,6 +247,8 @@ public class ReviewScenarioService {
         view.put("id", row.getId());
         view.put("name", row.getName());
         view.put("remark", row.getRemark());
+        view.put("docType", row.getDocType());
+        view.put("leaseSegment", row.getLeaseSegment());
         view.put("createdAt", row.getCreatedAt());
         view.put("documentLibraryIds", documentIds);
         view.put("documentLibraryNames", documentNames);
@@ -232,7 +273,8 @@ public class ReviewScenarioService {
                         documentLibraries.selectList(new LambdaQueryWrapper<DocumentLibrary>()
                                         .eq(DocumentLibrary::getCategoryId, category.getId())
                                         .orderByAsc(DocumentLibrary::getId))
-                                .stream().map(lib -> item(lib.getId(), lib.getName())).toList())).toList());
+                                .stream().map(lib -> libraryItem(lib.getId(), lib.getName(),
+                                        lib.getScenario(), lib.getLeaseSegment())).toList())).toList());
     }
 
     private List<Map<String, Object>> knowledgeTree() {
@@ -241,7 +283,8 @@ public class ReviewScenarioService {
                         policyLibraries.selectList(new LambdaQueryWrapper<PolicyLibrary>()
                                         .eq(PolicyLibrary::getCategoryId, category.getId())
                                         .orderByAsc(PolicyLibrary::getId))
-                                .stream().map(lib -> item(lib.getId(), lib.getName())).toList())).toList();
+                                .stream().map(lib -> item(lib.getId(), lib.getName(),
+                                        lib.getGroupCode(), lib.getLeaseSegment())).toList())).toList();
     }
 
     private List<Map<String, Object>> ruleTree() {
@@ -250,7 +293,8 @@ public class ReviewScenarioService {
                         ruleSets.selectList(new LambdaQueryWrapper<RuleSet>()
                                         .eq(RuleSet::getCategoryId, category.getId())
                                         .orderByAsc(RuleSet::getId))
-                                .stream().map(set -> item(set.getId(), set.getName())).toList())).toList();
+                                .stream().map(set -> item(set.getId(), set.getName(),
+                                        set.getGroupCode(), set.getLeaseSegment())).toList())).toList();
     }
 
     private List<Map<String, Object>> ontologyTree() {
@@ -259,7 +303,8 @@ public class ReviewScenarioService {
                         ontologyLibraries.selectList(new LambdaQueryWrapper<OntologyLibrary>()
                                         .eq(OntologyLibrary::getCategoryId, category.getId())
                                         .orderByAsc(OntologyLibrary::getId))
-                                .stream().map(lib -> item(lib.getId(), lib.getName())).toList())).toList();
+                                .stream().map(lib -> libraryItem(lib.getId(), lib.getName(),
+                                        lib.getScenario(), lib.getLeaseSegment())).toList())).toList();
     }
 
     private static List<Map<String, Object>> categories(List<Map<String, Object>> nodes) {
@@ -274,11 +319,39 @@ public class ReviewScenarioService {
         return node;
     }
 
-    private static Map<String, Object> item(Long id, String name) {
+    /** 知识库 / 规则集：带上分组与条线，供前端按条线过滤可勾选项。 */
+    private static Map<String, Object> item(Long id, String name, String groupCode, String leaseSegment) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", id);
         row.put("name", name);
+        row.put("groupCode", groupCode);
+        row.put("leaseSegment", leaseSegment);
         return row;
+    }
+
+    /** 单据库 / 本体库：带上业务类型与条线，供前端按条线过滤可勾选项。 */
+    private static Map<String, Object> libraryItem(Long id, String name, String scenario, String leaseSegment) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id);
+        row.put("name", name);
+        row.put("scenario", scenario);
+        row.put("leaseSegment", leaseSegment);
+        return row;
+    }
+
+    private static String normalizeSegment(String leaseSegment) {
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        return segment == null ? null : segment.name();
+    }
+
+    private static boolean sameSegment(String left, String right) {
+        return (left == null ? "" : left).equals(right == null ? "" : right);
+    }
+
+    private static void requireSameSegment(String scenarioSegment, String targetSegment, String label) {
+        if (!sameSegment(scenarioSegment, targetSegment)) {
+            throw SegmentException.linkMismatch("审核场景条线与" + label + "条线不一致，不能跨条线勾选");
+        }
     }
 
     private static List<Long> distinct(List<Long> ids) {

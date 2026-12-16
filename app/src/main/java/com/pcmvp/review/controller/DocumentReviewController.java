@@ -76,7 +76,8 @@ public class DocumentReviewController {
     public Object createDocumentLibrary(@RequestBody Map<String, Object> body) {
         Object categoryId = body.get("categoryId");
         Long id = categoryId == null ? null : Long.valueOf(categoryId.toString());
-        return catalog.createLibrary(id, text(body, "name"), text(body, "description"));
+        return catalog.createLibrary(id, text(body, "name"), text(body, "description"),
+                text(body, "scenario"), text(body, "leaseSegment"));
     }
 
     @PutMapping("/documents/libraries/{id}")
@@ -115,14 +116,16 @@ public class DocumentReviewController {
     public Object createScenario(@RequestBody Map<String, Object> body) {
         return scenarios.create(text(body, "name"), text(body, "remark"),
                 longs(body.get("documentLibraryIds")), longs(body.get("libraryIds")),
-                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")));
+                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")),
+                text(body, "leaseSegment"));
     }
 
     @PutMapping("/scenarios/{id}")
     public Object updateScenario(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return scenarios.update(id, text(body, "name"), text(body, "remark"),
                 longs(body.get("documentLibraryIds")), longs(body.get("libraryIds")),
-                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")));
+                longs(body.get("ruleSetIds")), longs(body.get("ontologyLibraryIds")),
+                text(body, "leaseSegment"));
     }
 
     @DeleteMapping("/scenarios/{id}")

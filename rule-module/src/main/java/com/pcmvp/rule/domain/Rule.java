@@ -32,6 +32,9 @@ public class Rule {
 
     private String scenario;      // 场景隔离：asset/guarantee/lease（评估按场景过滤，防跨场景误命中）
 
+    /** 租赁条线：GOVERNMENT / COLLECTIVE；租赁规则必填，非租赁为空 */
+    private String leaseSegment;
+
     private Long setId;           // 所属规则集（整理用，不参与判定）
 
     private Long clauseId;        // 关联条款ID（拆解链路发布时回填，M2）

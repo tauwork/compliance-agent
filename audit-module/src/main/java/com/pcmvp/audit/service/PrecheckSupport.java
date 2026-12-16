@@ -66,12 +66,14 @@ public class PrecheckSupport {
         this.chain = chain;
     }
 
-    /** 生成并落库预审意见单。scenario 与 declarationId 一起构成意见单归属。 */
+    /** 生成并落库预审意见单。scenario 与 declarationId 一起构成意见单归属；租赁场景写入条线快照。 */
     @Transactional
-    public PrecheckOpinion buildOpinion(Long declarationId, String scenario, com.pcmvp.audit.review.AuditVerdict verdict) {
+    public PrecheckOpinion buildOpinion(Long declarationId, String scenario,
+                                        com.pcmvp.audit.review.AuditVerdict verdict, String leaseSegment) {
         PrecheckOpinion op = new PrecheckOpinion();
         op.setDeclarationId(declarationId);
         op.setScenario(scenario);
+        op.setLeaseSegment(leaseSegment);
         op.setResult(verdict.result());
         op.setHits(verdict.hitsJson());
         op.setFactSnapshot(verdict.factSnapshot());
@@ -123,9 +125,10 @@ public class PrecheckSupport {
         }
     }
 
-    /** 带病提交→风险事件（幂等）+哈希链留痕。返回本次新写入的条数。 */
+    /** 带病提交→风险事件（幂等）+哈希链留痕。返回本次新写入的条数。租赁场景写入条线，非租赁传 null。 */
     @Transactional
-    public int createRiskEvents(String eventRef, String summary, Map<String, Object> fact, java.util.List<RuleHit> hits) {
+    public int createRiskEvents(String eventRef, String summary, Map<String, Object> fact,
+                                java.util.List<RuleHit> hits, String leaseSegment) {
         int created = 0;
         for (RuleHit h : hits) {
             RiskEvent e = new RiskEvent();
@@ -133,6 +136,7 @@ public class PrecheckSupport {
             e.setRuleCode(h.getCode());
             e.setRuleName(h.getName());
             e.setSeverity(h.getSeverity());
+            e.setLeaseSegment(leaseSegment);
             e.setSummary(summary + "：" + h.getName());
             try {
                 e.setDetail(om.writeValueAsString(fact));

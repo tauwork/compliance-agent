@@ -13,11 +13,18 @@
           <el-radio-button value="ticketed">已派单</el-radio-button>
           <el-radio-button value="closed">已闭环</el-radio-button>
         </el-radio-group>
+        <el-select v-model="segment" size="small" clearable placeholder="全部条线" style="margin-left: 14px; width: 150px" @change="load">
+          <el-option label="政府物业租赁" value="GOVERNMENT" />
+          <el-option label="集体物业租赁" value="COLLECTIVE" />
+        </el-select>
       </template>
       <el-table :data="events" size="small">
         <el-table-column prop="eventRef" label="来源申报单" width="180" show-overflow-tooltip />
         <el-table-column prop="ruleCode" label="规则" width="80" />
         <el-table-column prop="ruleName" label="命中" min-width="130" show-overflow-tooltip />
+        <el-table-column label="条线" width="100">
+          <template #default="{ row }">{{ segmentText(row.leaseSegment) }}</template>
+        </el-table-column>
         <el-table-column label="级别" width="70">
           <template #default="{ row }">
             <el-tag :type="row.severity === '红' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
@@ -66,13 +73,21 @@ import { getRiskEvents, analyze, approveAnalyze, listAnalyze } from '../api'
 
 const events = ref([])
 const filter = ref('')
+const segment = ref('')
 const analysisDlg = ref(false)
 const analysis = ref(null)
 const detailDlg = ref(false)
 const detail = ref('')
 
 onMounted(load)
-async function load() { events.value = await getRiskEvents(filter.value ? { status: filter.value } : {}) }
+async function load() {
+  const params = {}
+  if (filter.value) params.status = filter.value
+  if (segment.value) params.leaseSegment = segment.value
+  events.value = await getRiskEvents(params)
+}
+
+const segmentText = (s) => ({ GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[s] || '—')
 
 async function doAnalyze(row) {
   analysis.value = await analyze(row.id)

@@ -5,12 +5,18 @@
 
     <el-card shadow="never">
       <div class="bar">
-        <el-radio-group v-model="scenario">
-          <el-radio-button value="all">全部场景</el-radio-button>
-          <el-radio-button value="asset">资产处置</el-radio-button>
-          <el-radio-button value="guarantee">对外担保</el-radio-button>
-          <el-radio-button value="lease">资产租赁</el-radio-button>
-        </el-radio-group>
+        <div>
+          <el-radio-group v-model="scenario">
+            <el-radio-button value="all">全部场景</el-radio-button>
+            <el-radio-button value="asset">资产处置</el-radio-button>
+            <el-radio-button value="guarantee">对外担保</el-radio-button>
+            <el-radio-button value="lease">资产租赁</el-radio-button>
+          </el-radio-group>
+          <el-select v-model="segment" clearable placeholder="租赁条线：全部" style="margin-left: 12px; width: 170px">
+            <el-option label="政府物业租赁" value="GOVERNMENT" />
+            <el-option label="集体物业租赁" value="COLLECTIVE" />
+          </el-select>
+        </div>
         <el-button type="primary" :loading="running" @click="start">开始巡检</el-button>
       </div>
     </el-card>
@@ -32,6 +38,9 @@
           <el-table-column prop="declNo" label="申报编号" width="150" />
           <el-table-column label="场景" width="110">
             <template #default="{ row }">{{ scenarioName(row.scenario) }}</template>
+          </el-table-column>
+          <el-table-column label="条线" width="100">
+            <template #default="{ row }">{{ segmentText(row.leaseSegment) }}</template>
           </el-table-column>
           <el-table-column prop="subject" label="标的" min-width="180" show-overflow-tooltip />
           <el-table-column label="结论" width="110">
@@ -60,6 +69,9 @@
         <el-table-column prop="id" label="批次" width="80" />
         <el-table-column label="范围" width="120">
           <template #default="{ row }">{{ row.scenario === 'all' ? '全部场景' : scenarioName(row.scenario) }}</template>
+        </el-table-column>
+        <el-table-column label="条线" width="100">
+          <template #default="{ row }">{{ segmentText(row.leaseSegment) }}</template>
         </el-table-column>
         <el-table-column prop="scanned" label="扫描" width="80" />
         <el-table-column prop="redCount" label="红" width="70" />
@@ -106,6 +118,7 @@ import { getInspection, listInspections, runInspection } from '../api'
 import { revisionRows, scenarioName } from '../revise'
 
 const scenario = ref('all')
+const segment = ref('')
 const running = ref(false)
 const runs = ref([])
 const detail = ref(null)
@@ -140,6 +153,9 @@ const changedRows = computed(() => {
 function tagOf(result) {
   return result === 'RED' ? 'danger' : result === 'YELLOW' ? 'warning' : 'success'
 }
+function segmentText(s) {
+  return { GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[s] || '—'
+}
 function textOf(result) {
   return { RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[result] || result
 }
@@ -156,7 +172,7 @@ async function refreshRuns() {
 async function start() {
   running.value = true
   try {
-    detail.value = await runInspection(scenario.value)
+    detail.value = await runInspection(scenario.value, segment.value || undefined)
     onlyHits.value = true
     await refreshRuns()
     const r = detail.value.run

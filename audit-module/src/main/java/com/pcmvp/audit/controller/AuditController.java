@@ -144,8 +144,9 @@ public class AuditController {
 
     @GetMapping("/api/risk-events")
     public List<RiskEvent> riskEvents(@RequestParam(required = false) String status,
-                                      @RequestParam(required = false) String severity) {
-        return riskEventService.list(status, severity);
+                                      @RequestParam(required = false) String severity,
+                                      @RequestParam(required = false) String leaseSegment) {
+        return riskEventService.list(status, severity, leaseSegment);
     }
 
     @GetMapping("/api/risk-events/{id}")
@@ -172,10 +173,11 @@ public class AuditController {
         return statsService.feed();
     }
 
-    /** 全量巡检：扫描已入库申报。scenario=all/asset/guarantee/lease */
+    /** 全量巡检：扫描已入库申报。scenario=all/asset/guarantee/lease；leaseSegment 限定租赁条线 */
     @PostMapping("/api/inspections")
-    public Map<String, Object> inspect(@RequestParam(defaultValue = "all") String scenario) {
-        Map<String, Object> out = inspectionService.run(scenario);
+    public Map<String, Object> inspect(@RequestParam(defaultValue = "all") String scenario,
+                                       @RequestParam(required = false) String leaseSegment) {
+        Map<String, Object> out = inspectionService.run(scenario, leaseSegment);
         recordStockScan(out);
         return out;
     }

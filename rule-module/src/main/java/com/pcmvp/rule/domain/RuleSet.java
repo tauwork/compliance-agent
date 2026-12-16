@@ -27,5 +27,11 @@ public class RuleSet {
 
     private String scenario;
 
+    /** 分组：ASSET / GUARANTEE / LEASE / OTHER */
+    private String groupCode;
+
+    /** 租赁条线：GOVERNMENT / COLLECTIVE；仅 LEASE 分组有值，未归集为空 */
+    private String leaseSegment;
+
     private LocalDateTime createdAt;
 }

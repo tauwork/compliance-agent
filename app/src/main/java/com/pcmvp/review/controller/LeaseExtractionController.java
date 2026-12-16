@@ -1,6 +1,10 @@
 package com.pcmvp.review.controller;
 
 import com.pcmvp.review.service.AttachmentExtractionService;
+import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.MaterialChecklistItem;
+import com.pcmvp.rule.model.SegmentException;
+import com.pcmvp.rule.service.MaterialChecklistService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,8 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 租赁申报附件读取：上传合同/批复/备案/权属等附件，返回可预填的表单事实 + 条款/材料清单 + 原文依据。
+ * 租赁申报附件读取：上传合同/批复/备案/权属等附件，返回可预填的表单事实 + 本条线材料/内容核对结果 + 原文依据。
  * <p>只做“预填与核查”，不生成结论；用户确认后仍走 /api/precheck/lease 规则判定。
+ * 要核对的材料与内容来自所选条线的材料核对模板，条线必填。
  */
 @RestController
 public class LeaseExtractionController {
@@ -24,15 +29,22 @@ public class LeaseExtractionController {
     private static final long MAX_BYTES = 20L * 1024 * 1024;
 
     private final AttachmentExtractionService extraction;
+    private final MaterialChecklistService checklist;
 
-    public LeaseExtractionController(AttachmentExtractionService extraction) {
+    public LeaseExtractionController(AttachmentExtractionService extraction, MaterialChecklistService checklist) {
         this.extraction = extraction;
+        this.checklist = checklist;
     }
 
     @PostMapping("/api/precheck/lease/extract")
-    public Map<String, Object> extract(@RequestParam("files") List<MultipartFile> files) {
+    public Map<String, Object> extract(@RequestParam("files") List<MultipartFile> files,
+                                       @RequestParam(required = false) String leaseSegment) {
         if (files == null || files.isEmpty()) {
             throw new IllegalArgumentException("请选择要读取的附件");
+        }
+        LeaseSegment segment = LeaseSegment.parse(leaseSegment);
+        if (segment == null) {
+            throw SegmentException.required("读取附件前必须先选择业务条线（政府物业 / 集体物业）");
         }
         List<AttachmentExtractionService.Source> sources = new ArrayList<>();
         for (MultipartFile file : files) {
@@ -46,31 +58,18 @@ public class LeaseExtractionController {
                 throw new IllegalArgumentException("附件读取失败：" + file.getOriginalFilename());
             }
         }
-        AttachmentExtractionService.Result result = extraction.extract(sources);
+        List<MaterialChecklistItem> template = checklist.materialChecklist("lease", false, segment.name());
+        AttachmentExtractionService.Result result = extraction.extract(sources, template);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("form", AttachmentExtractionService.toFormPatch(result.facts()));
-        out.put("contractTerms", result.contractTerms());
+        // 材料名 → FOUND/UNKNOWN；「材料名｜应写明内容」→ FOUND/MISSING/UNKNOWN，供前端预填材料核对行。
         out.put("materials", result.materials());
-        out.put("planItems", result.planItems());
-        // 按材料名/内容名（域级中文名，与材料核对模板逐字同源）索引的三态，供前端 exact-match 预填材料核对行。
-        out.put("materialsByName", byDisplayName(result.materials(), AttachmentExtractionService.MATERIALS));
-        out.put("planItemsByName", byDisplayName(result.planItems(), AttachmentExtractionService.PLAN_ITEMS));
+        out.put("contents", result.contents());
         out.put("evidence", result.evidence());
-        out.put("contractTermsComplete", result.facts().get("contract_terms_complete"));
-        out.put("contractTermsMissing", result.facts().getOrDefault("contract_terms_missing", ""));
         out.put("source", result.source());
         out.put("note", result.note());
         // 附件的可读文本：提交预审时原样带回，供内容核查规则阅读文件。
         out.put("documents", result.documents());
-        return out;
-    }
-
-    private static Map<String, String> byDisplayName(Map<String, String> statuses, Map<String, String> displayNames) {
-        Map<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : statuses.entrySet()) {
-            String name = displayNames.get(e.getKey());
-            if (name != null) out.put(name, e.getValue());
-        }
         return out;
     }
 

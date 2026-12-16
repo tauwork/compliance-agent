@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.MaterialChecklistItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,8 +40,9 @@ public class MaterialChecklistService {
     /**
      * 指定场景的材料核对模板。生产口径只聚合 published；
      * includeDrafts=true 额外聚合 draft（source=draft 标注），仅供预发/演示验收。
+     * <p>租赁场景只聚合同条线的材料要求：集体申报不会看到政府合同内容要求。
      */
-    public List<MaterialChecklistItem> materialChecklist(String scenario, boolean includeDrafts) {
+    public List<MaterialChecklistItem> materialChecklist(String scenario, boolean includeDrafts, String leaseSegment) {
         if (scenario == null || scenario.isBlank()) {
             return List.of();
         }
@@ -51,6 +53,12 @@ public class MaterialChecklistService {
             query.in(Rule::getStatus, List.of("published", "draft"));
         } else {
             query.eq(Rule::getStatus, "published");
+        }
+        if (LeaseSegment.isLease(scenario)) {
+            if (leaseSegment == null || leaseSegment.isBlank()) {
+                return List.of();
+            }
+            query.eq(Rule::getLeaseSegment, leaseSegment);
         }
         return aggregate(ruleMapper.selectList(query));
     }

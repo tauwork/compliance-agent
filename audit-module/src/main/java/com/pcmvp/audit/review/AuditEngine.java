@@ -31,19 +31,21 @@ public class AuditEngine {
         this.ruleScope = ruleScope;
     }
 
-    public AuditVerdict judgeForm(String businessScenario, Map<String, Object> fact) {
-        return judge(businessScenario, fact, resolve(businessScenario), false, List.of());
+    /** 表单预审：租赁场景必须显式传条线，只执行该条线的规则；非租赁场景传 null。 */
+    public AuditVerdict judgeForm(String businessScenario, Map<String, Object> fact, String leaseSegment) {
+        return judge(businessScenario, fact, resolve(businessScenario, leaseSegment), false, List.of(), leaseSegment);
     }
 
+    /** 单据审核：范围由审核场景给出，租赁场景同样必须显式传条线。 */
     public AuditVerdict judgeText(String businessScenario, Map<String, Object> fact, ReviewScope scope,
-                                  List<String> coverage) {
-        return judge(businessScenario, fact, scope, true, coverage);
+                                  List<String> coverage, String leaseSegment) {
+        return judge(businessScenario, fact, scope, true, coverage, leaseSegment);
     }
 
     private AuditVerdict judge(String businessScenario, Map<String, Object> fact, ReviewScope scope,
-                               boolean requireFields, List<String> coverage) {
+                               boolean requireFields, List<String> coverage, String leaseSegment) {
         LeaseRuleScope.Decision decision = ruleScope.apply(eval.selectRules(businessScenario,
-                scope != null && scope.usesRuleSets() ? scope.ruleSetIds() : null), fact);
+                scope != null && scope.usesRuleSets() ? scope.ruleSetIds() : null, leaseSegment), fact, leaseSegment);
         List<Rule> rules = decision.rules();
         List<Rule> runnable = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
@@ -66,15 +68,15 @@ public class AuditEngine {
         List<Map<String, Object>> institutionHits = decision.institutionHits() == null ? List.of()
                 : decision.institutionHits().stream().map(InstitutionScopeResolver.Hit::toMap).toList();
         return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage,
-                decision.policyIds(), institutionHits);
+                decision.policyIds(), institutionHits, decision.notApplicable());
     }
 
-    private ReviewScope resolve(String businessScenario) {
+    private ReviewScope resolve(String businessScenario, String leaseSegment) {
         ReviewScopeResolver resolver = scopes.getIfAvailable();
         if (resolver == null) {
             return ReviewScope.legacy(businessScenario);
         }
-        ReviewScope scope = resolver.resolve(businessScenario);
+        ReviewScope scope = resolver.resolve(businessScenario, leaseSegment);
         return scope == null ? ReviewScope.legacy(businessScenario) : scope;
     }
 
