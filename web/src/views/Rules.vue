@@ -61,7 +61,6 @@
         </div>
         <div class="filters">
           <el-input v-model="reviewKeyword" placeholder="规则名 / 条款号" clearable style="width: 200px" />
-          <el-checkbox v-model="reviewOnlyMergeable">只看可合并</el-checkbox>
           <span class="hint">共 {{ shownRows.length }} 组 / {{ shownReviewCount }} 条</span>
         </div>
         <el-table :data="shownRows" stripe style="margin-top: 12px" @row-click="openReviewRow"
@@ -729,7 +728,6 @@ const resolvedReviews = ref([])
 const reviewType = ref('all')
 const reviewStatus = ref('pending')
 const reviewKeyword = ref('')
-const reviewOnlyMergeable = ref(false)
 const reviewDlg = ref({ visible: false, item: null, group: null })
 const reviewExpanded = ref({})
 const reviewMergeDlg = ref({ visible: false, item: null, groupRuleIds: [], keeperRuleId: null, defaultKeeperId: null, busy: false })
@@ -803,11 +801,15 @@ function needsManualMerge(item) {
     && ['merge_group', 'merge_into'].includes(primaryKind(item))
 }
 const pendingMergeCount = computed(() => tableBase.value.filter(needsManualMerge).length)
+function isExclusiveNewRule(item) {
+  return item.decisionType === 'new_rule' && !needsManualMerge(item)
+}
 function reviewPassesFilter(item) {
   if (reviewType.value === 'pending_merge') {
     if (!needsManualMerge(item)) return false
+  } else if (reviewType.value === 'new_rule') {
+    if (!isExclusiveNewRule(item)) return false
   } else if (reviewType.value !== 'all' && item.decisionType !== reviewType.value) return false
-  if (reviewOnlyMergeable.value && !item.merge?.mergeable) return false
   const q = reviewKeyword.value.trim().toLowerCase()
   if (q) {
     const text = `${reviewRuleName(item)} ${item.clauseNo || ''} ${item.left?.code || ''} ${item.left?.name || ''}`.toLowerCase()
@@ -905,9 +907,10 @@ const reviewKpis = computed(() => [
   { label: '待审核', value: scopedReviews.value.length },
   { label: '可合并', value: scopedReviews.value.filter(item => item.merge?.mergeable).length },
   { label: '冲突 / 更新', value: scopedReviews.value.filter(item => ['conflict', 'update', 'coverage'].includes(item.decisionType)).length },
-  { label: '新规则', value: scopedReviews.value.filter(item => item.decisionType === 'new_rule').length }
+  { label: '新规则', value: scopedReviews.value.filter(isExclusiveNewRule).length }
 ])
 function reviewCount(type) {
+  if (type === 'new_rule') return tableBase.value.filter(isExclusiveNewRule).length
   return tableBase.value.filter(item => item.decisionType === type).length
 }
 function reviewTitle(type) {
