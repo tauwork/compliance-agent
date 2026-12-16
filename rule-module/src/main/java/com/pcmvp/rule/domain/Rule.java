@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** 审计规则：政策条款 → 规则DSL（JSON条件数组，全部AND）。状态流转：draft→trial→published/rejected */
 @Getter
@@ -86,6 +87,10 @@ public class Rule {
     /** 命中时的人工核查提示（放宽型但书分档规则的例外核查说明），仅落 rule_source，不落 rule 表。 */
     @TableField(exist = false)
     private String checkHint;
+
+    /** 规则出处（列表展示用，非表字段，由列表接口按 rule_source 批量装配）。 */
+    @TableField(exist = false)
+    private List<RuleSource> sources;
 
     public void touch() {
         this.updatedAt = LocalDateTime.now();

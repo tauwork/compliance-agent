@@ -138,6 +138,66 @@ public class RuleReviewService {
     }
 
     /** resolution 触发发布时，受目录约束的场景必须带判定点（decisionPoint），角色选填。 */
+    /** 已发布规则退回草稿：停用并生成一条待审核新规则待办，供重新审核发布或驳回。 */
+    @Transactional
+    public Rule withdrawToDraft(Long id) {
+        Rule rule = id == null ? null : rules.selectById(id);
+        if (rule == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规则不存在");
+        }
+        if (!"published".equals(rule.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "只有已发布规则可以退回草稿");
+        }
+        Long pendingRefs = reviews.selectCount(new LambdaQueryWrapper<RuleReview>()
+                .eq(RuleReview::getStatus, "pending")
+                .and(w -> w.eq(RuleReview::getPublishedRuleId, id)
+                        .or().eq(RuleReview::getOtherRuleId, id)
+                        .or().eq(RuleReview::getDraftRuleId, id)));
+        if (pendingRefs != null && pendingRefs > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该规则仍被待审核事项引用，请先处理相关审核事项");
+        }
+        rule.setStatus("draft");
+        rule.setEnabled(false);
+        rule.touch();
+        rules.updateById(rule);
+
+        RuleReview row = new RuleReview();
+        row.setFingerprint(RuleCanonical.fingerprint("draft",
+                rule.getLeaseSegment() == null ? "" : rule.getLeaseSegment(),
+                String.valueOf(rule.getId()), String.valueOf(rule.getVersion())));
+        row.setDecisionType("new_rule");
+        row.setStatus("pending");
+        row.setScenario(rule.getScenario());
+        row.setDraftRuleId(rule.getId());
+        row.setItemId(rule.getItemId());
+        row.setClauseId(rule.getClauseId());
+        row.setClauseNo(rule.getClauseRef());
+        RuleSource source = primarySource(rule.getId());
+        if (source != null) {
+            if (source.getClauseId() != null) row.setClauseId(source.getClauseId());
+            if (source.getClauseNo() != null && !source.getClauseNo().isBlank()) row.setClauseNo(source.getClauseNo());
+            String text = source.getEvidenceQuote() != null && !source.getEvidenceQuote().isBlank()
+                    ? source.getEvidenceQuote() : source.getQuote();
+            if (text != null) row.setItemText(text.length() <= 500 ? text : text.substring(0, 500));
+        }
+        row.setProposedDsl(rule.getDsl());
+        row.setProposedName(rule.getName());
+        row.setProposedSeverity(rule.getSeverity());
+        row.setDetail("已发布规则退回草稿，重新审核");
+        row.setCreatedAt(LocalDateTime.now());
+        reviews.insert(row);
+        eval.invalidate();
+        return rule;
+    }
+
+    private RuleSource primarySource(Long ruleId) {
+        List<RuleSource> list = sources.selectList(new LambdaQueryWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, ruleId)
+                .orderByAsc(RuleSource::getId)
+                .last("LIMIT 1"));
+        return list.isEmpty() ? null : list.get(0);
+    }
+
     @Transactional
     public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole) {
         return resolve(id, resolution, decisionPoint, decisionRole, null);

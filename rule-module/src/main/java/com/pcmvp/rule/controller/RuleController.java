@@ -119,10 +119,13 @@ public class RuleController {
         return service.toggle(id);
     }
 
-    /** 草稿状态流转：action = trial / publish / reject；发布受目录约束的场景须带 decisionPoint。 */
+    /** 状态流转：action = trial / publish / reject / draft（已发布退回草稿并重新进入待审核）；发布受目录约束的场景须带 decisionPoint。 */
     @PostMapping("/{id}/transition")
     public Rule transition(@PathVariable Long id, @RequestParam String action,
                            @RequestBody(required = false) Map<String, String> body) {
+        if ("draft".equals(action)) {
+            return reviews.withdrawToDraft(id);
+        }
         return service.transition(id, action,
                 body == null ? null : body.get("decisionPoint"),
                 body == null ? null : body.get("decisionRole"));

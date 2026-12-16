@@ -237,7 +237,25 @@ public class RuleService {
         if (status != null && !status.isBlank()) {
             q.eq(Rule::getStatus, status);
         }
-        return mapper.selectList(q);
+        List<Rule> list = mapper.selectList(q);
+        attachSources(list);
+        return list;
+    }
+
+    /** 列表接口批量装配出处，避免前端逐条查询；无出处的规则保留空列表。 */
+    private void attachSources(List<Rule> list) {
+        if (list.isEmpty()) return;
+        List<Long> ids = list.stream().map(Rule::getId).toList();
+        List<RuleSource> all = sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+                .in(RuleSource::getRuleId, ids)
+                .orderByAsc(RuleSource::getId));
+        Map<Long, List<RuleSource>> byRule = new LinkedHashMap<>();
+        for (RuleSource source : all) {
+            byRule.computeIfAbsent(source.getRuleId(), key -> new ArrayList<>()).add(source);
+        }
+        for (Rule rule : list) {
+            rule.setSources(byRule.getOrDefault(rule.getId(), List.of()));
+        }
     }
 
     public Rule get(Long id) {
