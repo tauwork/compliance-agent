@@ -64,6 +64,16 @@ class MergeLeaseFormPlatformTest {
         assertFalse(fact.containsKey("platform_type"));
     }
 
+    @Test
+    void tradeMethodAndLeaseMethodAreWrittenIndependently() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"onExchange\":\"否\",\"leaseTradeMethod\":\"DIRECT_AGREEMENT\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals("NON_PUBLIC", fact.get("lease_method"));
+        assertEquals("DIRECT_AGREEMENT", fact.get("lease_trade_method"));
+    }
+
     private Map<String, Object> fact(String onExchange) {
         BizDocument doc = new BizDocument();
         doc.setFormJson("{\"onExchange\":\"" + onExchange + "\"}");

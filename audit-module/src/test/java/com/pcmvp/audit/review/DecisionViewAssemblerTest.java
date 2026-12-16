@@ -248,7 +248,7 @@ class DecisionViewAssemblerTest {
         assertEquals("3000", evidence.get(0).get("expected"));
         assertEquals("4500", evidence.get(0).get("actual"));
         assertEquals(Boolean.TRUE, evidence.get(0).get("pass"));
-        assertEquals("招租方式", evidence.get(1).get("label"));
+        assertEquals("是否公开招租", evidence.get(1).get("label"));
         assertEquals("NON_PUBLIC（非公开）", evidence.get(1).get("expected"));
         assertEquals("NON_PUBLIC（非公开）", evidence.get(1).get("actual"));
         // 未命中行不带 evidence

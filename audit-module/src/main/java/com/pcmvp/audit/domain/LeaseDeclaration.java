@@ -34,6 +34,8 @@ public class LeaseDeclaration {
 
     // ---- 合规要件（v2） ----
     private String leaseMethod;          // PUBLIC / NON_PUBLIC
+    /** 交易方式：OPEN_BIDDING/AUCTION/COMPETITIVE_NEGOTIATION/SINGLE_SOURCE_NEGOTIATION/DIRECT_AGREEMENT/OTHER；与 leaseMethod 独立 */
+    private String leaseTradeMethod;
     private String nonpublicReason;      // R1..R6 / UNSPECIFIED
     private String nonpublicSupport;     // COMPLETE / MISSING
     private String entityType;           // GENERAL / UNHOOKED / INST_ENTERPRISE

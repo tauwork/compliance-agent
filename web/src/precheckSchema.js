@@ -59,7 +59,14 @@ export const PRECHECK_SCHEMAS = {
     {
       title: '合规要件（非公开 / 审批 / 价格）',
       fields: [
-        { key: 'leaseMethod', label: '招租方式', options: { PUBLIC: '公开招租', NON_PUBLIC: '非公开招租' } },
+        { key: 'leaseMethod', label: '是否公开招租', options: { PUBLIC: '公开招租', NON_PUBLIC: '非公开招租' } },
+        {
+          key: 'leaseTradeMethod', label: '交易方式',
+          options: {
+            OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
+            SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
+          }
+        },
         {
           key: 'nonpublicReason', label: '非公开理由',
           options: {

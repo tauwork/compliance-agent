@@ -1,4 +1,9 @@
 # =============================================================================
+# 租赁交易方式维度定案（2026-12-16）：lease_method 承载「是否公开招租」（A 维度），
+# lease_trade_method 承载「交易方式（承租人选择方式）」（B 维度，细则第四条六值枚举）；
+# 二者独立、不互相推导。合格意向承租人数 × 交易方式等耦合规则尚未定案，
+# 禁止在规则中做跨维度推导或互斥约束。
+#
 # 字段字典唯一数据源：字段指南渲染、场景白名单、取值域校验全部由本文件派生。
 # 禁止在 Java 里维护字段/取值副本——历史教训（阶段1修正，提交 64bd7f5）：
 #   - 指南承诺 entity_type=INST_PUBLIC 而校验拒绝，重拆草稿流失进 needs；
@@ -33,9 +38,13 @@ domains:
   lease:
     fields:
       - name: lease_method
-        guide: "字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」"
+        guide: "字符串，是否公开招租（招租路径），只能取「PUBLIC」（公开招租）或「NON_PUBLIC」（非公开招租）；只表达是否公开招租，不表达公开招标/竞价/竞争性谈判等具体交易方式（具体方式由 lease_trade_method 承载）"
         values: [PUBLIC, NON_PUBLIC]
         rejectLabel: 招租方式
+      - name: lease_trade_method
+        guide: "字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导"
+        values: [OPEN_BIDDING, AUCTION, COMPETITIVE_NEGOTIATION, SINGLE_SOURCE_NEGOTIATION, DIRECT_AGREEMENT, OTHER]
+        rejectLabel: 交易方式
       - name: nonpublic_reason
         guide: "字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED"
         values: [R1, R2, R3, R4, R5, R6, UNSPECIFIED]

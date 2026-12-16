@@ -225,8 +225,20 @@
                 <el-divider content-position="left">合规要件（非公开 / 审批 / 价格）</el-divider>
                 <el-row :gutter="12">
                   <el-col :span="12">
-                    <el-form-item label="招租方式">
+                    <el-form-item label="是否公开招租">
                       <el-select v-model="leaseForm.leaseMethod"><el-option label="公开招租" value="PUBLIC"/><el-option label="非公开招租" value="NON_PUBLIC"/></el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="交易方式">
+                      <el-select v-model="leaseForm.leaseTradeMethod" clearable>
+                        <el-option label="公开招标" value="OPEN_BIDDING" />
+                        <el-option label="竞价" value="AUCTION" />
+                        <el-option label="竞争性谈判" value="COMPETITIVE_NEGOTIATION" />
+                        <el-option label="单一来源谈判" value="SINGLE_SOURCE_NEGOTIATION" />
+                        <el-option label="直接协议" value="DIRECT_AGREEMENT" />
+                        <el-option label="其他法定方式" value="OTHER" />
+                      </el-select>
                     </el-form-item>
                   </el-col>
                   <el-col :span="12">
@@ -546,7 +558,7 @@ const leaseForm = ref({
   leaseSegment: '',
   assetName: '南山某临街商铺（演示）', assetType: '商铺',
   leaseTermMonths: 84, monthlyRent: 2.8,
-  leaseMethod: 'NON_PUBLIC', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
+  leaseMethod: 'NON_PUBLIC', leaseTradeMethod: '', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
   entityType: 'GENERAL', appraisedRent: 4.2, depositAmount: 5, rentArrears: 0,
   extensionMonths: 0, rentAdjustClause: true, subleaseClause: true,
   supervisorApprovalNo: 'P-2026-001', fiscalFilingNo: 'F-2026-001',

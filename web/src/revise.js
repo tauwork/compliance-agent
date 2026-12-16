@@ -13,7 +13,7 @@ export const FIELDS = {
   lease: [
     ['assetName', '租赁资产名称'], ['assetType', '资产类型'],
     ['leaseTermMonths', '租期（月）'], ['monthlyRent', '租金（万元/月）'],
-    ['leaseMethod', '招租方式'], ['nonpublicReason', '非公开理由'], ['nonpublicSupport', '非公开材料'],
+    ['leaseMethod', '招租方式'], ['leaseTradeMethod', '交易方式'], ['nonpublicReason', '非公开理由'], ['nonpublicSupport', '非公开材料'],
     ['entityType', '单位类型'], ['appraisedRent', '评估租金（万元/月）'], ['depositAmount', '押金（万元）'],
     ['rentArrears', '欠租（万元）'], ['extensionMonths', '延续执行（月）'], ['rentAdjustClause', '约定年度调租'],
     ['subleaseClause', '约定不得转租'], ['supervisorApprovalNo', '主管部门批复'], ['fiscalFilingNo', '财政备案号'],
@@ -116,6 +116,10 @@ export function showValue(key, value) {
   if (key === 'rentAdjustClause' || key === 'subleaseClause' || key === 'qualificationConditions'
     || key === 'propertyCoowned' || key === 'nonpublicTenantProof' || key === 'nonpublicIntentAgreement') return value ? '是' : '否'
   if (key === 'leaseMethod') return { PUBLIC: '公开招租', NON_PUBLIC: '非公开招租' }[value] || value
+  if (key === 'leaseTradeMethod') return {
+    OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
+    SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
+  }[value] || value
   if (key === 'nonpublicReason') return {
     R1: 'R1 公益/国计民生', R2: 'R2 同层级单位', R3: 'R3 下属单位',
     R4: 'R4 六个月以内', R5: 'R5 涉密/侦查', R6: 'R6 政府同意', UNSPECIFIED: '未说明'

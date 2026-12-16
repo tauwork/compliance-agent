@@ -53,7 +53,8 @@ class FieldGuideSnapshotTest {
 
     private static final String LEASE_BASELINE = """
             - declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）
-            - lease_method：字符串，招租方式，只能取「PUBLIC」或「NON_PUBLIC」
+            - lease_method：字符串，是否公开招租（招租路径），只能取「PUBLIC」（公开招租）或「NON_PUBLIC」（非公开招租）；只表达是否公开招租，不表达公开招标/竞价/竞争性谈判等具体交易方式（具体方式由 lease_trade_method 承载）
+            - lease_trade_method：字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导
             - nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED
             - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
             - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）

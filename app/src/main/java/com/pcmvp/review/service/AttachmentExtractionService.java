@@ -184,8 +184,10 @@ public class AttachmentExtractionService {
         putText(facts, "fiscal_filing_no", textAfter(text, "财政备案号", "备案号"));
         putText(facts, "city_approval_no", textAfter(text, "市政府同意", "政府同意"));
         putText(facts, "appraisal_filing_no", textAfter(text, "评估备案号", "评估报告备案"));
-        if (text.contains("非公开")) facts.put("lease_method", "NON_PUBLIC");
-        else if (text.contains("公开招租") || text.contains("公开竞价")) facts.put("lease_method", "PUBLIC");
+        String leaseMethod = LeaseMethodTextParser.extractLeaseMethod(text);
+        if (leaseMethod != null) facts.put("lease_method", leaseMethod);
+        String tradeMethod = LeaseMethodTextParser.extractTradeMethod(text);
+        if (tradeMethod != null) facts.put("lease_trade_method", tradeMethod);
         if (text.contains("机关事务")) facts.put("internal_decision_done", "DONE");
         return new Result(facts, Map.of(), Map.of(), Map.of(), "RULE", null, List.of());
     }

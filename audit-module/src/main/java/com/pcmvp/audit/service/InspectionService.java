@@ -274,6 +274,7 @@ public class InspectionService {
         f.put("leaseTermMonths", d.getLeaseTermMonths());
         f.put("monthlyRent", num(d.getMonthlyRent()));
         f.put("leaseMethod", d.getLeaseMethod());
+        f.put("leaseTradeMethod", d.getLeaseTradeMethod());
         f.put("nonpublicReason", d.getNonpublicReason());
         f.put("nonpublicSupport", d.getNonpublicSupport());
         f.put("entityType", d.getEntityType());

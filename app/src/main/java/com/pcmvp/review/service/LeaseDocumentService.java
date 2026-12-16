@@ -130,11 +130,13 @@ public class LeaseDocumentService {
             String system = "你是租赁合同的表单抽取器。只输出一个 JSON 对象，不要 Markdown，不要解释。"
                     + "只填写合同原文能直接确认的值，确认不了的字符串留空、数字留 null、名单留空数组。禁止猜测。";
             String user = "从下面的合同抽取资产租赁单据字段，键名必须使用这些英文键："
-                    + "tradeType, applyDate, onExchange, partiesA, partiesB, partiesC, contractNo, signType, "
+                    + "tradeType, applyDate, onExchange, leaseTradeMethod, partiesA, partiesB, partiesC, contractNo, signType, "
                     + "propertyPick, propertyName, tenantAddress, leaseArea, ownership, guidePrice, rentType, "
                     + "splitUnitPrice, leaseStart, leaseEnd, rentIncrease, freePeriod, deposit, purpose, "
                     + "waterFee, electricFee, gasFee, propertyFee, otherFee, remark。"
-                    + "tradeType 固定为物业租赁。propertyPick 只能是选择绑定或手动输入。"
+                    + "tradeType 固定为物业租赁。leaseTradeMethod 只能取 OPEN_BIDDING、AUCTION、"
+                    + "COMPETITIVE_NEGOTIATION、SINGLE_SOURCE_NEGOTIATION、DIRECT_AGREEMENT、OTHER 或留空，"
+                    + "只填合同文本明确采用的一个交易方式。propertyPick 只能是选择绑定或手动输入。"
                     + "rentType 只能是正常租金或其他类租金。splitUnitPrice、rentIncrease 只能是是或否。"
                     + "freePeriod 只能是无、十五日、一个月、两个月、三个月、四个月、六个月、八个月、其它。"
                     + "日期用 YYYY-MM-DD。partiesA 每项含 partyType,name,creditCode,principal,phone。"
@@ -184,6 +186,8 @@ public class LeaseDocumentService {
             form.put("partiesC", List.of(row));
         }
         form.put("contractNo", labelValue(cleaned, "合同编号"));
+        String tradeMethod = LeaseMethodTextParser.extractTradeMethod(cleaned);
+        form.put("leaseTradeMethod", tradeMethod == null ? "" : tradeMethod);
         String located = first(cleaned, "位于\\s*([^，。\\n]{6,80})");
         form.put("propertyName", located.isBlank() ? labelValue(cleaned, "房屋坐落|物业名称|坐落") : located);
         String address = labelValue(cleaned, "证件地址|通讯地址|联系地址");
@@ -439,6 +443,7 @@ public class LeaseDocumentService {
         form.put("tradeType", "物业租赁");
         form.put("applyDate", "");
         form.put("onExchange", "");
+        form.put("leaseTradeMethod", "");
         form.put("partiesA", List.of());
         form.put("partiesB", List.of());
         form.put("partiesC", List.of());
@@ -473,6 +478,7 @@ public class LeaseDocumentService {
         FIELD_LABELS.put("tradeType", "交易类型");
         FIELD_LABELS.put("applyDate", "申请日期");
         FIELD_LABELS.put("onExchange", "是否上交易平台");
+        FIELD_LABELS.put("leaseTradeMethod", "交易方式");
         FIELD_LABELS.put("contractNo", "合同编号");
         FIELD_LABELS.put("signType", "签约类型");
         FIELD_LABELS.put("propertyName", "物业名称");
@@ -496,6 +502,7 @@ public class LeaseDocumentService {
         FIELD_RULES.put("tradeType", "判断是否属于资产租赁，交易类型与单据类型是否一致");
         FIELD_RULES.put("applyDate", "判断申请是否发生在签约之前，日期是否齐全");
         FIELD_RULES.put("onExchange", "判断应否进场交易；不进场的，判断是否属于未达规模等免进场情形");
+        FIELD_RULES.put("leaseTradeMethod", "判断实际采用的交易方式是否符合规定（与合格意向承租人数量及适用情形匹配）");
         FIELD_RULES.put("contractNo", "判断合同编号是否齐全，能否对应到这份合同");
         FIELD_RULES.put("signType", "判断新签或续签是否履行了对应的审批和决策");
         FIELD_RULES.put("propertyName", "判断出租标的是否具体，是否属于可以出租的资产");

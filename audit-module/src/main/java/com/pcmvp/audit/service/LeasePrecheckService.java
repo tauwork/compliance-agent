@@ -93,6 +93,7 @@ public class LeasePrecheckService {
     Map<String, Object> normalize(LeaseDeclaration d) {
         Map<String, Object> f = new HashMap<>();
         f.put("lease_method", d.getLeaseMethod() == null ? "" : d.getLeaseMethod());
+        f.put("lease_trade_method", nz(d.getLeaseTradeMethod()));
         f.put("nonpublic_reason", d.getNonpublicReason() == null ? "" : d.getNonpublicReason());
         f.put("nonpublic_support", d.getNonpublicSupport() == null ? "" : d.getNonpublicSupport());
         f.put("entity_type", d.getEntityType() == null ? "" : d.getEntityType());

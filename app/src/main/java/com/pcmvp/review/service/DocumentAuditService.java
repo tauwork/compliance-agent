@@ -57,6 +57,11 @@ public class DocumentAuditService {
     private final DecisionViewAssembler decisionView;
     private final ObjectMapper om = new ObjectMapper();
 
+    /** 交易方式六值枚举（与 lease_method 独立维度）。 */
+    private static final Set<String> LEASE_TRADE_METHODS = Set.of(
+            "OPEN_BIDDING", "AUCTION", "COMPETITIVE_NEGOTIATION",
+            "SINGLE_SOURCE_NEGOTIATION", "DIRECT_AGREEMENT", "OTHER");
+
     public DocumentAuditService(BizDocumentMapper documents, ReviewRecordMapper records,
                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
                                 DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
@@ -212,6 +217,10 @@ public class DocumentAuditService {
         String use = mapPropertyUse(purpose);
         if (use == null && purpose.contains("住")) use = "RESIDENTIAL";
         if (use != null) fact.put("property_use", use);
+        String tradeMethod = text(form.get("leaseTradeMethod"));
+        if (LEASE_TRADE_METHODS.contains(tradeMethod)) {
+            fact.put("lease_trade_method", tradeMethod);
+        }
         String sign = text(form.get("signType"));
         if (sign.contains("续")) fact.put("is_renewal", true);
         else if (sign.contains("新")) fact.put("is_renewal", false);
@@ -410,7 +419,8 @@ public class DocumentAuditService {
             case "guarantee_amount" -> numberAfter(text, "担保金额");
             case "lease_term_months" -> numberAfter(text, "租期");
             case "extension_months" -> numberAfter(text, "延续期限", "顺延期限");
-            case "lease_method" -> mapLeaseMethod(textAfter(text, "招租方式", "出租方式", "交易方式"));
+            case "lease_method" -> LeaseMethodTextParser.extractLeaseMethod(text);
+            case "lease_trade_method" -> LeaseMethodTextParser.extractTradeMethod(text);
             case "nonpublic_reason" -> mapReason(textAfter(text, "非公开理由", "非公开情形", "出租理由"));
             case "nonpublic_support" -> support(textAfter(text, "证明材料", "说明材料", "证明文件"));
             case "entity_type" -> mapEntityType(textAfter(text, "单位性质", "主体类型", "单位类型"));
@@ -556,13 +566,6 @@ public class DocumentAuditService {
         if (raw == null) return null;
         if (raw.equals("无") || raw.equals("未填") || raw.equals("—") || raw.equals("-")) return "";
         return raw;
-    }
-
-    private static String mapLeaseMethod(String raw) {
-        if (raw == null) return null;
-        if (raw.contains("非公开") || raw.contains("协议") || raw.contains("定向")) return "NON_PUBLIC";
-        if (raw.contains("公开") || raw.contains("竞价") || raw.contains("平台")) return "PUBLIC";
-        return null;
     }
 
     private static String mapReason(String raw) {

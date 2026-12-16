@@ -5,7 +5,7 @@ export const FIELD_LABEL = {
   deposit_amount: '押金', rent_arrears: '欠租', lease_term_months: '租期（月）',
   extension_months: '延续期限（月）', public_notice_days: '公示天数', bidder_count: '报名人数',
   original_base_rent: '原招租底价', price_cut_ratio: '单次降价幅度', cumulative_price_cut: '累计降价幅度',
-  days_to_expiry: '距到期天数', lease_method: '招租方式', nonpublic_reason: '非公开理由',
+  days_to_expiry: '距到期天数', lease_method: '是否公开招租', lease_trade_method: '交易方式', nonpublic_reason: '非公开理由',
   nonpublic_support: '非公开证明材料', nonpublic_lawfulness: '非公开合法性', entity_type: '单位类型',
   property_use: '物业用途', property_status: '物业状态', property_coowned: '是否共有',
   coowner_consent: '共有人同意', funding_source: '资金来源', rent_adjust_clause: '约定年度调租',
@@ -33,6 +33,8 @@ export const OP_LABEL = {
 
 export const VALUE_LABEL = {
   PUBLIC: '公开招租', NON_PUBLIC: '非公开招租',
+  OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
+  SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议',
   R1: 'R1 公益/国计民生', R2: 'R2 同层级单位', R3: 'R3 下属单位',
   R4: 'R4 六个月以内', R5: 'R5 涉密/侦查', R6: 'R6 政府同意', UNSPECIFIED: '未说明',
   COMPLETE: '齐全', MISSING: '缺失',
@@ -59,7 +61,11 @@ export const VALUE_LABEL = {
 const FIELD_VALUE_LABEL = {
   property_use: { OFFICE: '办公', COMMERCIAL: '商业', RESIDENTIAL: '住宅', OTHER: '其他' },
   property_status: { OFFICE: '党政机关办公用房', NORMAL: '正常', SEIZED: '已查封', DANGEROUS: '危险建筑', DISPUTE: '权属纠纷', COOWNER_REFUSED: '共有人未同意' },
-  platform_type: { SZ_PUBLIC: '深圳市公共资源交易平台', THIRD_PARTY: '第三方平台', NONE: '未通过平台' }
+  platform_type: { SZ_PUBLIC: '深圳市公共资源交易平台', THIRD_PARTY: '第三方平台', NONE: '未通过平台' },
+  lease_trade_method: {
+    OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
+    SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
+  }
 }
 
 function valueLabel(field, value) {
