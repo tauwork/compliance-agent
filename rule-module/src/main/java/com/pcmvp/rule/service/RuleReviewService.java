@@ -91,6 +91,8 @@ public class RuleReviewService {
             item.put("status", row.getStatus());
             item.put("resolution", row.getResolution());
             item.put("scopeLabel", row.getScopeLabel());
+            item.put("scenario", reviewScenario(row));
+            item.put("leaseSegment", reviewLeaseSegment(row));
             item.put("policyId", row.getPolicyId());
             item.put("itemId", row.getItemId());
             item.put("otherItemId", row.getOtherItemId());
@@ -291,6 +293,43 @@ public class RuleReviewService {
         }
         rule.touch();
         rules.updateById(rule);
+    }
+
+    private String reviewScenario(RuleReview row) {
+        if (row.getScenario() != null && !row.getScenario().isBlank()) {
+            return row.getScenario();
+        }
+        for (Long id : referencedRuleIds(row)) {
+            Rule rule = rules.selectById(id);
+            if (rule != null && rule.getScenario() != null && !rule.getScenario().isBlank()) {
+                return rule.getScenario();
+            }
+        }
+        return null;
+    }
+
+    private String reviewLeaseSegment(RuleReview row) {
+        for (Long id : referencedRuleIds(row)) {
+            Rule rule = rules.selectById(id);
+            if (rule != null && rule.getLeaseSegment() != null && !rule.getLeaseSegment().isBlank()) {
+                return rule.getLeaseSegment();
+            }
+        }
+        return null;
+    }
+
+    private List<Long> referencedRuleIds(RuleReview row) {
+        List<Long> ids = new ArrayList<>();
+        if (row.getPublishedRuleId() != null) {
+            ids.add(row.getPublishedRuleId());
+        }
+        if (row.getDraftRuleId() != null) {
+            ids.add(row.getDraftRuleId());
+        }
+        if (row.getOtherRuleId() != null) {
+            ids.add(row.getOtherRuleId());
+        }
+        return ids;
     }
 
     private Rule must(Long id) {

@@ -1,5 +1,11 @@
 <template>
-  <div class="wrap">
+  <div class="page">
+    <el-tabs v-if="tabReady && pendingReviews.length" v-model="activeTab" class="rule-tabs">
+      <el-tab-pane :label="`规则审核 ${pendingReviews.length}`" name="review" />
+      <el-tab-pane label="规则查询" name="query" />
+    </el-tabs>
+
+    <div v-if="tabReady" class="wrap">
     <aside class="libs">
       <div class="lib-actions">
         <el-button size="small" @click="catDlg = true">新建分类</el-button>
@@ -18,19 +24,20 @@
           <div v-if="isLeaseGroupStart(c, set)" class="grp-name">资产租赁</div>
           <div class="lib" :class="{ on: setId === set.id, child: set.groupCode === 'LEASE' }" @click="pick(c, set)">
             <span>{{ set.name }}</span>
-            <em>{{ set.ruleCount }}</em>
+            <em :title="activeTab === 'review' ? '待审核规则数' : '规则数'">{{ activeTab === 'review' ? reviewCountForSet(set) : set.ruleCount }}</em>
           </div>
         </template>
       </div>
     </aside>
 
     <div class="main">
-      <h2 class="pt">规则集</h2>
-      <p class="pdesc">{{ currentLabel }}。预审和巡检按每条规则自己的场景判定。需要人决定的差异在下面的待办里处理，通过后才进入预审。</p>
+      <template v-if="activeTab === 'review'">
+      <h2 class="pt">规则审核</h2>
+      <p class="pdesc">{{ currentLabel }}。仅显示当前规则集分组下的待审核规则，通过后才进入预审。</p>
 
-      <el-card v-if="pendingReviews.length" shadow="never" class="review-board">
+      <el-card shadow="never" class="review-board">
         <div class="bar">
-          <b>规则审核 {{ pendingReviews.length }}</b>
+          <b>待审核 {{ scopedReviews.length }}</b>
           <el-button v-if="reviewCount('new_rule')" size="small" type="primary" plain @click="approveNewRules">批量通过新规则</el-button>
           <el-radio-group v-model="reviewType" size="small">
             <el-radio-button value="all">全部</el-radio-button>
@@ -75,7 +82,15 @@
                        :type="action.type" @click="resolveReview(item, action)">{{ action.label }}</el-button>
           </div>
         </div>
+        <div v-if="!shownReviews.length" class="review-empty">
+          {{ scopedReviews.length ? '该类型下没有待审核规则' : '当前规则集下没有待审核规则' }}
+        </div>
       </el-card>
+      </template>
+
+      <template v-else>
+      <h2 class="pt">规则集</h2>
+      <p class="pdesc">{{ currentLabel }}。预审和巡检按每条规则自己的场景判定。</p>
 
       <el-row :gutter="12">
         <el-col :span="6" v-for="c in cards" :key="c.label">
@@ -164,6 +179,8 @@
           </el-table-column>
         </el-table>
       </el-card>
+      </template>
+    </div>
     </div>
 
     <el-dialog v-model="open" :title="active ? `${active.code} ${active.name}` : '规则'" width="640px">
@@ -397,6 +414,8 @@ import { scenarioName } from '../revise'
 
 const tree = ref([])
 const rules = ref([])
+const activeTab = ref('query')
+const tabReady = ref(false)
 const setId = ref(null)
 const categoryName = ref('')
 const setName = ref('')
@@ -504,11 +523,49 @@ function opText(op) {
 }
 const pendingReviews = ref([])
 const reviewType = ref('all')
+const selectedSet = computed(() => {
+  for (const category of tree.value) {
+    const set = (category.sets || []).find(item => item.id === setId.value)
+    if (set) return set
+  }
+  return null
+})
+const rulesById = computed(() => new Map(rules.value.map(rule => [rule.id, rule])))
+function reviewMeta(item) {
+  let scenario = item.scenario
+  let leaseSegment = item.leaseSegment
+  const ids = [item.publishedRuleId, item.draftRuleId, item.otherRuleId, item.left?.id, item.right?.id]
+  for (const id of ids) {
+    if (id == null) continue
+    const rule = rulesById.value.get(id)
+    if (!rule) continue
+    if (!scenario && rule.scenario) scenario = rule.scenario
+    if (!leaseSegment && rule.leaseSegment) leaseSegment = rule.leaseSegment
+  }
+  return { scenario, leaseSegment }
+}
+function reviewMatchesSet(item, set) {
+  if (!set) return false
+  const meta = reviewMeta(item)
+  const group = set.groupCode
+    || ({ asset: 'ASSET', guarantee: 'GUARANTEE', lease: 'LEASE' }[set.scenario] || 'OTHER')
+  if (group === 'LEASE') {
+    if (meta.scenario !== 'lease') return false
+    return !set.leaseSegment || !meta.leaseSegment || meta.leaseSegment === set.leaseSegment
+  }
+  if (group === 'ASSET') return meta.scenario === 'asset'
+  if (group === 'GUARANTEE') return meta.scenario === 'guarantee'
+  return !meta.scenario || meta.scenario === 'other'
+}
+function reviewCountForSet(set) {
+  return pendingReviews.value.filter(item => reviewMatchesSet(item, set)).length
+}
+const scopedReviews = computed(() => pendingReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
 const shownReviews = computed(() => reviewType.value === 'all'
-  ? pendingReviews.value
-  : pendingReviews.value.filter(item => item.decisionType === reviewType.value))
+  ? scopedReviews.value
+  : scopedReviews.value.filter(item => item.decisionType === reviewType.value))
 function reviewCount(type) {
-  return pendingReviews.value.filter(item => item.decisionType === type).length
+  return scopedReviews.value.filter(item => item.decisionType === type).length
 }
 function reviewTitle(type) {
   return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
@@ -689,6 +746,9 @@ function explainDsl(dsl) {
 }
 async function loadReviews() {
   pendingReviews.value = await getRuleReviews(null, 'pending')
+  if (tabReady.value && !pendingReviews.value.length && activeTab.value === 'review') {
+    activeTab.value = 'query'
+  }
 }
 async function resolveReview(item, action) {
   if (PUBLISH_RESOLUTIONS.includes(action.resolution)) {
@@ -700,7 +760,7 @@ async function resolveReview(item, action) {
   await Promise.all([loadReviews(), load()])
 }
 async function approveNewRules() {
-  const rows = pendingReviews.value.filter(item => item.decisionType === 'new_rule')
+  const rows = scopedReviews.value.filter(item => item.decisionType === 'new_rule')
   if (!rows.length) return
   openPointDlg(rows, 'approve', 'review')
 }
@@ -753,10 +813,17 @@ async function load() {
   const current = flat.find(x => x.set.id === setId.value)
   if (current) pick(current.c, current.set)
   else {
+    const pendingSet = pendingReviews.value.length
+      ? flat.find(x => pendingReviews.value.some(item => reviewMatchesSet(item, x.set)))
+      : null
     const lease = flat.find(x => x.set.scenario === 'lease' && Number(x.set.ruleCount) > 0)
     const fullest = [...flat].sort((a, b) => Number(b.set.ruleCount) - Number(a.set.ruleCount))[0]
-    const preferred = lease || (fullest && Number(fullest.set.ruleCount) > 0 ? fullest : flat[0])
+    const preferred = pendingSet || lease || (fullest && Number(fullest.set.ruleCount) > 0 ? fullest : flat[0])
     if (preferred) pick(preferred.c, preferred.set)
+  }
+  if (!tabReady.value) {
+    activeTab.value = pendingReviews.value.length ? 'review' : 'query'
+    tabReady.value = true
   }
 }
 function pick(category, set) {
@@ -1073,6 +1140,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.rule-tabs { margin-bottom: 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
+.rule-tabs :deep(.el-tabs__header) { margin: 0; }
 .wrap { display: flex; gap: 14px; align-items: flex-start; }
 .libs { width: 220px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .lib-actions { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -1089,6 +1158,7 @@ onMounted(() => {
 .lib.on { background: #eaf2fc; color: #1e4e8c; font-weight: 700; }
 .lib em { font-style: normal; color: #8b99ad; }
 .review-board { margin: 14px 0; }
+.review-empty { padding: 30px 0; text-align: center; color: #8b99ad; font-size: 13px; }
 .review-card { border-top: 1px solid #eef1f6; padding: 12px 0; }
 .review-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .review-text { color: #3d4d63; line-height: 1.6; margin: 6px 0; }
