@@ -244,11 +244,7 @@
         <RuleSourceList :sources="sources" title="出处" />
         <el-form label-width="90px">
           <el-form-item label="所属规则集">
-            <el-select :model-value="active.setId" style="width: 100%" @change="move">
-              <el-option-group v-for="c in tree" :key="c.id" :label="c.name">
-                <el-option v-for="set in c.sets" :key="set.id" :label="set.name" :value="set.id" />
-              </el-option-group>
-            </el-select>
+            <span>{{ ruleSetName(active.setId) }}</span>
           </el-form-item>
         </el-form>
         <div v-for="(c, i) in conditions" :key="i" class="cond">
@@ -580,7 +576,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { applyRuleMerge, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 import { explainCondition, explainDsl } from '../ruleDsl'
 import RuleSourceList from '../components/RuleSourceList.vue'
@@ -1711,17 +1707,12 @@ async function transit(row, action) {
     ElMessage.error(e.response?.data?.message || '操作失败')
   }
 }
-async function move(nextId) {
-  if (!active.value || nextId === active.value.setId) return
-  try {
-    const saved = await assignRuleSet(active.value.id, nextId)
-    active.value = saved
-    ElMessage.success('已调整所属规则集')
-    await load()
-    active.value = rules.value.find(r => r.id === saved.id) || saved
-  } catch (e) {
-    ElMessage.error(e.response?.data?.message || '调整失败')
+function ruleSetName(id) {
+  for (const c of tree.value) {
+    const set = (c.sets || []).find(s => s.id === id)
+    if (set) return set.name
   }
+  return '-'
 }
 async function addCategory() {
   if (!catName.value.trim()) return
