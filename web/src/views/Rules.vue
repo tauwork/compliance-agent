@@ -33,12 +33,16 @@
     <div class="main">
       <template v-if="activeTab === 'review'">
       <h2 class="pt">规则审核</h2>
-      <p class="pdesc">{{ currentLabel }}。仅显示当前规则集分组下的待审核规则，通过后才进入预审。</p>
+      <p class="pdesc">{{ currentLabel }}。仅显示当前规则集分组下的审核事项；同组草稿或与已发布同义务的新规则可直接合并。</p>
 
-      <el-card shadow="never" class="review-board">
+      <el-row :gutter="12">
+        <el-col :span="6" v-for="c in reviewKpis" :key="c.label">
+          <el-card shadow="never" class="kpi"><div class="k">{{ c.label }}</div><div class="v">{{ c.value }}</div></el-card>
+        </el-col>
+      </el-row>
+
+      <el-card shadow="never" style="margin-top: 14px">
         <div class="bar">
-          <b>待审核 {{ scopedReviews.length }}</b>
-          <el-button v-if="reviewCount('new_rule')" size="small" type="primary" plain @click="approveNewRules">批量通过新规则</el-button>
           <el-radio-group v-model="reviewType" size="small">
             <el-radio-button value="all">全部</el-radio-button>
             <el-radio-button value="conflict">冲突 {{ reviewCount('conflict') }}</el-radio-button>
@@ -47,44 +51,95 @@
             <el-radio-button value="add_basis">补充依据 {{ reviewCount('add_basis') }}</el-radio-button>
             <el-radio-button value="coverage">覆盖范围 {{ reviewCount('coverage') }}</el-radio-button>
           </el-radio-group>
+          <el-radio-group v-model="reviewStatus" size="small" @change="loadResolved">
+            <el-radio-button value="pending">待审核</el-radio-button>
+            <el-radio-button value="resolved">已处理</el-radio-button>
+          </el-radio-group>
+          <el-button v-if="reviewStatus === 'pending' && reviewCount('new_rule')" size="small" type="primary" plain
+                     @click="approveNewRules">批量通过新规则</el-button>
         </div>
-        <div v-for="item in shownReviews" :key="item.id" class="review-card">
-          <div class="review-top">
-            <b>{{ reviewTitle(item.decisionType) }}</b>
-            <span class="hint">{{ item.scopeLabel || '未限定适用范围' }} · {{ item.clauseNo || '条款' }}</span>
-          </div>
-          <div class="hint">{{ reviewDetail(item) }}</div>
-          <div v-if="item.itemText" class="review-text">{{ item.itemText }}</div>
-          <div class="review-cols">
-            <div>
-              <div class="hint">{{ item.decisionType === 'add_basis' ? '已有规则' : '现行' }}</div>
-              <div v-if="item.left">{{ item.left.name }}（{{ item.left.severity }}）</div>
-              <div v-if="item.left">{{ explainDsl(item.left.dsl) }}</div>
-              <div v-else class="hint">还没有已发布规则</div>
-            </div>
-            <div>
-              <div class="hint">{{ item.decisionType === 'add_basis' ? '新出处条款' : '这次拆出' }}</div>
-              <template v-if="item.decisionType === 'add_basis'">
-                <div v-if="item.proposedName">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
-                <div v-else class="hint">{{ item.clauseNo || '条款' }}</div>
-                <div v-if="item.proposedDsl">{{ explainDsl(item.proposedDsl) }}</div>
-                <div v-else class="hint">{{ item.itemText || '该条款项' }}</div>
+        <div class="filters">
+          <el-input v-model="reviewKeyword" placeholder="规则名 / 条款号" clearable style="width: 200px" />
+          <el-select v-model="reviewScenario" style="width: 140px">
+            <el-option label="全部场景" value="all" />
+            <el-option label="资产租赁" value="lease" />
+            <el-option label="资产处置" value="asset" />
+            <el-option label="对外担保" value="guarantee" />
+          </el-select>
+          <el-checkbox v-model="reviewOnlyMergeable">只看可合并</el-checkbox>
+          <span class="hint">共 {{ shownReviews.length }} / {{ tableBase.length }} 条</span>
+        </div>
+        <el-table :data="shownReviews" stripe style="margin-top: 12px" @row-click="openReviewDetail"
+                  empty-text="当前规则集下没有符合条件的审核事项">
+          <el-table-column label="类型" width="100">
+            <template #default="{ row }">
+              <el-tag :type="reviewTypeTag(row.decisionType)" size="small">{{ reviewTitle(row.decisionType) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="待审规则" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div>{{ reviewRuleName(row) }}</div>
+              <div class="hint">{{ reviewSubline(row) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="场景" width="100">
+            <template #default="{ row }">{{ scenarioName(reviewMeta(row).scenario) || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="级别" width="70">
+            <template #default="{ row }">
+              <el-tag v-if="reviewSeverity(row)" :type="reviewSeverity(row) === '红' ? 'danger' : 'warning'" size="small">
+                {{ reviewSeverity(row) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="本次拆出" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">{{ reviewDslText(row) || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="对照现行" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              <template v-if="row.left">{{ row.left.code }} {{ row.left.name }}（{{ row.left.severity }}）</template>
+              <span v-else class="hint">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="合并判断" width="130">
+            <template #default="{ row }">
+              <el-tag v-if="mergeTagText(row) !== '—'" :type="mergeTagType(row)" size="small">
+                {{ mergeTagText(row) }}
+              </el-tag>
+              <span v-else class="hint">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="依据" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.clauseNo || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="230">
+            <template #default="{ row }">
+              <template v-if="row.status === 'pending'">
+                <template v-if="row.decisionType === 'new_rule'">
+                  <el-button link type="primary" @click.stop="runPrimaryReview(row)">{{ reviewPrimaryLabel(row) }}</el-button>
+                  <el-dropdown trigger="click" @command="cmd => handleReviewMore(cmd, row)" @click.stop>
+                    <el-button link type="primary" @click.stop>更多</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item v-if="row.merge?.relation === 'STRICTER' && row.merge?.candidate"
+                                          command="replace_published">替换现行</el-dropdown-item>
+                        <el-dropdown-item v-if="primaryKind(row) !== 'approve'" command="approve">通过（不合并）</el-dropdown-item>
+                        <el-dropdown-item command="reject" divided>驳回</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </template>
+                <template v-else>
+                  <el-button v-for="action in reviewActions(row.decisionType)" :key="action.resolution" link size="small"
+                             :type="action.type === 'primary' ? 'primary' : ''"
+                             @click.stop="resolveReview(row, action)">{{ action.label }}</el-button>
+                </template>
+                <el-button link @click.stop="openReviewDetail(row)">详情</el-button>
               </template>
-              <template v-else>
-                <div v-if="item.decisionType === 'update'">{{ item.proposedName }}（{{ item.proposedSeverity }}）</div>
-                <div v-else-if="item.right">{{ item.right.name }}（{{ item.right.severity }}）</div>
-                <div>{{ item.decisionType === 'update' ? explainDsl(item.proposedDsl) : explainDsl(item.right && item.right.dsl) }}</div>
-              </template>
-            </div>
-          </div>
-          <div class="ops">
-            <el-button v-for="action in reviewActions(item.decisionType)" :key="action.resolution" size="small"
-                       :type="action.type" @click="resolveReview(item, action)">{{ action.label }}</el-button>
-          </div>
-        </div>
-        <div v-if="!shownReviews.length" class="review-empty">
-          {{ scopedReviews.length ? '该类型下没有待审核规则' : '当前规则集下没有待审核规则' }}
-        </div>
+              <span v-else class="hint">{{ resolutionText(row.resolution) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
       </el-card>
       </template>
 
@@ -110,6 +165,7 @@
             <el-option label="草稿" value="draft" />
             <el-option label="已发布" value="published" />
             <el-option label="已驳回" value="rejected" />
+            <el-option label="已合并" value="merged" />
           </el-select>
         </div>
         <div class="filters">
@@ -135,13 +191,20 @@
             <el-option label="已启用" value="on" />
             <el-option label="已停用" value="off" />
           </el-select>
+          <el-checkbox v-model="showMerged">显示已合并</el-checkbox>
           <el-button @click="resetFilters">重置</el-button>
           <el-button type="warning" plain @click="openMerge">合并预览</el-button>
-          <span class="hint">共 {{ shown.length }} / {{ inSet.length }} 条</span>
+          <span class="hint">共 {{ shown.length }} / {{ visibleInSet.length }} 条</span>
         </div>
         <el-table :data="shown" stripe style="margin-top: 12px" @row-click="openRow" empty-text="这个规则集下没有符合条件的规则">
           <el-table-column prop="code" label="编号" width="120" />
-          <el-table-column prop="name" label="规则" min-width="180" show-overflow-tooltip />
+          <el-table-column label="规则" min-width="180">
+            <template #default="{ row }">
+              <div :title="row.name">{{ row.name }}</div>
+              <div v-if="mergedChildCodes(row).length" class="merge-hint">已合并 {{ mergedChildCodes(row).join('、') }}</div>
+              <div v-else-if="mergedTargetCode(row)" class="merge-hint">已并入 {{ mergedTargetCode(row) }}</div>
+            </template>
+          </el-table-column>
           <el-table-column label="场景" width="110">
             <template #default="{ row }">{{ scenarioName(row.scenario) }}</template>
           </el-table-column>
@@ -157,12 +220,6 @@
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">{{ statusText(row.status) }}</template>
-          </el-table-column>
-          <el-table-column label="合并" width="120">
-            <template #default="{ row }">
-              <el-tag v-if="row.mergedInto" type="info" size="small">已并入 #{{ row.mergedInto }}</el-tag>
-              <el-tag v-else-if="row.mergeKey" type="success" size="small">同一义务</el-tag>
-            </template>
           </el-table-column>
           <el-table-column prop="clauseRef" label="依据" min-width="180" show-overflow-tooltip />
           <el-table-column label="启用" width="80">
@@ -403,13 +460,94 @@
         <el-button type="primary" @click="confirmPoints">确认发布</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="reviewDlg.visible" :title="reviewDlg.item ? `${reviewTitle(reviewDlg.item.decisionType)} · ${reviewRuleName(reviewDlg.item)}` : '审核详情'" width="820px">
+      <template v-if="reviewDlg.item">
+        <div class="meta">
+          {{ reviewDlg.item.scopeLabel || '未限定适用范围' }} · {{ reviewDlg.item.clauseNo || '条款' }} · {{ scenarioName(reviewMeta(reviewDlg.item).scenario) }}
+          <template v-if="reviewDlg.item.status !== 'pending'"> · {{ resolutionText(reviewDlg.item.resolution) }}</template>
+        </div>
+        <div class="hint">{{ reviewDetail(reviewDlg.item) }}</div>
+        <div v-if="reviewDlg.item.itemText" class="review-text">{{ reviewDlg.item.itemText }}</div>
+        <div class="review-cols">
+          <div>
+            <div class="hint">{{ reviewDlg.item.decisionType === 'add_basis' ? '已有规则' : '现行' }}</div>
+            <div v-if="reviewDlg.item.left">{{ reviewDlg.item.left.code }} {{ reviewDlg.item.left.name }}（{{ reviewDlg.item.left.severity }}）</div>
+            <div v-if="reviewDlg.item.left">{{ explainDsl(reviewDlg.item.left.dsl) }}</div>
+            <div v-else class="hint">还没有已发布规则</div>
+          </div>
+          <div>
+            <div class="hint">{{ reviewDlg.item.decisionType === 'add_basis' ? '新出处条款' : '这次拆出' }}</div>
+            <template v-if="reviewDlg.item.decisionType === 'add_basis'">
+              <div v-if="reviewDlg.item.proposedName">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
+              <div v-else class="hint">{{ reviewDlg.item.clauseNo || '条款' }}</div>
+              <div v-if="reviewDlg.item.proposedDsl">{{ explainDsl(reviewDlg.item.proposedDsl) }}</div>
+              <div v-else class="hint">{{ reviewDlg.item.itemText || '该条款项' }}</div>
+            </template>
+            <template v-else>
+              <div v-if="reviewDlg.item.decisionType === 'update'">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
+              <div v-else-if="reviewDlg.item.right">{{ reviewDlg.item.right.name }}（{{ reviewDlg.item.right.severity }}）</div>
+              <div>{{ explainDsl(reviewDlg.item.decisionType === 'update' ? reviewDlg.item.proposedDsl : (reviewDlg.item.right && reviewDlg.item.right.dsl)) }}</div>
+            </template>
+          </div>
+        </div>
+        <div v-if="reviewDlg.item.merge?.mergeable" class="meta" style="margin-top: 10px">
+          <b>合并判断：</b>{{ mergeTagText(reviewDlg.item) }}
+          <template v-if="reviewDlg.item.merge?.candidate && reviewDlg.item.merge.relation !== 'DRAFT_GROUP'">
+            · 候选已发布规则 {{ reviewDlg.item.merge.candidate.code }} {{ reviewDlg.item.merge.candidate.name }}（{{ reviewDlg.item.merge.candidate.severity }}）
+          </template>
+        </div>
+      </template>
+      <template #footer>
+        <template v-if="reviewDlg.item && reviewDlg.item.status === 'pending'">
+          <template v-if="reviewDlg.item.decisionType === 'new_rule'">
+            <el-button v-if="reviewDlg.item.merge?.relation === 'STRICTER' && reviewDlg.item.merge?.candidate"
+                       @click="handleReviewMore('replace_published', reviewDlg.item)">替换现行</el-button>
+            <el-button v-if="primaryKind(reviewDlg.item) !== 'approve'"
+                       @click="handleReviewMore('approve', reviewDlg.item)">通过（不合并）</el-button>
+            <el-button @click="resolveReview(reviewDlg.item, { resolution: 'reject' })">驳回</el-button>
+            <el-button type="primary" @click="runPrimaryReview(reviewDlg.item)">{{ reviewPrimaryLabel(reviewDlg.item) }}</el-button>
+          </template>
+          <template v-else>
+            <el-button v-for="action in reviewActions(reviewDlg.item.decisionType)" :key="action.resolution"
+                       :type="action.type" @click="resolveReview(reviewDlg.item, action)">{{ action.label }}</el-button>
+            <el-button @click="reviewDlg.visible = false">关闭</el-button>
+          </template>
+        </template>
+        <el-button v-else @click="reviewDlg.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="reviewMergeDlg.visible" title="合并草稿规则" width="760px">
+      <template v-if="reviewMergeDlg.item">
+        <p class="hint" style="margin: 0 0 10px">
+          这些草稿属于同一义务。选择保留哪一条，其余作为纳入依据并入；只有保留项会进入发布审核。
+        </p>
+        <el-radio-group v-model="reviewMergeDlg.keeperRuleId" class="merge-group-list">
+          <div v-for="id in reviewMergeDlg.groupRuleIds" :key="id" class="merge-group-row">
+            <el-radio :value="id">
+              <b>{{ ruleLabel(rulesById.get(id)) }}</b>
+              <span v-if="id === reviewMergeDlg.defaultKeeperId" class="hint">（建议保留，最严）</span>
+            </el-radio>
+            <span class="hint">{{ ruleDslSummary(rulesById.get(id)) }}</span>
+          </div>
+        </el-radio-group>
+        <div class="hint" style="margin-top: 10px">
+          确认后将并入 {{ Math.max(0, (reviewMergeDlg.groupRuleIds || []).length - 1) }} 条草稿。
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="reviewMergeDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="reviewMergeDlg.busy" @click="confirmMergeGroup">确认合并</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 
 const tree = ref([])
@@ -421,6 +559,7 @@ const categoryName = ref('')
 const setName = ref('')
 const source = ref('all')
 const status = ref('all')
+const showMerged = ref(false)
 const keyword = ref('')
 const severity = ref('all')
 const scenario = ref('all')
@@ -461,9 +600,14 @@ const merging = ref(false)
 
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${setName.value || '规则集'}`)
 const inSet = computed(() => rules.value.filter(r => r.setId === setId.value))
+function isMergedAway(row) {
+  return row && (row.status === 'merged' || row.mergedInto != null || row.effective === false)
+}
+// 正式清单口径：被并入其他规则的条目默认不出现，可勾选「显示已合并」回看
+const visibleInSet = computed(() => inSet.value.filter(r => showMerged.value || !isMergedAway(r)))
 const clauseOptions = computed(() => {
   const counts = new Map()
-  for (const r of inSet.value) {
+  for (const r of visibleInSet.value) {
     const key = r.clauseRef || '未填依据'
     counts.set(key, (counts.get(key) || 0) + 1)
   }
@@ -472,12 +616,12 @@ const clauseOptions = computed(() => {
     .map(([value, count]) => ({ value, count }))
 })
 const cards = computed(() => [
-  { label: '规则', value: inSet.value.length },
-  { label: '已发布', value: inSet.value.filter(r => r.status === 'published' && r.enabled).length },
-  { label: 'AI草稿', value: inSet.value.filter(r => isAi(r) && r.status === 'draft').length },
-  { label: '已停用', value: inSet.value.filter(r => !r.enabled).length }
+  { label: '规则', value: visibleInSet.value.length },
+  { label: '已发布', value: visibleInSet.value.filter(r => r.status === 'published' && r.enabled && !isMergedAway(r)).length },
+  { label: 'AI草稿', value: visibleInSet.value.filter(r => isAi(r) && r.status === 'draft').length },
+  { label: '已停用', value: visibleInSet.value.filter(r => !r.enabled).length }
 ])
-const shown = computed(() => inSet.value.filter(r => {
+const shown = computed(() => visibleInSet.value.filter(r => {
   if (source.value === 'ai' && !isAi(r)) return false
   if (source.value === 'builtin' && isAi(r)) return false
   if (status.value !== 'all' && r.status !== status.value) return false
@@ -501,6 +645,7 @@ function resetFilters() {
   clauseRef.value = 'all'
   source.value = 'all'
   status.value = 'all'
+  showMerged.value = false
 }
 const conditions = computed(() => {
   if (!active.value?.dsl) return []
@@ -516,13 +661,20 @@ function isAi(row) {
   return String(row.code || '').startsWith('D-')
 }
 function statusText(s) {
-  return { draft: '草稿', trial: '试跑', published: '已发布', rejected: '已驳回' }[s] || s
+  return { draft: '草稿', trial: '试跑', published: '已发布', rejected: '已驳回', merged: '已合并' }[s] || s
 }
 function opText(op) {
   return { eq: '等于', neq: '不等于', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', in: '属于', lt_field: '低于' }[op] || op
 }
 const pendingReviews = ref([])
+const resolvedReviews = ref([])
 const reviewType = ref('all')
+const reviewStatus = ref('pending')
+const reviewKeyword = ref('')
+const reviewScenario = ref('all')
+const reviewOnlyMergeable = ref(false)
+const reviewDlg = ref({ visible: false, item: null })
+const reviewMergeDlg = ref({ visible: false, item: null, groupRuleIds: [], keeperRuleId: null, defaultKeeperId: null, busy: false })
 const selectedSet = computed(() => {
   for (const category of tree.value) {
     const set = (category.sets || []).find(item => item.id === setId.value)
@@ -531,6 +683,23 @@ const selectedSet = computed(() => {
   return null
 })
 const rulesById = computed(() => new Map(rules.value.map(rule => [rule.id, rule])))
+const mergedByTarget = computed(() => {
+  const map = new Map()
+  for (const rule of rules.value) {
+    if (rule.mergedInto == null) continue
+    if (!map.has(rule.mergedInto)) map.set(rule.mergedInto, [])
+    map.get(rule.mergedInto).push(rule)
+  }
+  return map
+})
+function mergedChildCodes(row) {
+  return (mergedByTarget.value.get(row.id) || []).map(rule => rule.code || `#${rule.id}`)
+}
+function mergedTargetCode(row) {
+  if (row.mergedInto == null) return ''
+  const target = rulesById.value.get(row.mergedInto)
+  return target?.code || `#${row.mergedInto}`
+}
 function reviewMeta(item) {
   let scenario = item.scenario
   let leaseSegment = item.leaseSegment
@@ -561,14 +730,106 @@ function reviewCountForSet(set) {
   return pendingReviews.value.filter(item => reviewMatchesSet(item, set)).length
 }
 const scopedReviews = computed(() => pendingReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
-const shownReviews = computed(() => reviewType.value === 'all'
-  ? scopedReviews.value
-  : scopedReviews.value.filter(item => item.decisionType === reviewType.value))
+const scopedResolved = computed(() => resolvedReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
+const tableBase = computed(() => reviewStatus.value === 'pending' ? scopedReviews.value : scopedResolved.value)
+const shownReviews = computed(() => tableBase.value.filter(item => {
+  if (reviewType.value !== 'all' && item.decisionType !== reviewType.value) return false
+  if (reviewScenario.value !== 'all' && reviewMeta(item).scenario !== reviewScenario.value) return false
+  if (reviewOnlyMergeable.value && !item.merge?.mergeable) return false
+  const q = reviewKeyword.value.trim().toLowerCase()
+  if (q) {
+    const text = `${reviewRuleName(item)} ${item.clauseNo || ''} ${item.left?.code || ''} ${item.left?.name || ''}`.toLowerCase()
+    if (!text.includes(q)) return false
+  }
+  return true
+}))
+const reviewKpis = computed(() => [
+  { label: '待审核', value: scopedReviews.value.length },
+  { label: '可合并', value: scopedReviews.value.filter(item => item.merge?.mergeable).length },
+  { label: '冲突 / 更新', value: scopedReviews.value.filter(item => ['conflict', 'update', 'coverage'].includes(item.decisionType)).length },
+  { label: '新规则', value: scopedReviews.value.filter(item => item.decisionType === 'new_rule').length }
+])
 function reviewCount(type) {
-  return scopedReviews.value.filter(item => item.decisionType === type).length
+  return tableBase.value.filter(item => item.decisionType === type).length
 }
 function reviewTitle(type) {
   return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
+}
+function reviewTypeTag(type) {
+  return { conflict: 'danger', update: 'warning', new_rule: 'success', add_basis: 'info', coverage: 'info' }[type] || 'info'
+}
+function reviewRuleName(item) {
+  if (!item) return ''
+  return item.proposedName || item.right?.name || item.left?.name || (item.decisionType === 'new_rule' ? '新规则' : '未命名规则')
+}
+function reviewSubline(item) {
+  const code = item.right?.code || item.draftRuleId || ''
+  const clause = item.clauseNo || ''
+  if (item.decisionType === 'new_rule') return [code ? `草稿 ${code}` : '草稿', clause].filter(Boolean).join(' · ')
+  return clause || (code ? `规则 ${code}` : '')
+}
+function reviewSeverity(item) {
+  return item.proposedSeverity || item.right?.severity || item.left?.severity || ''
+}
+function reviewDslText(item) {
+  const dsl = item.proposedDsl || item.right?.dsl || item.left?.dsl
+  return explainDsl(dsl)
+}
+function mergeTagText(item) {
+  const m = item?.merge
+  if (!m) return item?.decisionType === 'add_basis' ? '可补充依据' : '—'
+  if (m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) return `同组 ${m.groupSize} 条`
+  if (!m.candidate) {
+    if ((m.familySize || 0) > 1) return `同一义务 ${m.familySize} 条`
+    return '独立新规则'
+  }
+  if (m.relation === 'INCOMPARABLE') return '不可比较'
+  const rel = { EQUAL: '同标准', STRICTER: '更严', LOOSER: '更宽' }[m.relation] || m.relation
+  return `可合并·${rel}`
+}
+function mergeTagType(item) {
+  const m = item?.merge
+  if (!m || !m.mergeable) return 'info'
+  if (m.kind === 'DRAFT_GROUP') return 'warning'
+  if (m.relation === 'STRICTER') return 'warning'
+  if (m.relation === 'INCOMPARABLE') return 'info'
+  return 'success'
+}
+function primaryKind(row) {
+  const m = row?.merge || {}
+  if (row?.decisionType !== 'new_rule') return 'simple'
+  if (m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) return 'merge_group'
+  if (m.relation === 'EQUAL' || m.relation === 'LOOSER') return 'merge_into'
+  if (m.relation === 'STRICTER') return 'publish_branch'
+  return 'approve'
+}
+function reviewPrimaryLabel(row) {
+  const m = row?.merge || {}
+  const kind = primaryKind(row)
+  if (kind === 'merge_group') return `合并 ${m.groupSize} 条`
+  if (kind === 'merge_into') return `并入 ${m.candidate?.code || '已发布规则'}`
+  if (kind === 'publish_branch') return '发布为更严分支'
+  return reviewActions(row.decisionType)[0]?.label || '通过'
+}
+function resolutionText(res) {
+  return {
+    approve: '已通过发布', reject: '已驳回', merge_into: '已并入已发布规则',
+    replace_published: '已替换现行标准', merge_drafts: '已并入保留草稿',
+    keep_published: '保留现行', replace: '已替换为新标准',
+    add_basis: '已记为补充依据', skip_basis: '未记录依据',
+    pick_left: '采用左边', pick_right: '采用右边',
+    keep_both: '两条都保留', keep_wider: '只留更宽'
+  }[res] || res || '已处理'
+}
+function ruleLabel(rule) {
+  if (!rule) return '—'
+  return `${rule.code || ''} ${rule.name || ''}（${rule.severity || '-'}）`.trim()
+}
+function ruleDslSummary(rule) {
+  return rule ? explainDsl(rule.dsl) : ''
+}
+function openReviewDetail(row) {
+  reviewDlg.value = { visible: true, item: row }
 }
 function reviewDetail(item) {
   if (item.decisionType !== 'add_basis') return item.detail
@@ -746,23 +1007,147 @@ function explainDsl(dsl) {
 }
 async function loadReviews() {
   pendingReviews.value = await getRuleReviews(null, 'pending')
-  if (tabReady.value && !pendingReviews.value.length && activeTab.value === 'review') {
+  if (reviewStatus.value === 'resolved') {
+    try {
+      resolvedReviews.value = await getRuleReviews(null, 'resolved')
+    } catch {
+      resolvedReviews.value = []
+    }
+  }
+  if (tabReady.value && !pendingReviews.value.length && activeTab.value === 'review' && reviewStatus.value === 'pending') {
     activeTab.value = 'query'
+  }
+}
+async function loadResolved() {
+  if (reviewStatus.value !== 'resolved') return
+  try {
+    resolvedReviews.value = await getRuleReviews(null, 'resolved')
+  } catch {
+    resolvedReviews.value = []
   }
 }
 async function resolveReview(item, action) {
   if (PUBLISH_RESOLUTIONS.includes(action.resolution)) {
+    reviewDlg.value.visible = false
     openPointDlg([item], action.resolution, 'review')
     return
   }
-  await resolveRuleReview(item.id, action.resolution)
-  ElMessage.success('已处理')
-  await Promise.all([loadReviews(), load()])
+  try {
+    await resolveRuleReview(item.id, action.resolution)
+    reviewDlg.value.visible = false
+    ElMessage.success('已处理')
+    await Promise.all([loadReviews(), load()])
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '处理失败')
+    await Promise.all([loadReviews(), load()])
+  }
 }
 async function approveNewRules() {
   const rows = scopedReviews.value.filter(item => item.decisionType === 'new_rule')
   if (!rows.length) return
   openPointDlg(rows, 'approve', 'review')
+}
+async function runPrimaryReview(row) {
+  const kind = primaryKind(row)
+  if (kind === 'merge_group') {
+    openMergeGroup(row)
+    return
+  }
+  if (kind === 'merge_into') {
+    await mergeIntoPublished(row)
+    return
+  }
+  reviewDlg.value.visible = false
+  openPointDlg([row], 'approve', 'review')
+}
+async function mergeIntoPublished(row) {
+  const cand = row.merge?.candidate
+  if (!cand) return
+  try {
+    await ElMessageBox.confirm(
+      `将把「${reviewRuleName(row)}」并入已发布规则「${cand.code} ${cand.name}」作为纳入依据，草稿不单独发布。`,
+      '并入已发布规则',
+      { type: 'warning', confirmButtonText: '确认并入', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    await resolveRuleReview(row.id, 'merge_into', null, null, { targetRuleId: cand.id })
+    reviewDlg.value.visible = false
+    ElMessage.success(`已并入 ${cand.code}，草稿已标记为已合并`)
+    await Promise.all([loadReviews(), load()])
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '合并失败')
+    await Promise.all([loadReviews(), load()])
+  }
+}
+function openMergeGroup(row) {
+  const m = row.merge || {}
+  const ids = m.groupRuleIds || []
+  const defaultKeeper = m.keeperRuleId || ids[0] || null
+  reviewDlg.value.visible = false
+  reviewMergeDlg.value = {
+    visible: true,
+    item: row,
+    groupRuleIds: ids,
+    keeperRuleId: defaultKeeper,
+    defaultKeeperId: defaultKeeper,
+    busy: false
+  }
+}
+async function confirmMergeGroup() {
+  const dlg = reviewMergeDlg.value
+  if (!dlg.keeperRuleId) {
+    ElMessage.warning('请选择要保留的规则')
+    return
+  }
+  const absorbed = (dlg.groupRuleIds || []).filter(id => id !== dlg.keeperRuleId)
+  if (!absorbed.length) {
+    ElMessage.warning('没有可并入的草稿')
+    return
+  }
+  dlg.busy = true
+  try {
+    await mergeDraftReviews(dlg.keeperRuleId, absorbed)
+    ElMessage.success(`已将 ${absorbed.length} 条草稿并入保留规则，保留规则仍待审核发布`)
+    dlg.visible = false
+    await Promise.all([loadReviews(), load()])
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '合并失败')
+    await Promise.all([loadReviews(), load()])
+  } finally {
+    dlg.busy = false
+  }
+}
+async function handleReviewMore(cmd, row) {
+  if (cmd === 'reject') {
+    await resolveReview(row, { resolution: 'reject' })
+    return
+  }
+  if (cmd === 'approve') {
+    reviewDlg.value.visible = false
+    openPointDlg([row], 'approve', 'review')
+    return
+  }
+  if (cmd === 'replace_published') {
+    const cand = row.merge?.candidate
+    if (!cand) return
+    try {
+      await ElMessageBox.confirm(
+        `将用「${reviewRuleName(row)}」替换已发布规则「${cand.code} ${cand.name}」的判定标准；原规则保留编号并更新内容。`,
+        '替换现行标准',
+        { type: 'warning', confirmButtonText: '替换', cancelButtonText: '取消' }
+      )
+    } catch { return }
+    try {
+      await resolveRuleReview(row.id, 'replace_published', null, null, { targetRuleId: cand.id })
+      reviewDlg.value.visible = false
+      ElMessage.success('已替换现行标准')
+      await Promise.all([loadReviews(), load()])
+    } catch (e) {
+      ElMessage.error(e.response?.data?.message || '替换失败')
+      await Promise.all([loadReviews(), load()])
+    }
+  }
 }
 function openPointDlg(items, resolution, mode) {
   pointDlg.value.rows = items.map(item => ({
@@ -796,6 +1181,7 @@ async function confirmPoints() {
   }
   const count = pointDlg.value.rows.length
   pointDlg.value = { visible: false, rows: [] }
+  reviewDlg.value.visible = false
   ElMessage.success(`已发布 ${count} 条规则`)
   await Promise.all([loadReviews(), load()])
 }
@@ -1179,6 +1565,7 @@ onMounted(() => {
 .bar { display: flex; align-items: center; gap: 12px; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
+.merge-hint { color: #a0aec0; font-size: 12px; line-height: 1.4; margin-top: 2px; }
 .cond { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f3f8; font-size: 13px; }
 .cond span { color: #7b8aa0; }
 .rule-source { border: 1px solid #e6edf7; background: #f8fbff; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
@@ -1207,5 +1594,8 @@ onMounted(() => {
 .merge-line .el-checkbox { margin-right: 0; }
 .merge-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .merge-footer .ops { display: flex; gap: 8px; }
+.merge-group-list { display: block; width: 100%; }
+.merge-group-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #e6edf7; border-radius: 8px; margin-bottom: 8px; }
+.merge-group-row .el-radio { height: auto; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 </style>

@@ -135,7 +135,30 @@ public class RuleController {
     }
 
     @PostMapping("/reviews/{id}/resolve")
-    public void resolveReview(@PathVariable Long id, @RequestBody Map<String, String> body) {
-        reviews.resolve(id, body.get("resolution"), body.get("decisionPoint"), body.get("decisionRole"));
+    public void resolveReview(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Object target = body.get("targetRuleId");
+        Long targetRuleId = target == null || String.valueOf(target).isBlank()
+                ? null : Long.valueOf(String.valueOf(target));
+        reviews.resolve(id, string(body.get("resolution")), string(body.get("decisionPoint")),
+                string(body.get("decisionRole")), targetRuleId);
+    }
+
+    /** 审核阶段合并同批草稿：保留一条仍待审核，其余并入保留项并关闭待办。 */
+    @PostMapping("/reviews/merge-drafts")
+    public Map<String, Object> mergeDraftReviews(@RequestBody Map<String, Object> body) {
+        Object keeper = body.get("keeperRuleId");
+        Long keeperRuleId = keeper == null ? null : Long.valueOf(String.valueOf(keeper));
+        List<Long> absorbed = new java.util.ArrayList<>();
+        Object raw = body.get("absorbedRuleIds");
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null) absorbed.add(Long.valueOf(String.valueOf(item)));
+            }
+        }
+        return reviews.mergeDrafts(keeperRuleId, absorbed);
+    }
+
+    private static String string(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 }

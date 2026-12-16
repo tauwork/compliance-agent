@@ -10,6 +10,7 @@ import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleReviewMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,8 +19,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -32,15 +35,18 @@ public class RuleReviewService {
     private final RuleSourceMapper sources;
     private final DroolsEvalService eval;
     private final DecisionViewCatalog catalog;
+    private final ObjectProvider<ReviewMergeAdvisor> mergeAdvisor;
 
     public RuleReviewService(RuleReviewMapper reviews, RuleBasisMapper bases, RuleMapper rules,
-                             RuleSourceMapper sources, DroolsEvalService eval, DecisionViewCatalog catalog) {
+                             RuleSourceMapper sources, DroolsEvalService eval, DecisionViewCatalog catalog,
+                             ObjectProvider<ReviewMergeAdvisor> mergeAdvisor) {
         this.reviews = reviews;
         this.bases = bases;
         this.rules = rules;
         this.sources = sources;
         this.eval = eval;
         this.catalog = catalog;
+        this.mergeAdvisor = mergeAdvisor;
     }
 
     /** 已解决指纹：条线已并入指纹公式，另一条线的已驳回/已合并不会压掉本条线同指纹的新规则。 */
@@ -127,12 +133,20 @@ public class RuleReviewService {
             item.put("right", brief(rightId));
             out.add(item);
         }
+        mergeAdvisor.ifAvailable(advisor -> advisor.annotate(out));
         return out;
     }
 
     /** resolution 触发发布时，受目录约束的场景必须带判定点（decisionPoint），角色选填。 */
     @Transactional
     public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole) {
+        return resolve(id, resolution, decisionPoint, decisionRole, null);
+    }
+
+    /** targetRuleId 用于审核阶段的合并处理（并入已发布 / 替换现行）。 */
+    @Transactional
+    public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole,
+                             Long targetRuleId) {
         RuleReview row = reviews.selectById(id);
         if (row == null || "memory".equals(row.getDecisionType())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在");
@@ -143,7 +157,7 @@ public class RuleReviewService {
         switch (row.getDecisionType()) {
             case "conflict" -> resolveConflict(row, resolution, decisionPoint, decisionRole);
             case "update" -> resolveUpdate(row, resolution);
-            case "new_rule" -> resolveNew(row, resolution, decisionPoint, decisionRole);
+            case "new_rule" -> resolveNew(row, resolution, decisionPoint, decisionRole, targetRuleId);
             case "add_basis" -> resolveBasis(row, resolution);
             case "coverage" -> resolveCoverage(row, resolution);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的待办");
@@ -197,15 +211,104 @@ public class RuleReviewService {
         }
     }
 
-    private void resolveNew(RuleReview row, String resolution, String decisionPoint, String decisionRole) {
+    private void resolveNew(RuleReview row, String resolution, String decisionPoint, String decisionRole,
+                            Long targetRuleId) {
         Rule draft = must(row.getDraftRuleId());
+        if (!"draft".equals(draft.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "草稿已不在待审核状态，请刷新后重试");
+        }
         if ("approve".equals(resolution)) {
             publish(draft, decisionPoint, decisionRole);
         } else if ("reject".equals(resolution)) {
             retire(draft);
+        } else if ("merge_into".equals(resolution)) {
+            Rule target = mustPublishedTarget(targetRuleId);
+            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draft.getSeverity(),
+                    target.getDsl(), target.getSeverity());
+            if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "新规则比已发布规则更严或不可比较，不能直接并入，请选择发布为分支或替换现行");
+            }
+            absorbSources(draft, target, relation.name(), row);
+            markMerged(draft, target.getId());
+            closeRelatedPending(draft.getId(), "merge_into", row.getId());
+        } else if ("replace_published".equals(resolution)) {
+            Rule target = mustPublishedTarget(targetRuleId);
+            target.setDsl(draft.getDsl());
+            if (draft.getName() != null && !draft.getName().isBlank()) {
+                target.setName(draft.getName());
+            }
+            if (draft.getSeverity() != null && !draft.getSeverity().isBlank()) {
+                target.setSeverity(draft.getSeverity());
+            }
+            if (draft.getClauseRef() != null && !draft.getClauseRef().isBlank()) {
+                target.setClauseRef(draft.getClauseRef());
+            }
+            target.touch();
+            rules.updateById(target);
+            absorbSources(draft, target, "STRICTER", row);
+            markMerged(draft, target.getId());
+            closeRelatedPending(draft.getId(), "replace_published", row.getId());
         } else {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过或驳回");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过、驳回或选择合并处理");
         }
+    }
+
+    /** 同批待审核草稿直接合并：保留项仍待审核，其余草稿并入保留项并关闭各自待办。 */
+    @Transactional
+    public Map<String, Object> mergeDrafts(Long keeperRuleId, List<Long> absorbedRuleIds) {
+        if (keeperRuleId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少保留规则");
+        }
+        Rule keeper = must(keeperRuleId);
+        if (!"draft".equals(keeper.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "保留规则已不在草稿状态，请刷新后重试");
+        }
+        Set<Long> absorbed = new LinkedHashSet<>();
+        if (absorbedRuleIds != null) {
+            for (Long id : absorbedRuleIds) {
+                if (id != null && !Objects.equals(id, keeperRuleId)) absorbed.add(id);
+            }
+        }
+        if (absorbed.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要并入的草稿规则");
+        }
+        List<Long> mergedIds = new ArrayList<>();
+        for (Long id : absorbed) {
+            Rule draft = must(id);
+            if (!"draft".equals(draft.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "待并入规则已变化，请刷新后重试：" + draft.getCode());
+            }
+            RuleReview pending = reviews.selectOne(new LambdaQueryWrapper<RuleReview>()
+                    .eq(RuleReview::getStatus, "pending")
+                    .eq(RuleReview::getDraftRuleId, id)
+                    .orderByAsc(RuleReview::getId)
+                    .last("LIMIT 1"));
+            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draft.getSeverity(),
+                    keeper.getDsl(), keeper.getSeverity());
+            if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "待并入规则比保留规则更严或不可比较，不能并入：" + draft.getCode());
+            }
+            absorbSources(draft, keeper, relation.name(), pending);
+            markMerged(draft, keeper.getId());
+            List<RuleReview> related = reviews.selectList(new LambdaQueryWrapper<RuleReview>()
+                    .eq(RuleReview::getStatus, "pending")
+                    .and(w -> w.eq(RuleReview::getDraftRuleId, id).or().eq(RuleReview::getOtherRuleId, id)));
+            for (RuleReview other : related) {
+                other.setStatus("resolved");
+                other.setResolution("merge_drafts");
+                other.setResolvedAt(LocalDateTime.now());
+                reviews.updateById(other);
+            }
+            mergedIds.add(id);
+        }
+        eval.invalidate();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("keeperRuleId", keeperRuleId);
+        out.put("mergedRuleIds", mergedIds);
+        out.put("changed", mergedIds.size());
+        return out;
     }
 
     private void resolveBasis(RuleReview row, String resolution) {
@@ -222,17 +325,42 @@ public class RuleReviewService {
         Long exists = bases.selectCount(new LambdaQueryWrapper<RuleBasis>()
                 .eq(RuleBasis::getRuleId, ruleId)
                 .eq(RuleBasis::getItemId, row.getItemId()));
-        if (exists != null && exists > 0) {
-            return;
+        if (exists == null || exists <= 0) {
+            RuleBasis basis = new RuleBasis();
+            basis.setRuleId(ruleId);
+            basis.setPolicyId(row.getPolicyId());
+            basis.setClauseId(row.getClauseId());
+            basis.setItemId(row.getItemId());
+            basis.setClauseNo(row.getClauseNo());
+            basis.setCreatedAt(LocalDateTime.now());
+            bases.insert(basis);
         }
-        RuleBasis basis = new RuleBasis();
-        basis.setRuleId(ruleId);
-        basis.setPolicyId(row.getPolicyId());
-        basis.setClauseId(row.getClauseId());
-        basis.setItemId(row.getItemId());
-        basis.setClauseNo(row.getClauseNo());
-        basis.setCreatedAt(LocalDateTime.now());
-        bases.insert(basis);
+        // 记为补充依据后，来源草稿不再保留为独立草稿，统一归入目标规则的纳入依据
+        Long draftId = row.getDraftRuleId();
+        if (draftId != null && !draftId.equals(ruleId)) {
+            Rule draft = rules.selectById(draftId);
+            Rule target = rules.selectById(ruleId);
+            if (draft != null && target != null && "draft".equals(draft.getStatus())) {
+                absorbSources(draft, target, "EQUAL", row);
+                markMerged(draft, target.getId());
+                closeRelatedPending(draft.getId(), "add_basis", row.getId());
+            }
+        }
+    }
+
+    /** 草稿已被并入后，关闭其他仍指向它的待办，避免审核页残留孤儿卡片。 */
+    private void closeRelatedPending(Long ruleId, String resolution, Long exceptReviewId) {
+        if (ruleId == null) return;
+        List<RuleReview> related = reviews.selectList(new LambdaQueryWrapper<RuleReview>()
+                .eq(RuleReview::getStatus, "pending")
+                .and(w -> w.eq(RuleReview::getDraftRuleId, ruleId).or().eq(RuleReview::getOtherRuleId, ruleId)));
+        for (RuleReview other : related) {
+            if (exceptReviewId != null && exceptReviewId.equals(other.getId())) continue;
+            other.setStatus("resolved");
+            other.setResolution(resolution);
+            other.setResolvedAt(LocalDateTime.now());
+            reviews.updateById(other);
+        }
     }
 
     private void resolveCoverage(RuleReview row, String resolution) {
@@ -293,6 +421,89 @@ public class RuleReviewService {
         }
         rule.touch();
         rules.updateById(rule);
+    }
+
+    private Rule mustPublishedTarget(Long targetRuleId) {
+        if (targetRuleId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少要合并到的已发布规则");
+        }
+        Rule target = rules.selectById(targetRuleId);
+        if (target == null || !"published".equals(target.getStatus())
+                || !Boolean.TRUE.equals(target.getEnabled())
+                || Boolean.FALSE.equals(target.getEffective())
+                || target.getMergedInto() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "目标已发布规则已变化，请刷新后重试");
+        }
+        return target;
+    }
+
+    private void markMerged(Rule draft, Long targetId) {
+        draft.setStatus("merged");
+        draft.setEnabled(false);
+        draft.setEffective(false);
+        draft.setMergedInto(targetId);
+        draft.touch();
+        rules.updateById(draft);
+    }
+
+    /** 把来源草稿的出处挂到目标规则上，作为纳入依据（sourceRole=INCLUDED）。 */
+    private void absorbSources(Rule from, Rule to, String relation, RuleReview fallback) {
+        List<RuleSource> list = sources.selectList(new LambdaQueryWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, from.getId())
+                .orderByAsc(RuleSource::getId));
+        if (list.isEmpty()) {
+            RuleSource source = new RuleSource();
+            source.setRuleId(to.getId());
+            source.setPolicyId(fallback == null ? null : fallback.getPolicyId());
+            source.setClauseId(fallback != null && fallback.getClauseId() != null
+                    ? fallback.getClauseId() : from.getClauseId());
+            source.setClauseNo(fallback != null ? fallback.getClauseNo() : from.getClauseRef());
+            source.setQuote(fallback != null && fallback.getItemText() != null
+                    ? fallback.getItemText() : from.getEvidenceQuote());
+            source.setSourceRole("INCLUDED");
+            source.setRelation(relation);
+            source.setGenerationMode("review-merge");
+            source.setCreatedAt(LocalDateTime.now());
+            sources.insert(source);
+            return;
+        }
+        for (RuleSource source : list) {
+            LambdaQueryWrapper<RuleSource> existsQuery = new LambdaQueryWrapper<RuleSource>()
+                    .eq(RuleSource::getRuleId, to.getId())
+                    .eq(RuleSource::getPolicyId, source.getPolicyId())
+                    .eq(RuleSource::getClauseId, source.getClauseId());
+            if (source.getQuote() == null) {
+                existsQuery.isNull(RuleSource::getQuote);
+            } else {
+                existsQuery.eq(RuleSource::getQuote, source.getQuote());
+            }
+            Long exists = sources.selectCount(existsQuery);
+            if (exists != null && exists > 0) continue;
+            RuleSource copy = new RuleSource();
+            copy.setRuleId(to.getId());
+            copy.setPolicyId(source.getPolicyId());
+            copy.setPolicyTitle(source.getPolicyTitle());
+            copy.setClauseId(source.getClauseId());
+            copy.setClauseKey(source.getClauseKey());
+            copy.setClauseNo(source.getClauseNo());
+            copy.setChapterPath(source.getChapterPath());
+            copy.setDomain(source.getDomain());
+            copy.setPageNo(source.getPageNo());
+            copy.setLineNo(source.getLineNo());
+            copy.setCharStart(source.getCharStart());
+            copy.setCharEnd(source.getCharEnd());
+            copy.setQuote(source.getQuote());
+            copy.setEvidenceQuote(source.getEvidenceQuote());
+            copy.setEvidenceMatched(source.getEvidenceMatched());
+            copy.setSourceFileId(source.getSourceFileId());
+            copy.setContentHash(source.getContentHash());
+            copy.setGenerationMode(source.getGenerationMode());
+            copy.setPromptVersion(source.getPromptVersion());
+            copy.setSourceRole("INCLUDED");
+            copy.setRelation(relation);
+            copy.setCreatedAt(LocalDateTime.now());
+            sources.insert(copy);
+        }
     }
 
     private String reviewScenario(RuleReview row) {

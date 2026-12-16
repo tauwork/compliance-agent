@@ -80,8 +80,10 @@ export const getLegalReferences = (id) => http.get(`/policies/${id}/legal-refere
 export const getClauseItems = (id) => http.get(`/policies/${id}/clause-items`).then(r => r.data)
 export const getRuleReviews = (policyId, status = 'pending') =>
   http.get('/rules/reviews', { params: { ...(policyId ? { policyId } : {}), status } }).then(r => r.data)
-export const resolveRuleReview = (id, resolution, decisionPoint, decisionRole) =>
-  http.post(`/rules/reviews/${id}/resolve`, { resolution, decisionPoint, decisionRole })
+export const resolveRuleReview = (id, resolution, decisionPoint, decisionRole, extra = {}) =>
+  http.post(`/rules/reviews/${id}/resolve`, { resolution, decisionPoint, decisionRole, ...extra })
+export const mergeDraftReviews = (keeperRuleId, absorbedRuleIds) =>
+  http.post('/rules/reviews/merge-drafts', { keeperRuleId, absorbedRuleIds }).then(r => r.data)
 export const decompose = (id) => http.post(`/agent/decompose/${id}`, null, { timeout: 180000 }).then(r => r.data)
 
 // 政策多格式摄取：fileId 是草稿，确认后才生成 policy。FormData 不要手设 Content-Type

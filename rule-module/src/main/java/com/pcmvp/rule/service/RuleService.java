@@ -59,7 +59,11 @@ public class RuleService {
             for (RuleSet set : setMapper.selectList(new LambdaQueryWrapper<RuleSet>()
                     .eq(RuleSet::getCategoryId, category.getId())
                     .orderByAsc(RuleSet::getId))) {
-                long count = rules.stream().filter(r -> set.getId().equals(r.getSetId())).count();
+                // 正式口径：已被并入其他规则的条目不重复计数
+                long count = rules.stream()
+                        .filter(r -> set.getId().equals(r.getSetId()))
+                        .filter(r -> !"merged".equals(r.getStatus()) && r.getMergedInto() == null)
+                        .count();
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", set.getId());
                 row.put("name", set.getName());
