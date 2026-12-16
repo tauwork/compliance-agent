@@ -61,76 +61,91 @@
         <div class="filters">
           <el-input v-model="reviewKeyword" placeholder="规则名 / 条款号" clearable style="width: 200px" />
           <el-checkbox v-model="reviewOnlyMergeable">只看可合并</el-checkbox>
-          <span class="hint">共 {{ shownReviews.length }} / {{ tableBase.length }} 条</span>
+          <span class="hint">共 {{ shownRows.length }} 组 / {{ shownReviewCount }} 条</span>
         </div>
-        <el-table :data="shownReviews" stripe style="margin-top: 12px" @row-click="openReviewDetail"
+        <el-table :data="shownRows" stripe style="margin-top: 12px" @row-click="openReviewRow"
                   empty-text="当前规则集下没有符合条件的审核事项">
           <el-table-column label="类型" width="100">
             <template #default="{ row }">
-              <el-tag :type="reviewTypeTag(row.decisionType)" size="small">{{ reviewTitle(row.decisionType) }}</el-tag>
+              <el-tag :type="reviewTypeTag(row.anchor.decisionType)" size="small">{{ reviewTitle(row.anchor.decisionType) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="待审规则" min-width="200" show-overflow-tooltip>
+          <el-table-column label="待审规则" min-width="260">
             <template #default="{ row }">
-              <div>{{ reviewRuleName(row) }}</div>
-              <div class="hint">{{ reviewSubline(row) }}</div>
+              <div class="row-main">
+                <el-tag v-if="row.kind === 'GROUP_PUBLISHED'" size="small" effect="plain" style="margin-right: 4px">现行</el-tag>
+                <span :title="rowKeeperName(row)">{{ rowKeeperName(row) }}</span>
+              </div>
+              <div class="hint">{{ rowKeeperSubline(row) }}</div>
+              <div v-if="row.kind === 'SINGLE' && reviewNameHint(row.item)" class="hint">{{ reviewNameHint(row.item) }}</div>
+              <div v-for="m in rowVisibleMembers(row)" :key="m.id" class="merge-weak">
+                并入 {{ memberLabel(m) }}
+                <span class="weak-rel">（{{ memberRelationText(m, row) }}）</span>
+              </div>
+              <el-button v-if="rowHiddenMemberCount(row) || isReviewExpanded(row)" link size="small" type="primary"
+                         @click.stop="toggleReviewExpand(row)">
+                {{ isReviewExpanded(row) ? '收起' : `＋${rowHiddenMemberCount(row)} 条` }}
+              </el-button>
             </template>
           </el-table-column>
           <el-table-column label="场景" width="100">
-            <template #default="{ row }">{{ scenarioName(reviewMeta(row).scenario) || '—' }}</template>
+            <template #default="{ row }">{{ rowScenario(row) }}</template>
           </el-table-column>
           <el-table-column label="级别" width="70">
             <template #default="{ row }">
-              <el-tag v-if="reviewSeverity(row)" :type="reviewSeverity(row) === '红' ? 'danger' : 'warning'" size="small">
-                {{ reviewSeverity(row) }}
+              <el-tag v-if="rowSeverity(row)" :type="rowSeverity(row) === '红' ? 'danger' : 'warning'" size="small">
+                {{ rowSeverity(row) }}
               </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="本次拆出" min-width="220" show-overflow-tooltip>
-            <template #default="{ row }">{{ reviewDslText(row) || '—' }}</template>
+            <template #default="{ row }">{{ rowDslText(row) }}</template>
           </el-table-column>
-          <el-table-column label="对照现行" min-width="180" show-overflow-tooltip>
+          <el-table-column label="对照现行" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">
-              <template v-if="row.left">{{ row.left.code }} {{ row.left.name }}（{{ row.left.severity }}）</template>
+              <template v-if="rowLeft(row)">{{ rowLeft(row).code }} {{ rowLeft(row).name }}（{{ rowLeft(row).severity }}）</template>
               <span v-else class="hint">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="合并判断" width="130">
+          <el-table-column label="依据" min-width="200">
             <template #default="{ row }">
-              <el-tag v-if="mergeTagText(row) !== '—'" :type="mergeTagType(row)" size="small">
-                {{ mergeTagText(row) }}
-              </el-tag>
-              <span v-else class="hint">—</span>
+              <div class="basis-cell" :title="rowKeeperBasisTitle(row)">{{ rowKeeperBasisText(row) }}</div>
+              <div v-for="m in rowVisibleMembers(row)" :key="m.id" class="basis-cell basis-weak" :title="memberBasisTitle(m)">
+                并入：{{ memberBasisText(m) }}
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="依据" min-width="120" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.clauseNo || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="230">
+          <el-table-column label="操作" width="200">
             <template #default="{ row }">
-              <template v-if="row.status === 'pending'">
-                <template v-if="row.decisionType === 'new_rule'">
-                  <el-button link type="primary" @click.stop="runPrimaryReview(row)">{{ reviewPrimaryLabel(row) }}</el-button>
-                  <el-dropdown trigger="click" @command="cmd => handleReviewMore(cmd, row)" @click.stop>
+              <template v-if="row.anchor.status === 'pending'">
+                <template v-if="row.kind === 'GROUP_DRAFT'">
+                  <el-button link type="primary" @click.stop="runGroupPrimary(row)">合并 {{ row.items.length }} 条</el-button>
+                </template>
+                <template v-else-if="row.kind === 'GROUP_PUBLISHED'">
+                  <el-button link type="primary" @click.stop="runGroupPrimary(row)">并入 {{ row.members.length }} 条</el-button>
+                </template>
+                <template v-else-if="row.item.decisionType === 'new_rule'">
+                  <el-button link type="primary" @click.stop="runPrimaryReview(row.item)">{{ reviewPrimaryLabel(row.item) }}</el-button>
+                  <el-dropdown trigger="click" @command="cmd => handleReviewMore(cmd, row.item)" @click.stop>
                     <el-button link type="primary" @click.stop>更多</el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item v-if="row.merge?.relation === 'STRICTER' && row.merge?.candidate"
+                        <el-dropdown-item v-if="row.item.merge?.relation === 'STRICTER' && row.item.merge?.candidate"
                                           command="replace_published">替换现行</el-dropdown-item>
-                        <el-dropdown-item v-if="primaryKind(row) !== 'approve'" command="approve">通过（不合并）</el-dropdown-item>
+                        <el-dropdown-item v-if="primaryKind(row.item) !== 'approve'" command="approve">通过（不合并）</el-dropdown-item>
                         <el-dropdown-item command="reject" divided>驳回</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
                 </template>
                 <template v-else>
-                  <el-button v-for="action in reviewActions(row.decisionType)" :key="action.resolution" link size="small"
+                  <el-button v-for="action in reviewActions(row.item.decisionType)" :key="action.resolution" link size="small"
                              :type="action.type === 'primary' ? 'primary' : ''"
-                             @click.stop="resolveReview(row, action)">{{ action.label }}</el-button>
+                             @click.stop="resolveReview(row.item, action)">{{ action.label }}</el-button>
                 </template>
-                <el-button link @click.stop="openReviewDetail(row)">详情</el-button>
+                <el-button link @click.stop="openReviewRow(row)">详情</el-button>
               </template>
-              <span v-else class="hint">{{ resolutionText(row.resolution) }}</span>
+              <span v-else class="hint">{{ resolutionText(row.anchor.resolution) }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -227,30 +242,7 @@
           <template v-if="active.tier"> · {{ active.tier === 'COMPANY' ? '公司制度' : '公共规则' }}</template>
           <template v-if="active.mergedInto"> · 已并入 #{{ active.mergedInto }}</template>
         </div>
-        <div v-if="sources.length" class="rule-source">
-          <div class="source-title">出处</div>
-          <div v-for="s in sources" :key="s.id" class="source-row">
-            <div>
-              <b>{{ policyTitleText(s.policyTitle) || ('政策 #' + s.policyId) }}</b>
-              <el-tag v-if="s.sourceRole" size="small" effect="plain" style="margin-left:6px">{{ s.sourceRole === 'PRIMARY' ? '主依据' : s.sourceRole === 'INCLUDED' ? '纳入依据' : '参照' }}</el-tag>
-              <el-tag v-if="s.relation" size="small" type="info" effect="plain" style="margin-left:4px">{{ s.relation }}</el-tag>
-            </div>
-            <div v-if="s.chapterPath" class="hint">{{ s.chapterPath }}</div>
-            <div class="hint">
-              {{ s.clauseNo || s.clauseKey || '条款' }}
-              <template v-if="s.pageNo"> · 第 {{ s.pageNo }} 页</template>
-              <template v-if="s.generationMode"> · {{ s.generationMode === 'llm' ? 'LLM 生成' : '规则生成' }}</template>
-            </div>
-            <blockquote v-if="s.evidenceQuote" class="evidence-quote">
-              <div class="evidence-head">
-                模型引用
-                <el-tag v-if="s.evidenceMatched === false" type="danger" size="small">与条款不一致</el-tag>
-              </div>
-              {{ s.evidenceQuote }}
-            </blockquote>
-            <blockquote v-if="s.quote"><span class="src-label">条款原文</span>{{ s.quote }}</blockquote>
-          </div>
-        </div>
+        <RuleSourceList :sources="sources" title="出处" />
         <el-form label-width="90px">
           <el-form-item label="所属规则集">
             <el-select :model-value="active.setId" style="width: 100%" @change="move">
@@ -440,8 +432,58 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="reviewDlg.visible" :title="reviewDlg.item ? `${reviewTitle(reviewDlg.item.decisionType)} · ${reviewRuleName(reviewDlg.item)}` : '审核详情'" width="820px">
-      <template v-if="reviewDlg.item">
+    <el-dialog v-model="reviewDlg.visible" :title="reviewDialogTitle" width="880px">
+      <template v-if="reviewDlg.group">
+        <div class="meta">
+          {{ reviewDlg.group.anchor.scopeLabel || '未限定适用范围' }} · {{ scenarioName(reviewMeta(reviewDlg.group.anchor).scenario) }}
+        </div>
+        <div class="merge-verdict">
+          <div class="merge-verdict-head">
+            <b>合并建议：{{ mergeGroupConclusion(reviewDlg.group) }}</b>
+            <el-tag type="success" size="small" effect="plain">{{ mergeGroupRelationLabel(reviewDlg.group) }}</el-tag>
+          </div>
+          <ul class="merge-reasons">
+            <li><span class="reason-label">同一义务</span>{{ mergeReasonObligation(reviewDlg.group) }}</li>
+            <li><span class="reason-label">条件维度</span>{{ mergeReasonDimension(reviewDlg.group) }}</li>
+            <li v-for="(line, i) in mergeCompareLines(reviewDlg.group)" :key="i">
+              <span class="reason-label">{{ i === 0 ? '标准比较' : '' }}</span>{{ line }}
+            </li>
+            <li><span class="reason-label">双方依据</span>{{ mergeReasonBasis(reviewDlg.group) }}</li>
+          </ul>
+          <div v-if="reviewDlg.group.kind === 'GROUP_PUBLISHED'" class="hint">
+            确认并入后，{{ mergeMemberNames(reviewDlg.group) }} 的出处会记为「{{ mergeKeeperLabel(reviewDlg.group) }}」的纳入依据，草稿不单独发布。
+          </div>
+        </div>
+        <div class="merge-compare">
+          <div class="merge-side merge-side-keeper">
+            <div class="merge-side-head">
+              <span class="side-badge keep">保留项 A</span>
+              <b>{{ mergeKeeperLabel(reviewDlg.group) }}</b>
+              <el-tag v-if="mergeKeeperSeverity(reviewDlg.group)" size="small"
+                      :type="mergeKeeperSeverity(reviewDlg.group) === '红' ? 'danger' : 'warning'">
+                {{ mergeKeeperSeverity(reviewDlg.group) }}
+              </el-tag>
+              <el-tag v-if="reviewDlg.group.kind === 'GROUP_PUBLISHED'" size="small" effect="plain">现行</el-tag>
+            </div>
+            <div class="rule-dsl">{{ mergeKeeperDslText(reviewDlg.group) }}</div>
+            <RuleSourceList :sources="mergeKeeperSources(reviewDlg.group)" title="保留项依据" />
+            <div v-if="!mergeKeeperSources(reviewDlg.group).length" class="hint">依据：{{ mergeKeeperFallback(reviewDlg.group) }}</div>
+          </div>
+          <div class="merge-side-column">
+            <div v-for="m in mergeDetailMembers(reviewDlg.group)" :key="m.item.id" class="merge-side merge-side-member">
+              <div class="merge-side-head">
+                <span class="side-badge merge">并入项 B</span>
+                <b>{{ memberLabel(m.item) }}</b>
+                <el-tag size="small" effect="plain">{{ relationLabel(m.relation) }}</el-tag>
+              </div>
+              <div class="rule-dsl">{{ explainDsl(m.rule?.dsl || m.item.proposedDsl) || '—' }}</div>
+              <RuleSourceList :sources="sourceList(m.rule)" title="并入条款依据" />
+              <div v-if="!sourceList(m.rule).length" class="hint">依据：{{ m.item.clauseNo || '—' }}</div>
+            </div>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="reviewDlg.item">
         <div class="meta">
           {{ reviewDlg.item.scopeLabel || '未限定适用范围' }} · {{ reviewDlg.item.clauseNo || '条款' }} · {{ scenarioName(reviewMeta(reviewDlg.item).scenario) }}
           <template v-if="reviewDlg.item.status !== 'pending'"> · {{ resolutionText(reviewDlg.item.resolution) }}</template>
@@ -470,6 +512,8 @@
             </template>
           </div>
         </div>
+        <RuleSourceList :sources="singleDetailSources" title="待审条款依据" />
+        <div v-if="!singleDetailSources.length" class="hint">依据：{{ reviewDlg.item.clauseNo || '—' }}</div>
         <div v-if="reviewDlg.item.merge?.mergeable" class="meta" style="margin-top: 10px">
           <b>合并判断：</b>{{ mergeTagText(reviewDlg.item) }}
           <template v-if="reviewDlg.item.merge?.candidate && reviewDlg.item.merge.relation !== 'DRAFT_GROUP'">
@@ -478,7 +522,16 @@
         </div>
       </template>
       <template #footer>
-        <template v-if="reviewDlg.item && reviewDlg.item.status === 'pending'">
+        <template v-if="reviewDlg.group">
+          <el-button v-if="reviewDlg.group.kind === 'GROUP_DRAFT'" type="primary" @click="runGroupPrimary(reviewDlg.group)">
+            合并 {{ reviewDlg.group.items.length }} 条
+          </el-button>
+          <el-button v-else type="primary" @click="runGroupPrimary(reviewDlg.group)">
+            并入 {{ reviewDlg.group.members.length }} 条
+          </el-button>
+          <el-button @click="reviewDlg.visible = false">关闭</el-button>
+        </template>
+        <template v-else-if="reviewDlg.item && reviewDlg.item.status === 'pending'">
           <template v-if="reviewDlg.item.decisionType === 'new_rule'">
             <el-button v-if="reviewDlg.item.merge?.relation === 'STRICTER' && reviewDlg.item.merge?.candidate"
                        @click="handleReviewMore('replace_published', reviewDlg.item)">替换现行</el-button>
@@ -528,6 +581,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { applyRuleMerge, assignRuleSet, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
+import RuleSourceList from '../components/RuleSourceList.vue'
 
 const tree = ref([])
 const rules = ref([])
@@ -603,6 +657,11 @@ function basisText(row) {
   const label = sourceLabel(primarySource(row)) || row?.clauseRef || '—'
   return list.length > 1 ? `${label} 等 ${list.length} 份` : label
 }
+function basisLabelOf(rule, fallback = '') {
+  const list = sourceList(rule)
+  if (list.length) return sourceLabel(list.find(s => s.sourceRole === 'PRIMARY') || list[0]) || fallback || '—'
+  return rule?.clauseRef || fallback || '—'
+}
 function basisTitle(row) {
   const list = sourceList(row)
   if (!list.length) return row?.clauseRef || ''
@@ -670,7 +729,8 @@ const reviewType = ref('all')
 const reviewStatus = ref('pending')
 const reviewKeyword = ref('')
 const reviewOnlyMergeable = ref(false)
-const reviewDlg = ref({ visible: false, item: null })
+const reviewDlg = ref({ visible: false, item: null, group: null })
+const reviewExpanded = ref({})
 const reviewMergeDlg = ref({ visible: false, item: null, groupRuleIds: [], keeperRuleId: null, defaultKeeperId: null, busy: false })
 const selectedSet = computed(() => {
   for (const category of tree.value) {
@@ -732,7 +792,12 @@ function publishedCountForSet(set) {
 const scopedReviews = computed(() => pendingReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
 const scopedResolved = computed(() => resolvedReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
 const tableBase = computed(() => reviewStatus.value === 'pending' ? scopedReviews.value : scopedResolved.value)
-const shownReviews = computed(() => tableBase.value.filter(item => {
+function reviewOwnRule(item) {
+  if (!item) return null
+  const id = item.draftRuleId ?? item.right?.id ?? null
+  return id == null ? null : (rulesById.value.get(id) || null)
+}
+function reviewPassesFilter(item) {
   if (reviewType.value !== 'all' && item.decisionType !== reviewType.value) return false
   if (reviewOnlyMergeable.value && !item.merge?.mergeable) return false
   const q = reviewKeyword.value.trim().toLowerCase()
@@ -741,7 +806,93 @@ const shownReviews = computed(() => tableBase.value.filter(item => {
     if (!text.includes(q)) return false
   }
   return true
-}))
+}
+function reviewGroupKey(item) {
+  if (!item || item.decisionType !== 'new_rule' || item.status !== 'pending') return null
+  const m = item.merge || {}
+  if (m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) {
+    const ids = [...(m.groupRuleIds || [])].sort((a, b) => a - b).join('-')
+    return `draft:${m.keeperRuleId ?? '?'}:${ids}`
+  }
+  if (m.kind === 'PUBLISHED' && m.candidate?.id != null && (m.relation === 'EQUAL' || m.relation === 'LOOSER')) {
+    return `published:${m.candidate.id}`
+  }
+  return null
+}
+function singleRow(item) {
+  return {
+    key: `item:${item.id}`,
+    kind: 'SINGLE',
+    item,
+    anchor: item,
+    keeperItem: null,
+    keeperRule: reviewOwnRule(item),
+    members: [],
+    items: [item]
+  }
+}
+function buildGroupRow(key, items) {
+  const kind = items[0].merge?.kind
+  if (kind === 'DRAFT_GROUP') {
+    const keeperId = items[0].merge?.keeperRuleId
+    const keeperItem = items.find(item => item.draftRuleId === keeperId) || items[0]
+    const members = items.filter(item => item.id !== keeperItem.id)
+    const keeperRule = reviewOwnRule(keeperItem) || rulesById.value.get(keeperId) || null
+    return {
+      key,
+      kind: 'GROUP_DRAFT',
+      group: true,
+      anchor: keeperItem,
+      keeperItem,
+      keeperRule,
+      members,
+      items
+    }
+  }
+  const candidate = items[0].merge?.candidate || {}
+  const keeperRule = rulesById.value.get(candidate.id) || { ...candidate, sources: [], clauseRef: '' }
+  return {
+    key,
+    kind: 'GROUP_PUBLISHED',
+    group: true,
+    anchor: items[0],
+    keeperItem: null,
+    keeperRule,
+    members: items,
+    items,
+    candidate
+  }
+}
+const shownRows = computed(() => {
+  const base = tableBase.value
+  if (reviewStatus.value !== 'pending') {
+    return base.filter(reviewPassesFilter).map(singleRow)
+  }
+  const groupMembers = new Map()
+  for (const item of scopedReviews.value) {
+    const key = reviewGroupKey(item)
+    if (!key) continue
+    if (!groupMembers.has(key)) groupMembers.set(key, [])
+    groupMembers.get(key).push(item)
+  }
+  const rows = []
+  const emitted = new Set()
+  for (const item of base) {
+    const key = reviewGroupKey(item)
+    if (!key) {
+      if (reviewPassesFilter(item)) rows.push(singleRow(item))
+      continue
+    }
+    if (emitted.has(key)) continue
+    emitted.add(key)
+    const items = groupMembers.get(key) || [item]
+    if (!items.some(reviewPassesFilter)) continue
+    rows.push(buildGroupRow(key, items))
+  }
+  return rows
+})
+const shownReviewCount = computed(() =>
+  shownRows.value.reduce((sum, row) => sum + (row.items?.length || 1), 0))
 const reviewKpis = computed(() => [
   { label: '待审核', value: scopedReviews.value.length },
   { label: '可合并', value: scopedReviews.value.filter(item => item.merge?.mergeable).length },
@@ -773,6 +924,215 @@ function reviewSeverity(item) {
 function reviewDslText(item) {
   const dsl = item.proposedDsl || item.right?.dsl || item.left?.dsl
   return explainDsl(dsl)
+}
+function relationLabel(rel) {
+  return { EQUAL: '同标准', LOOSER: '更宽', STRICTER: '更严', INCOMPARABLE: '不可比较' }[rel]
+    || (rel ? relationText(rel) : '')
+}
+function segmentLabel(segment) {
+  return { GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[segment] || ''
+}
+function stageLabel(stage) {
+  const map = {
+    LEASING: '公开招租', NOTICE: '招租公告', SCHEME: '招租方案', SCHEME_PUBLICITY: '方案公示',
+    PLATFORM_SUBMIT: '平台提交', CONTRACT: '合同管理', CONTRACT_FILING: '合同备案',
+    FILING: '备案', APPROVAL: '审批', DECISION: '内部决策', ADMISSION: '标的准入',
+    EXCEPTION: '非公开例外', APPRAISAL: '评估', GENERAL: '通用'
+  }
+  return map[stage] || stage || ''
+}
+function dimensionText(dim) {
+  if (!dim) return ''
+  const fieldLabels = {
+    lease_area_sqm: '面积', monthly_rent: '月租金', public_notice_days: '公示期限',
+    lease_term_months: '租赁期限', platform_type: '发布渠道', change_type: '变更类型',
+    lease_method: '招租方式', tenant_type: '承租对象', contract_type: '合同类型',
+    property_type: '物业类型', revenue_mode: '收益模式', entity_type: '主体类型'
+  }
+  const opLabels = { RANGE: '数值门槛', SET: '集合取值', EQ: '等值条件', FIELD: '字段比较', MATERIAL: '材料要求' }
+  return String(dim).split(',').map(part => {
+    if (part.startsWith('material:')) return `材料「${part.slice('material:'.length)}」`
+    const [field, opClass] = part.split('|')
+    const label = fieldLabels[field] || field
+    return opLabels[opClass] ? `${label}（${opLabels[opClass]}）` : label
+  }).filter(Boolean).join('、')
+}
+function rowKeeperName(row) {
+  if (row.kind === 'GROUP_PUBLISHED') {
+    const r = row.keeperRule || row.candidate || {}
+    return `${r.code || ''} ${r.name || ''}`.trim() || '已发布规则'
+  }
+  if (row.kind === 'GROUP_DRAFT') return reviewRuleName(row.keeperItem)
+  return reviewRuleName(row.item)
+}
+function rowKeeperSubline(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return '已发布规则 · 现行标准'
+  if (row.kind === 'GROUP_DRAFT') return reviewSubline(row.keeperItem)
+  return reviewSubline(row.item)
+}
+function reviewNameHint(item) {
+  const m = item?.merge
+  if (!m) return ''
+  if (m.kind === 'OBLIGATION_BRANCHES' && (m.familySize || 0) > 1) {
+    return `同一义务共 ${m.familySize} 条，条件不同需各自发布`
+  }
+  return ''
+}
+function rowScenario(row) {
+  return scenarioName(reviewMeta(row.anchor).scenario) || '—'
+}
+function rowSeverity(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.severity || row.anchor.proposedSeverity || ''
+  if (row.kind === 'GROUP_DRAFT') return row.keeperItem.proposedSeverity || row.keeperRule?.severity || ''
+  return reviewSeverity(row.item)
+}
+function rowDslText(row) {
+  if (row.kind === 'GROUP_PUBLISHED') {
+    const first = row.members[0]
+    return explainDsl(first?.proposedDsl || reviewOwnRule(first)?.dsl) || '—'
+  }
+  if (row.kind === 'GROUP_DRAFT') {
+    return explainDsl(row.keeperRule?.dsl || row.keeperItem.proposedDsl) || '—'
+  }
+  return reviewDslText(row.item) || '—'
+}
+function rowLeft(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return null
+  if (row.kind === 'GROUP_DRAFT') return row.keeperItem.left || null
+  return row.item.left || null
+}
+function reviewBasisRule(item) {
+  return reviewOwnRule(item) || { sources: [], clauseRef: item?.clauseNo || '' }
+}
+function rowKeeperBasisRule(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule || { sources: [], clauseRef: '' }
+  if (row.kind === 'GROUP_DRAFT') return reviewBasisRule(row.keeperItem)
+  return reviewBasisRule(row.item)
+}
+function rowKeeperBasisText(row) {
+  return basisText(rowKeeperBasisRule(row))
+}
+function rowKeeperBasisTitle(row) {
+  const rule = rowKeeperBasisRule(row)
+  return basisTitle(rule) || rule.clauseRef || ''
+}
+function memberBasisText(item) {
+  return basisText(reviewBasisRule(item))
+}
+function memberBasisTitle(item) {
+  const rule = reviewBasisRule(item)
+  return basisTitle(rule) || rule.clauseRef || ''
+}
+function isReviewExpanded(row) {
+  return !!reviewExpanded.value[row?.key]
+}
+function toggleReviewExpand(row) {
+  reviewExpanded.value = { ...reviewExpanded.value, [row.key]: !reviewExpanded.value[row.key] }
+}
+function rowVisibleMembers(row) {
+  const list = row.members || []
+  if (!list.length) return []
+  return isReviewExpanded(row) ? list : [list[0]]
+}
+function rowHiddenMemberCount(row) {
+  return Math.max(0, (row.members || []).length - 1)
+}
+function memberLabel(item) {
+  if (!item) return ''
+  const code = item.right?.code || ''
+  const name = reviewRuleName(item)
+  return [code, name].filter(Boolean).join(' ')
+}
+function memberRelationText(item, row) {
+  const rel = row.kind === 'GROUP_DRAFT' ? item.merge?.keeperRelation : item.merge?.relation
+  return relationLabel(rel)
+}
+function mergeDetailMembers(row) {
+  return (row.members || []).map(item => ({
+    item,
+    rule: reviewOwnRule(item),
+    relation: row.kind === 'GROUP_DRAFT' ? item.merge?.keeperRelation : item.merge?.relation
+  }))
+}
+function mergeKeeperLabel(row) {
+  if (row.kind === 'GROUP_PUBLISHED') {
+    const r = row.keeperRule || row.candidate || {}
+    return `${r.code || ''} ${r.name || ''}`.trim()
+  }
+  return reviewRuleName(row.keeperItem)
+}
+function mergeKeeperSeverity(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.severity || ''
+  return row.keeperItem.proposedSeverity || row.keeperRule?.severity || ''
+}
+function mergeKeeperDslText(row) {
+  const rule = row.kind === 'GROUP_PUBLISHED' ? row.keeperRule : (reviewOwnRule(row.keeperItem) || row.keeperRule)
+  return explainDsl(rule?.dsl || row.keeperItem?.proposedDsl) || '—'
+}
+function mergeKeeperSources(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return sourceList(row.keeperRule)
+  return sourceList(reviewOwnRule(row.keeperItem))
+}
+function mergeKeeperFallback(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.clauseRef || '—'
+  return row.keeperItem.clauseNo || '—'
+}
+function mergeMemberNames(row) {
+  return (row.members || []).map(item => `「${memberLabel(item)}」`).join('、')
+}
+function mergeGroupConclusion(row) {
+  const bs = (row.members || []).map(item => reviewRuleName(item)).join('、')
+  const a = mergeKeeperLabel(row)
+  return bs ? `${bs} 并入 ${a}` : `保留 ${a}`
+}
+function mergeGroupRelationLabel(row) {
+  const rels = (row.members || []).map(item =>
+    row.kind === 'GROUP_DRAFT' ? item.merge?.keeperRelation : item.merge?.relation).filter(Boolean)
+  if (!rels.length) return '同一义务'
+  return [...new Set(rels.map(relationLabel))].join(' / ')
+}
+function mergeReasonObligation(row) {
+  const meta = reviewMeta(row.anchor)
+  const parts = []
+  const scenario = scenarioName(meta.scenario)
+  if (scenario) parts.push(scenario)
+  const seg = segmentLabel(meta.leaseSegment)
+  if (seg) parts.push(seg)
+  const stage = row.anchor.merge?.stage || row.members?.[0]?.merge?.stage
+  if (stage && stage !== 'GENERAL') parts.push(stageLabel(stage))
+  const dp = row.keeperRule?.decisionPoint || row.anchor.merge?.decisionPoint
+  if (dp) {
+    const p = points.value.find(x => x.code === dp)
+    parts.push(`判定点 ${p ? `${p.name}（${p.code}）` : dp}`)
+  }
+  return parts.length ? `${parts.join(' · ')}，属于同一义务` : '属于同一义务'
+}
+function mergeReasonDimension(row) {
+  const dim = row.anchor.merge?.dimension || row.members?.[0]?.merge?.dimension
+  const label = dimensionText(dim)
+  return label ? `条件维度一致：${label}` : '条件维度一致'
+}
+function mergeCompareLines(row) {
+  const a = mergeKeeperLabel(row)
+  return mergeDetailMembers(row).map(({ item, relation }) => {
+    const b = reviewRuleName(item)
+    if (relation === 'EQUAL') return `${b} 与 ${a} 判定标准相同`
+    if (relation === 'LOOSER') return `${b} 条件更宽，${a} 的判定标准已覆盖它，合并后不降低标准`
+    if (relation === 'STRICTER') return `${b} 比 ${a} 更严，不能直接并入`
+    return `${b} 与 ${a} 的判定标准不可直接比较`
+  })
+}
+function mergeReasonBasis(row) {
+  const aSources = mergeKeeperSources(row)
+  const aLabel = aSources.length ? basisLabelOf({ sources: aSources }) : mergeKeeperFallback(row)
+  const parts = [`A 依据：${aLabel}`]
+  for (const { item, rule } of mergeDetailMembers(row)) {
+    const bSources = sourceList(rule)
+    const bLabel = bSources.length ? basisLabelOf({ sources: bSources }) : (item.clauseNo || '—')
+    parts.push(`${reviewRuleName(item)} 依据：${bLabel}`)
+  }
+  if (row.kind === 'GROUP_PUBLISHED') parts.push('并入后 B 的出处记为 A 的纳入依据')
+  return parts.join('；')
 }
 function mergeTagText(item) {
   const m = item?.merge
@@ -828,8 +1188,22 @@ function ruleDslSummary(rule) {
   return rule ? explainDsl(rule.dsl) : ''
 }
 function openReviewDetail(row) {
-  reviewDlg.value = { visible: true, item: row }
+  reviewDlg.value = { visible: true, item: row, group: null }
 }
+function openReviewRow(row) {
+  if (row.group) {
+    reviewDlg.value = { visible: true, item: row.anchor, group: row }
+  } else {
+    openReviewDetail(row.item)
+  }
+}
+const reviewDialogTitle = computed(() => {
+  const row = reviewDlg.value.group
+  if (row) return `合并详情 · ${rowKeeperName(row)}`
+  const item = reviewDlg.value.item
+  return item ? `${reviewTitle(item.decisionType)} · ${reviewRuleName(item)}` : '审核详情'
+})
+const singleDetailSources = computed(() => sourceList(reviewOwnRule(reviewDlg.value.item)))
 function reviewDetail(item) {
   if (item.decisionType !== 'add_basis') return item.detail
   const clause = `${item.clauseNo ? item.clauseNo + ' ' : ''}${item.proposedName || item.itemText || '该条款项'}`
@@ -1075,6 +1449,40 @@ async function mergeIntoPublished(row) {
     ElMessage.error(e.response?.data?.message || '合并失败')
     await Promise.all([loadReviews(), load()])
   }
+}
+function runGroupPrimary(row) {
+  if (row.kind === 'GROUP_DRAFT') {
+    openMergeGroup(row.keeperItem)
+    return
+  }
+  if (row.kind === 'GROUP_PUBLISHED') {
+    mergeGroupIntoPublished(row)
+  }
+}
+async function mergeGroupIntoPublished(row) {
+  const cand = row.keeperRule || row.candidate
+  const members = row.members || []
+  if (!cand || !members.length) return
+  const names = members.map(item => `「${reviewRuleName(item)}」`).join('、')
+  try {
+    await ElMessageBox.confirm(
+      `将把 ${names} 作为纳入依据并入已发布规则「${cand.code} ${cand.name}」，草稿不单独发布。`,
+      '并入已发布规则',
+      { type: 'warning', confirmButtonText: '确认并入', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  for (const item of members) {
+    try {
+      await resolveRuleReview(item.id, 'merge_into', null, null, { targetRuleId: cand.id })
+    } catch (e) {
+      ElMessage.error(e.response?.data?.message || '合并失败')
+      await Promise.all([loadReviews(), load()])
+      return
+    }
+  }
+  reviewDlg.value.visible = false
+  ElMessage.success(`已并入 ${cand.code}，共 ${members.length} 条草稿已标记为已合并`)
+  await Promise.all([loadReviews(), load()])
 }
 function openMergeGroup(row) {
   const m = row.merge || {}
@@ -1579,6 +1987,26 @@ onMounted(() => {
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .merge-hint { color: #a0aec0; font-size: 12px; line-height: 1.4; margin-top: 2px; }
 .basis-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-main { font-weight: 600; color: #1f2d3d; }
+.merge-weak { color: #a0aec0; font-size: 12px; line-height: 1.5; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.weak-rel { color: #b6c0cd; }
+.basis-weak { color: #a0aec0; font-size: 12px; margin-top: 2px; }
+.merge-verdict { border: 1px solid #dce9d8; background: #f6fbf4; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.merge-verdict-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.merge-verdict-head b { font-size: 14px; }
+.merge-reasons { margin: 0; padding: 0; list-style: none; }
+.merge-reasons li { font-size: 13px; color: #3d4d63; line-height: 1.7; padding-left: 18px; position: relative; }
+.merge-reasons li::before { content: '✓'; position: absolute; left: 0; color: #6aa84f; }
+.reason-label { display: inline-block; min-width: 64px; color: #7b8aa0; margin-right: 8px; }
+.merge-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.merge-side { border: 1px solid #e6edf7; border-radius: 8px; padding: 10px 12px; background: #fff; }
+.merge-side-keeper { border-color: #b9d7a8; background: #fbfef9; }
+.merge-side-column { display: flex; flex-direction: column; gap: 10px; }
+.merge-side-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.side-badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; }
+.side-badge.keep { background: #e8f5e1; color: #3f7a2d; }
+.side-badge.merge { background: #eef2f7; color: #6b7a8d; }
+.rule-dsl { font-size: 13px; color: #3d4d63; line-height: 1.6; }
 .cond { display: flex; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f3f8; font-size: 13px; }
 .cond span { color: #7b8aa0; }
 .rule-source { border: 1px solid #e6edf7; background: #f8fbff; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }

@@ -107,6 +107,12 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                     .anyMatch(r -> Objects.equals(r.getId(), draft.getId()));
             boolean groupMergeable = draftInDuplicateGroup && duplicateGroup.size() > 1;
             Long keeperId = groupMergeable ? branchKeeper.getId() : null;
+            String keeperRelation = null;
+            if (groupMergeable) {
+                keeperRelation = Objects.equals(draft.getId(), branchKeeper.getId()) ? "EQUAL"
+                        : RuleStrictness.compare(draft.getDsl(), draft.getSeverity(),
+                                branchKeeper.getDsl(), branchKeeper.getSeverity()).name();
+            }
 
             Rule candidate = null;
             RuleStrictness.Relation bestRelation = null;
@@ -163,6 +169,12 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                     ? duplicateGroup.stream().map(Rule::getId).toList()
                     : List.of(draft.getId()));
             merge.put("keeperRuleId", keeperId);
+            merge.put("keeperRelation", keeperRelation);
+            merge.put("keeper", groupMergeable ? brief(branchKeeper) : null);
+            merge.put("stage", sig.stage());
+            merge.put("dimension", sig.dimension());
+            merge.put("decisionPoint", sig.decisionPoint());
+            merge.put("decisionRole", sig.decisionRole());
             merge.put("familySize", familyDrafts.size());
             merge.put("familyRuleIds", familyDrafts.stream().map(Rule::getId).toList());
             merge.put("defaultAction", defaultAction);
