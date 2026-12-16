@@ -38,12 +38,12 @@ function policyTitleText(title) {
   return `《${raw.replace(/^《+/, '').replace(/》+$/, '')}》`
 }
 function roleLabel(role) {
-  if (role === 'INCLUDED') return '补充依据'
+  if (role === 'INCLUDED') return '纳入依据'
   if (role === 'REFERENCE') return '参照'
   return '主依据'
 }
 function roleHint(role) {
-  return role === 'INCLUDED' ? '同一义务的补充出处，已归入本规则' : ''
+  return role === 'INCLUDED' ? '并入本规则的同一条款出处' : ''
 }
 </script>
 

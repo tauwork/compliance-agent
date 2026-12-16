@@ -283,14 +283,24 @@ function parseMissingFields(raw) {
 }
 function reviewFromItem(item) {
   const cov = coverageFor(item)
-  const linked = rulesByItem.value.get(item.id) || []
+  const linked = [...(rulesByItem.value.get(item.id) || [])]
   let relation = ''
+  const allRules = rules.value || []
+  const addRelated = (target) => {
+    if (target && !linked.some(itemRule => itemRule.id === target.id)) linked.push(target)
+  }
+  for (const rule of [...linked]) {
+    if (rule.mergedInto == null) continue
+    const target = allRules.find(itemRule => itemRule.id === rule.mergedInto)
+    addRelated(target)
+    relation = target?.clauseRef ? `与${target.clauseRef}同一规则` : '与另一条款同一规则'
+  }
   for (const review of reviews.value || []) {
-    if (review.decisionType !== 'add_basis' || review.itemId !== item.id) continue
-    const ruleId = review.publishedRuleId || review.draftRuleId
-    const rule = (rules.value || []).find(itemRule => itemRule.id === ruleId)
-    if (rule && !linked.some(itemRule => itemRule.id === rule.id)) linked.push(rule)
-    relation = rule?.clauseRef ? `与${rule.clauseRef}同一规则` : '与另一条款同一规则'
+    if (review.decisionType !== 'new_rule' || !review.merge?.candidate) continue
+    if (review.draftRuleId == null || !linked.some(rule => rule.id === review.draftRuleId)) continue
+    const target = allRules.find(itemRule => itemRule.id === review.merge.candidate.id) || review.merge.candidate
+    addRelated(target)
+    relation = target?.clauseRef ? `与${target.clauseRef}同一规则` : '与另一条款同一规则'
   }
   const pending = (reviews.value || []).some(review => review.status === 'pending' && (
     review.itemId === item.id || review.otherItemId === item.id

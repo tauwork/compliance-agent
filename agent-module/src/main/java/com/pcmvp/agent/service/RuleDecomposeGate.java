@@ -8,7 +8,9 @@ import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.policy.structure.semantic.ScopeOverlap;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleReview;
+import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.service.RuleReviewService;
 import org.springframework.stereotype.Service;
@@ -29,13 +31,15 @@ public class RuleDecomposeGate {
     private final ClauseMapper clauses;
     private final RuleReviewService reviews;
     private final PolicyMapper policies;
+    private final RuleSourceMapper sources;
 
     public RuleDecomposeGate(RuleMapper rules, ClauseMapper clauses, RuleReviewService reviews,
-                             PolicyMapper policies) {
+                             PolicyMapper policies, RuleSourceMapper sources) {
         this.rules = rules;
         this.clauses = clauses;
         this.reviews = reviews;
         this.policies = policies;
+        this.sources = sources;
     }
 
     /**
@@ -71,6 +75,18 @@ public class RuleDecomposeGate {
                 clausePolicy.put(clause.getId(), clause.getPolicyId());
             }
         }
+        // 已发布规则的现有来源：重新拆分时同一(政策, 条款)不再重复生成待办
+        Set<String> existingSources = new HashSet<>();
+        List<Long> publishedIds = published.stream().map(Rule::getId).filter(Objects::nonNull).toList();
+        if (!publishedIds.isEmpty()) {
+            for (RuleSource source : sources.selectList(new LambdaQueryWrapper<RuleSource>()
+                    .in(RuleSource::getRuleId, publishedIds))) {
+                if (source.getPolicyId() != null && source.getClauseId() != null) {
+                    existingSources.add(RuleAdmission.sourceKey(source.getRuleId(),
+                            source.getPolicyId(), source.getClauseId()));
+                }
+            }
+        }
         // 重叠提示直接以 policy 表为准：title + 生效/失效日期拼文案，静态适用范围维度已下线
         Map<Long, ScopeOverlap.Scope> scopes = new HashMap<>();
         Set<Long> policyIds = new HashSet<>(clausePolicy.values());
@@ -82,7 +98,7 @@ public class RuleDecomposeGate {
             }
         }
         return RuleAdmission.classify(policyId, leaseSegment, incoming, published, reviews.resolvedFingerprints(),
-                clausePolicy, (left, right) -> scopeLabel(scopes, left, right));
+                existingSources, clausePolicy, (left, right) -> scopeLabel(scopes, left, right));
     }
 
     public void save(long policyId, List<RuleAdmission.Decision> decisions) {
@@ -144,9 +160,6 @@ public class RuleDecomposeGate {
                 }
             } else if ("new_rule".equals(decision.type()) || row.getDraftRuleId() == null) {
                 row.setDraftRuleId(right.getId());
-            }
-            if (right.getClauseId() != null && "add_basis".equals(decision.type())) {
-                row.setClauseId(right.getClauseId());
             }
         }
         if ("coverage".equals(decision.type()) && right != null) {

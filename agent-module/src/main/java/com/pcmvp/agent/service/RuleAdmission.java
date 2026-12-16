@@ -41,7 +41,8 @@ public final class RuleAdmission {
     }
 
     public static Result classify(long policyId, String leaseSegment, List<Rule> incoming, List<Rule> published,
-                                  Set<String> resolved, Map<Long, Long> clausePolicy,
+                                  Set<String> resolved, Set<String> existingSources,
+                                  Map<Long, Long> clausePolicy,
                                   BiFunction<Long, Long, String> scopeLabel) {
         Map<String, Rule> publishedByKey = new LinkedHashMap<>();
         Map<String, List<Rule>> publishedByCanon = new LinkedHashMap<>();
@@ -74,11 +75,12 @@ public final class RuleAdmission {
             Long draftPolicy = policyOf(draft, policyId, clausePolicy, true);
             Rule same = publishedByKey.get(key);
             if (same != null && label(scopeLabel, policyOf(same, policyId, clausePolicy, false), draftPolicy) != null) {
-                if (draft.getItemId() != null && !draft.getItemId().equals(same.getItemId())) {
-                    add(decisions, seen, resolved, basis(leaseSegment, same, draft, label(scopeLabel,
-                            policyOf(same, policyId, clausePolicy, false), draftPolicy)));
+                // 同一标准：同一条款项、或该(政策, 条款)已是该规则来源时静默跳过；
+                // 其余来源落草稿进入待合并，由合并顾问指向同条已发布规则。
+                if (draft.getItemId() == null || draft.getItemId().equals(same.getItemId())
+                        || isExistingSource(existingSources, same, draftPolicy, draft)) {
+                    continue;
                 }
-                continue;
             }
             Rule onItem = draft.getItemId() == null ? null : publishedByItem.get(draft.getItemId());
             if (onItem != null && !canon.equals(RuleCanonical.of(onItem.getDsl()))) {
@@ -88,28 +90,24 @@ public final class RuleAdmission {
             }
             Rule publishedConflict = conflictWith(publishedByCanon.get(canon), draft, policyId, clausePolicy, scopeLabel);
             if (publishedConflict != null) {
-                Rule kept = admit(draft, key, toInsert, admitted);
-                if (kept != draft && draft.getItemId() != null) {
-                    add(decisions, seen, resolved, basis(leaseSegment, kept, draft,
-                            label(scopeLabel, draftPolicy, draftPolicy)));
+                if (admitted.containsKey(key)) {
+                    continue;
                 }
-                add(decisions, seen, resolved, conflict(leaseSegment, publishedConflict, kept, label(scopeLabel,
+                admit(draft, key, toInsert, admitted);
+                add(decisions, seen, resolved, conflict(leaseSegment, publishedConflict, draft, label(scopeLabel,
                         policyOf(publishedConflict, policyId, clausePolicy, false), draftPolicy)));
                 continue;
             }
-            Rule prior = admitted.get(key);
-            if (prior != null) {
-                add(decisions, seen, resolved, basis(leaseSegment, prior, draft, label(scopeLabel,
-                        policyOf(prior, policyId, clausePolicy, false), draftPolicy)));
+            if (draft.getItemId() == null && admitted.containsKey(key)) {
                 continue;
             }
             Rule otherNew = otherSeverity(admitted, canon, key);
-            Rule kept = admit(draft, key, toInsert, admitted);
+            admit(draft, key, toInsert, admitted);
             if (otherNew != null) {
-                add(decisions, seen, resolved, conflict(leaseSegment, otherNew, kept, label(scopeLabel,
+                add(decisions, seen, resolved, conflict(leaseSegment, otherNew, draft, label(scopeLabel,
                         policyOf(otherNew, policyId, clausePolicy, false), draftPolicy)));
             } else {
-                add(decisions, seen, resolved, fresh(leaseSegment, kept, label(scopeLabel, draftPolicy, draftPolicy)));
+                add(decisions, seen, resolved, fresh(leaseSegment, draft, label(scopeLabel, draftPolicy, draftPolicy)));
             }
         }
 
@@ -142,14 +140,23 @@ public final class RuleAdmission {
         return new Result(List.copyOf(toInsert), List.copyOf(decisions));
     }
 
-    private static Rule admit(Rule draft, String key, List<Rule> toInsert, Map<String, Rule> admitted) {
-        Rule kept = admitted.get(key);
-        if (kept != null) {
-            return kept;
-        }
+    private static void admit(Rule draft, String key, List<Rule> toInsert, Map<String, Rule> admitted) {
         toInsert.add(draft);
-        admitted.put(key, draft);
-        return draft;
+        admitted.putIfAbsent(key, draft);
+    }
+
+    /** 该规则的来源集合里是否已有这条(政策, 条款)。 */
+    private static boolean isExistingSource(Set<String> existingSources, Rule published,
+                                            Long policyId, Rule draft) {
+        if (existingSources == null || existingSources.isEmpty()
+                || published.getId() == null || draft.getClauseId() == null) {
+            return false;
+        }
+        return existingSources.contains(sourceKey(published.getId(), policyId, draft.getClauseId()));
+    }
+
+    public static String sourceKey(Long ruleId, Long policyId, Long clauseId) {
+        return ruleId + "|" + policyId + "|" + clauseId;
     }
 
     private static Rule conflictWith(List<Rule> sameCanon, Rule draft, long policyId, Map<Long, Long> clausePolicy,
@@ -183,13 +190,6 @@ public final class RuleAdmission {
             return;
         }
         decisions.add(decision);
-    }
-
-    private static Decision basis(String leaseSegment, Rule rule, Rule extra, String scope) {
-        return new Decision("add_basis", fingerprint(leaseSegment, "basis", RuleCanonical.of(extra.getDsl()),
-                String.valueOf(rule.getItemId()), String.valueOf(extra.getItemId())), scope, rule, extra, extra.getItemId(), extra.getClauseRef(),
-                extra.getEvidenceQuote(), extra.getDsl(), extra.getName(), extra.getSeverity(),
-                "标准与「" + rule.getName() + "」相同，可补充依据 " + text(extra.getClauseRef()), null);
     }
 
     private static Decision update(String leaseSegment, Rule published, Rule draft, String scope) {
@@ -261,7 +261,4 @@ public final class RuleAdmission {
         return rule.getSeverity() == null ? "" : rule.getSeverity();
     }
 
-    private static String text(String value) {
-        return value == null || value.isBlank() ? "另一条款" : value;
-    }
 }

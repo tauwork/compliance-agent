@@ -17,22 +17,35 @@ class RuleAdmissionTest {
         Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"value\":\"SEIZED\",\"op\":\"eq\",\"field\":\"property_status\"}]");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
-                Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
+                Set.of(), Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertTrue(result.decisions().isEmpty());
     }
 
     @Test
-    void anotherClauseBecomesBasisReview() {
+    void anotherClauseBecomesMergeCandidateDraft() {
         Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         published.setItemId(100L);
         Rule incoming = rule(null, 11L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         incoming.setItemId(200L);
         incoming.setClauseRef("第七条");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
-                Set.of(), Map.of(10L, 16L, 11L, 16L), (a, b) -> "本文档");
-        assertTrue(result.toInsert().isEmpty());
-        assertEquals("add_basis", result.decisions().get(0).type());
+                Set.of(), Set.of(), Map.of(10L, 16L, 11L, 16L), (a, b) -> "本文档");
+        assertEquals(1, result.toInsert().size(), "同标准的另一个出处落草稿，进入待合并");
+        assertEquals("new_rule", result.decisions().get(0).type());
+    }
+
+    @Test
+    void existingSourceIsSkippedSilently() {
+        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        published.setItemId(100L);
+        Rule incoming = rule(null, 11L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        incoming.setItemId(200L);
+        RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
+                Set.of(), Set.of(RuleAdmission.sourceKey(1L, 16L, 11L)),
+                Map.of(10L, 16L, 11L, 16L), (a, b) -> "本文档");
+        assertTrue(result.toInsert().isEmpty(), "该(政策, 条款)已是规则来源，重新拆分不再生成草稿");
+        assertTrue(result.decisions().isEmpty(), "不再生成补充依据待办");
     }
 
     @Test
@@ -42,7 +55,7 @@ class RuleAdmissionTest {
         Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         incoming.setItemId(100L);
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
-                Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
+                Set.of(), Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertEquals("update", result.decisions().get(0).type());
     }
@@ -53,7 +66,7 @@ class RuleAdmissionTest {
         String rejected = com.pcmvp.rule.service.RuleCanonical.fingerprint("reject", "",
                 com.pcmvp.rule.service.RuleCanonical.of(incoming.getDsl()), "红");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(),
-                Set.of(rejected), Map.of(10L, 16L), (a, b) -> "本文档");
+                Set.of(rejected), Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
         assertTrue(result.decisions().isEmpty());
     }
@@ -71,9 +84,9 @@ class RuleAdmissionTest {
         second.setItemId(571L);
 
         RuleAdmission.Result firstResult = RuleAdmission.classify(7, null, List.of(first), List.of(published),
-                Set.of(), Map.of(20L, 7L, 10L, 1L), (a, b) -> "跨政策");
+                Set.of(), Set.of(), Map.of(20L, 7L, 10L, 1L), (a, b) -> "跨政策");
         RuleAdmission.Result secondResult = RuleAdmission.classify(8, null, List.of(second), List.of(published),
-                Set.of(), Map.of(30L, 8L, 10L, 1L), (a, b) -> "跨政策");
+                Set.of(), Set.of(), Map.of(30L, 8L, 10L, 1L), (a, b) -> "跨政策");
 
         assertEquals(1, firstResult.decisions().size());
         assertEquals(1, secondResult.decisions().size());

@@ -49,7 +49,6 @@
             <el-radio-button value="conflict">冲突 {{ reviewCount('conflict') }}</el-radio-button>
             <el-radio-button value="update">建议更新 {{ reviewCount('update') }}</el-radio-button>
             <el-radio-button value="new_rule">新规则 {{ reviewCount('new_rule') }}</el-radio-button>
-            <el-radio-button value="add_basis">补充依据 {{ reviewCount('add_basis') }}</el-radio-button>
             <el-radio-button value="coverage">覆盖范围 {{ reviewCount('coverage') }}</el-radio-button>
           </el-radio-group>
           <el-radio-group v-model="reviewStatus" size="small" @change="loadResolved">
@@ -502,24 +501,16 @@
         </div>
         <div v-else class="review-cols">
           <div>
-            <div class="hint">{{ reviewDlg.item.decisionType === 'add_basis' ? '已有规则' : '现行' }}</div>
+            <div class="hint">现行</div>
             <div v-if="reviewDlg.item.left">{{ reviewDlg.item.left.code }} {{ reviewDlg.item.left.name }}（{{ reviewDlg.item.left.severity }}）</div>
             <div v-if="reviewDlg.item.left">{{ explainDsl(reviewDlg.item.left.dsl) }}</div>
             <div v-else class="hint">还没有已发布规则</div>
           </div>
           <div>
-            <div class="hint">{{ reviewDlg.item.decisionType === 'add_basis' ? '新出处条款' : '这次拆出' }}</div>
-            <template v-if="reviewDlg.item.decisionType === 'add_basis'">
-              <div v-if="reviewDlg.item.proposedName">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
-              <div v-else class="hint">{{ reviewDlg.item.clauseNo || '条款' }}</div>
-              <div v-if="reviewDlg.item.proposedDsl">{{ explainDsl(reviewDlg.item.proposedDsl) }}</div>
-              <div v-else class="hint">{{ reviewDlg.item.itemText || '该条款项' }}</div>
-            </template>
-            <template v-else>
-              <div v-if="reviewDlg.item.decisionType === 'update'">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
-              <div v-else-if="reviewDlg.item.right">{{ reviewDlg.item.right.name }}（{{ reviewDlg.item.right.severity }}）</div>
-              <div>{{ explainDsl(reviewDlg.item.decisionType === 'update' ? reviewDlg.item.proposedDsl : (reviewDlg.item.right && reviewDlg.item.right.dsl)) }}</div>
-            </template>
+            <div class="hint">这次拆出</div>
+            <div v-if="reviewDlg.item.decisionType === 'update'">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
+            <div v-else-if="reviewDlg.item.right">{{ reviewDlg.item.right.name }}（{{ reviewDlg.item.right.severity }}）</div>
+            <div>{{ explainDsl(reviewDlg.item.decisionType === 'update' ? reviewDlg.item.proposedDsl : (reviewDlg.item.right && reviewDlg.item.right.dsl)) }}</div>
           </div>
         </div>
         <RuleSourceList :sources="singleDetailSources" title="待审条款依据" />
@@ -922,7 +913,7 @@ function reviewCount(type) {
   return tableBase.value.filter(item => item.decisionType === type).length
 }
 function reviewTitle(type) {
-  return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', add_basis: '补充依据', coverage: '覆盖范围' }[type] || type
+  return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', coverage: '覆盖范围' }[type] || type
 }
 function rowCode(row) {
   if (row.kind === 'GROUP_PUBLISHED') {
@@ -1165,7 +1156,7 @@ function mergeReasonBasis(row) {
 }
 function mergeTagText(item) {
   const m = item?.merge
-  if (!m) return item?.decisionType === 'add_basis' ? '可补充依据' : '—'
+  if (!m) return '—'
   if (m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) return `同组 ${m.groupSize} 条`
   if (!m.candidate) {
     if ((m.familySize || 0) > 1) return `同一义务 ${m.familySize} 条`
@@ -1204,7 +1195,6 @@ function resolutionText(res) {
     approve: '已通过发布', reject: '已驳回', merge_into: '已并入已发布规则',
     replace_published: '已替换现行标准', merge_drafts: '已并入保留草稿',
     keep_published: '保留现行', replace: '已替换为新标准',
-    add_basis: '已记为补充依据', skip_basis: '未记录依据',
     pick_left: '采用左边', pick_right: '采用右边',
     keep_both: '两条都保留', keep_wider: '只留更宽'
   }[res] || res || '已处理'
@@ -1234,9 +1224,7 @@ const reviewDialogTitle = computed(() => {
 })
 const singleDetailSources = computed(() => sourceList(reviewOwnRule(reviewDlg.value.item)))
 function reviewDetail(item) {
-  if (item.decisionType !== 'add_basis') return item.detail
-  const clause = `${item.clauseNo ? item.clauseNo + ' ' : ''}${item.proposedName || item.itemText || '该条款项'}`
-  return `「${clause}」与已有规则「${item.left?.name || '已有规则'}」判断标准相同，是否把它记为该规则的补充依据？`
+  return item.detail
 }
 function reviewSummary(item) {
   const text = reviewDetail(item) || ''
@@ -1252,7 +1240,6 @@ function reviewActions(type) {
   if (type === 'conflict') return [{ resolution: 'pick_left', label: '采用左边', type: 'primary' }, { resolution: 'pick_right', label: '采用右边', type: '' }]
   if (type === 'update') return [{ resolution: 'keep_published', label: '保留现行', type: '' }, { resolution: 'replace', label: '替换为新标准', type: 'primary' }]
   if (type === 'new_rule') return [{ resolution: 'approve', label: '通过', type: 'primary' }, { resolution: 'reject', label: '驳回', type: 'danger' }]
-  if (type === 'add_basis') return [{ resolution: 'add_basis', label: '记为补充依据', type: 'primary' }, { resolution: 'skip_basis', label: '不记录', type: '' }]
   return [{ resolution: 'keep_both', label: '两条都进入预审', type: 'primary' }, { resolution: 'keep_wider', label: '只留更宽的一条', type: '' }]
 }
 function familyTitle(plan) {

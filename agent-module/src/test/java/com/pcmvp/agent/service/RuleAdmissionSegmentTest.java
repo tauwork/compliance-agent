@@ -8,7 +8,9 @@ import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.service.RuleReviewService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,7 +44,8 @@ class RuleAdmissionSegmentTest {
     private final ClauseMapper clauses = mock(ClauseMapper.class);
     private final RuleReviewService reviews = mock(RuleReviewService.class);
     private final PolicyMapper policies = mock(PolicyMapper.class);
-    private final RuleDecomposeGate gate = new RuleDecomposeGate(rules, clauses, reviews, policies);
+    private final RuleSourceMapper sources = mock(RuleSourceMapper.class);
+    private final RuleDecomposeGate gate = new RuleDecomposeGate(rules, clauses, reviews, policies, sources);
 
     @SuppressWarnings("unchecked")
     private void stub(Rule collective, Rule government) {
@@ -51,22 +54,40 @@ class RuleAdmissionSegmentTest {
                 .thenReturn(List.of(clause(10L, 16L), clause(20L, 16L), clause(30L, 16L)));
         when(policies.selectList(any(Wrapper.class))).thenReturn(List.of(policy(16L)));
         when(reviews.resolvedFingerprints()).thenReturn(Set.of());
+        when(sources.selectList(any(Wrapper.class))).thenReturn(List.of());
     }
 
     @Test
     void otherSegmentPublishedRuleIsIgnored() {
-        Rule collective = published(1L, 10L, "COLLECTIVE", 100L);
+        // 集体条线同条款项发布过不同标准：若参与比对会按同一 itemId 报 update
+        Rule collective = published(1L, 10L, "COLLECTIVE", 300L);
+        collective.setDsl("[{\"field\":\"deposit_amount\",\"op\":\"gt\",\"value\":3}]");
         Rule government = published(2L, 20L, "GOVERNMENT", 200L);
         stub(collective, government);
 
         Rule incoming = draft(30L, 300L);
         RuleAdmission.Result result = gate.classify(16L, "GOVERNMENT", List.of(incoming));
 
-        assertTrue(result.toInsert().isEmpty(), "同条线已有同标准规则，不重复建草稿");
+        assertEquals(1, result.toInsert().size(), "同条线同标准落草稿进待合并");
         assertEquals(1, result.decisions().size());
-        assertEquals("add_basis", result.decisions().get(0).type());
-        assertEquals(2L, result.decisions().get(0).left().getId(), "只能和同条线的已发布规则比对");
+        assertEquals("new_rule", result.decisions().get(0).type(), "另一条线的同 itemId 规则不能判成 update");
         verify(reviews).resolvedFingerprints();
+    }
+
+    @Test
+    void existingSourceSkipsSilently() {
+        Rule government = published(2L, 20L, "GOVERNMENT", 200L);
+        stub(government, government);
+        RuleSource source = new RuleSource();
+        source.setRuleId(2L);
+        source.setPolicyId(16L);
+        source.setClauseId(30L);
+        when(sources.selectList(any(Wrapper.class))).thenReturn(List.of(source));
+
+        RuleAdmission.Result result = gate.classify(16L, "GOVERNMENT", List.of(draft(30L, 300L)));
+
+        assertTrue(result.toInsert().isEmpty(), "该(政策, 条款)已是规则来源，静默跳过");
+        assertTrue(result.decisions().isEmpty());
     }
 
     @Test

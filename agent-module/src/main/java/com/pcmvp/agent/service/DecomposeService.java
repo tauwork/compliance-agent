@@ -258,11 +258,6 @@ public class DecomposeService {
         for (Rule r : stored) {
             if (r.getItemId() != null) ruleItemIds.add(r.getItemId());
         }
-        for (RuleAdmission.Decision decision : admitted.decisions()) {
-            if ("add_basis".equals(decision.type()) && decision.itemId() != null) {
-                ruleItemIds.add(decision.itemId());
-            }
-        }
         coverage.backfillItems(policyId, clauses, items, ruleItemIds, gaps, rulePromptVersion());
         Map<String, Object> coverageSummary = coverage.coverage(policyId);
         bindReviewScenario(p, stored);

@@ -2,10 +2,8 @@ package com.pcmvp.rule.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.rule.domain.Rule;
-import com.pcmvp.rule.domain.RuleBasis;
 import com.pcmvp.rule.domain.RuleReview;
 import com.pcmvp.rule.domain.RuleSource;
-import com.pcmvp.rule.mapper.RuleBasisMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleReviewMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
@@ -30,18 +28,16 @@ import java.util.stream.Collectors;
 public class RuleReviewService {
 
     private final RuleReviewMapper reviews;
-    private final RuleBasisMapper bases;
     private final RuleMapper rules;
     private final RuleSourceMapper sources;
     private final DroolsEvalService eval;
     private final DecisionViewCatalog catalog;
     private final ObjectProvider<ReviewMergeAdvisor> mergeAdvisor;
 
-    public RuleReviewService(RuleReviewMapper reviews, RuleBasisMapper bases, RuleMapper rules,
+    public RuleReviewService(RuleReviewMapper reviews, RuleMapper rules,
                              RuleSourceMapper sources, DroolsEvalService eval, DecisionViewCatalog catalog,
                              ObjectProvider<ReviewMergeAdvisor> mergeAdvisor) {
         this.reviews = reviews;
-        this.bases = bases;
         this.rules = rules;
         this.sources = sources;
         this.eval = eval;
@@ -54,10 +50,6 @@ public class RuleReviewService {
         return reviews.selectList(new LambdaQueryWrapper<RuleReview>()
                         .eq(RuleReview::getStatus, "resolved"))
                 .stream().map(RuleReview::getFingerprint).collect(Collectors.toSet());
-    }
-
-    public List<RuleBasis> basesForPolicy(Long policyId) {
-        return bases.selectList(new LambdaQueryWrapper<RuleBasis>().eq(RuleBasis::getPolicyId, policyId));
     }
 
     @Transactional
@@ -123,11 +115,6 @@ public class RuleReviewService {
             }
             if ("conflict".equals(row.getDecisionType()) && leftId == null) {
                 leftId = row.getDraftRuleId();
-            }
-            if ("add_basis".equals(row.getDecisionType())) {
-                // 已有规则可能以草稿身份生成待办、之后才发布：回退到 draftRuleId 作为左侧规则
-                leftId = row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId();
-                rightId = null;
             }
             item.put("left", brief(leftId));
             item.put("right", brief(rightId));
@@ -218,7 +205,6 @@ public class RuleReviewService {
             case "conflict" -> resolveConflict(row, resolution, decisionPoint, decisionRole);
             case "update" -> resolveUpdate(row, resolution);
             case "new_rule" -> resolveNew(row, resolution, decisionPoint, decisionRole, targetRuleId);
-            case "add_basis" -> resolveBasis(row, resolution);
             case "coverage" -> resolveCoverage(row, resolution);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的待办");
         }
@@ -371,43 +357,6 @@ public class RuleReviewService {
         return out;
     }
 
-    private void resolveBasis(RuleReview row, String resolution) {
-        if ("skip_basis".equals(resolution)) {
-            return;
-        }
-        if (!"add_basis".equals(resolution)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请补上依据或不补");
-        }
-        Long ruleId = row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId();
-        if (ruleId == null || row.getItemId() == null) {
-            return;
-        }
-        Long exists = bases.selectCount(new LambdaQueryWrapper<RuleBasis>()
-                .eq(RuleBasis::getRuleId, ruleId)
-                .eq(RuleBasis::getItemId, row.getItemId()));
-        if (exists == null || exists <= 0) {
-            RuleBasis basis = new RuleBasis();
-            basis.setRuleId(ruleId);
-            basis.setPolicyId(row.getPolicyId());
-            basis.setClauseId(row.getClauseId());
-            basis.setItemId(row.getItemId());
-            basis.setClauseNo(row.getClauseNo());
-            basis.setCreatedAt(LocalDateTime.now());
-            bases.insert(basis);
-        }
-        // 记为补充依据后，来源草稿不再保留为独立草稿，统一归入目标规则的纳入依据
-        Long draftId = row.getDraftRuleId();
-        if (draftId != null && !draftId.equals(ruleId)) {
-            Rule draft = rules.selectById(draftId);
-            Rule target = rules.selectById(ruleId);
-            if (draft != null && target != null && "draft".equals(draft.getStatus())) {
-                absorbSources(draft, target, "EQUAL", row);
-                markMerged(draft, target.getId());
-                closeRelatedPending(draft.getId(), "add_basis", row.getId());
-            }
-        }
-    }
-
     /** 草稿已被并入后，关闭其他仍指向它的待办，避免审核页残留孤儿卡片。 */
     private void closeRelatedPending(Long ruleId, String resolution, Long exceptReviewId) {
         if (ruleId == null) return;
@@ -464,12 +413,6 @@ public class RuleReviewService {
         rule.setEnabled(true);
         rule.touch();
         rules.updateById(rule);
-        // 草稿发布后回填仍指向它的补充依据待办，避免卡片左侧仍显示“还没有已发布规则”
-        reviews.update(null, new LambdaUpdateWrapper<RuleReview>()
-                .eq(RuleReview::getDecisionType, "add_basis")
-                .eq(RuleReview::getStatus, "pending")
-                .eq(RuleReview::getDraftRuleId, rule.getId())
-                .set(RuleReview::getPublishedRuleId, rule.getId()));
     }
 
     private void retire(Rule rule) {
