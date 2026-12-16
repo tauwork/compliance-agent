@@ -171,8 +171,7 @@ public class DecisionViewAssembler {
         out.put("policies", policyRows(v == null || v.policyIds() == null ? List.of() : v.policyIds(),
                 institutionHits));
         out.put("applicableSystems", institutionHits);
-        out.put("notApplicablePolicies",
-                v == null || v.notApplicablePolicies() == null ? List.of() : v.notApplicablePolicies());
+
         out.put("path", path);
         out.put("platform", fact == null ? "" : str(fact.get("platform_type")));
         out.put("points", points);

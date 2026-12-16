@@ -333,34 +333,12 @@ public class PolicyService {
                 // 归属企业允许人工编辑修正，请求体透传这两列
                 .set(in.getOwnerCompany() != null, Policy::getOwnerCompany, in.getOwnerCompany())
                 .set(in.getOwnerCompanyKey() != null, Policy::getOwnerCompanyKey, in.getOwnerCompanyKey())
-                // 适用维度允许人工编辑：空串表示该维度不限
-                .set(in.getApplicableSubjectTypes() != null, Policy::getApplicableSubjectTypes,
-                        normalizeCsv(in.getApplicableSubjectTypes()))
-                .set(in.getApplicableJurisdictions() != null, Policy::getApplicableJurisdictions,
-                        normalizeCsv(in.getApplicableJurisdictions()))
-                .set(in.getApplicablePropertyScopes() != null, Policy::getApplicablePropertyScopes,
-                        normalizeCsv(in.getApplicablePropertyScopes()))
                 .set(in.getLibraryId() != null, Policy::getLibraryId, in.getLibraryId())
                 .set(libraryChanged, Policy::getLeaseSegment, segment));
         if (libraryChanged && !"composite".equals(existing.getClassification())) {
             syncRelatedRules(id, targetSet, scenario, segment);
         }
         return get(id);
-    }
-
-    /** 逗号分隔的适用维度值：去空白、去空项、去重，原样保留顺序。 */
-    private static String normalizeCsv(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        List<String> values = new ArrayList<>();
-        for (String part : raw.split("[,，]")) {
-            String value = part.trim();
-            if (!value.isEmpty() && !values.contains(value)) {
-                values.add(value);
-            }
-        }
-        return String.join(",", values);
     }
 
     /**

@@ -62,7 +62,7 @@ class DecisionViewAssemblerTest {
             policyOf.put(r.getId(), r.getId() % 2 == 0 ? 2L : 3L);
         }
         AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
-                List.of(2L, 3L), institutionHits, List.of());
+                List.of(2L, 3L), institutionHits);
         return assembler.build(fact, v, hits, rules, policyOf, Map.of());
     }
 

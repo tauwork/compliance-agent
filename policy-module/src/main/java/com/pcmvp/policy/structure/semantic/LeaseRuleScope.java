@@ -14,15 +14,14 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 本单允许执行的规则集 + 在场政策 ID + 企业制度命中证据 + 因适用维度不在场的政策。
+ * 本单允许执行的规则集 + 在场政策 ID + 企业制度命中证据。
  * <p>公共政策（owner_company 为空）一律在场，不过滤；企业制度（owner_company 非空）
  * 只在当事人字号命中时并入允许集，未命中的企业制度一律排除。
- * 政策适用维度（主体 / 地域 / 物业范围）不匹配时政策不在场，原因随判定输出。
+ * 租赁条线隔离由 {@link #bySegment} 保证。
  */
 @Service
 public class LeaseRuleScope {
@@ -30,14 +29,12 @@ public class LeaseRuleScope {
     private final ClauseMapper clauseMapper;
     private final PolicyMapper policyMapper;
     private final InstitutionScopeResolver institutions;
-    private final PolicyApplicability applicability;
 
     public LeaseRuleScope(ClauseMapper clauseMapper, PolicyMapper policyMapper,
-                          InstitutionScopeResolver institutions, PolicyApplicability applicability) {
+                          InstitutionScopeResolver institutions) {
         this.clauseMapper = clauseMapper;
         this.policyMapper = policyMapper;
         this.institutions = institutions;
-        this.applicability = applicability;
     }
 
     /**
@@ -48,19 +45,13 @@ public class LeaseRuleScope {
         Map<Long, Long> clausePolicy = clausePolicies(source);
         Set<Long> referenced = new HashSet<>(clausePolicy.values());
         if (referenced.isEmpty()) {
-            return new Decision(source, List.of(), List.of(), List.of());
+            return new Decision(source, List.of(), List.of());
         }
         List<Policy> policies = policyMapper.selectList(new LambdaQueryWrapper<Policy>()
                 .in(Policy::getId, referenced));
         List<Policy> institutionPolicies = new ArrayList<>();
         Set<Long> allowed = new TreeSet<>();
-        List<Map<String, Object>> notApplicable = new ArrayList<>();
         for (Policy policy : policies) {
-            Optional<PolicyApplicability.Excluded> excluded = applicability.excluded(policy, fact);
-            if (excluded.isPresent()) {
-                notApplicable.add(excluded.get().toMap());
-                continue;
-            }
             if (policy.getOwnerCompanyKey() == null || policy.getOwnerCompanyKey().isBlank()) {
                 allowed.add(policy.getId());
             } else {
@@ -71,7 +62,7 @@ public class LeaseRuleScope {
                 institutionPolicies, partyNames(fact), partyRoles(fact));
         allowed.addAll(hit.policyIds());
         return new Decision(keep(source, clausePolicy, allowed),
-                List.copyOf(allowed), hit.hits(), notApplicable);
+                List.copyOf(allowed), hit.hits());
     }
 
     /** 运行期第二道条线过滤：即使审核场景配置串了线，这里也不会放行另一条线的规则。 */
@@ -133,7 +124,6 @@ public class LeaseRuleScope {
 
     /** 命中证据复用 {@link InstitutionScopeResolver.Hit}（给判定视图 applicableSystems 用）。 */
     public record Decision(List<Rule> rules, List<Long> policyIds,
-                           List<InstitutionScopeResolver.Hit> institutionHits,
-                           List<Map<String, Object>> notApplicable) {
+                           List<InstitutionScopeResolver.Hit> institutionHits) {
     }
 }

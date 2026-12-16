@@ -17,13 +17,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 公共政策不受门控、企业制度按字号门控、跨条线规则被丢弃、政策适用维度不匹配时不在场。 */
+/** 公共政策不受门控、企业制度按字号门控、跨条线规则被丢弃。 */
 class LeaseRuleScopeTest {
 
     private final ClauseMapper clauses = mock(ClauseMapper.class);
     private final PolicyMapper policies = mock(PolicyMapper.class);
     private final LeaseRuleScope scope = new LeaseRuleScope(clauses, policies,
-            new InstitutionScopeResolver(), new PolicyApplicability());
+            new InstitutionScopeResolver());
 
     private static Rule rule(long clauseId) {
         Rule r = new Rule();
@@ -115,50 +115,6 @@ class LeaseRuleScopeTest {
         stubPolicies(List.of(policy(5L, null, null)));
         LeaseRuleScope.Decision decision = scope.apply(List.of(leaseRule(100L, "GOVERNMENT")), Map.of(), null);
         assertTrue(decision.rules().isEmpty(), "租赁场景缺条线时一条租赁规则都不放行");
-    }
-
-    @Test
-    void policyOutOfApplicabilityIsExcludedWithReason() {
-        stubClauses(Map.of(100L, 5L));
-        Policy limited = policy(5L, null, null);
-        limited.setApplicableJurisdictions("南山区");
-        stubPolicies(List.of(limited));
-
-        LeaseRuleScope.Decision decision = scope.apply(List.of(rule(100L)),
-                Map.of("jurisdiction", "福田区"), null);
-
-        assertTrue(decision.rules().isEmpty());
-        assertTrue(decision.policyIds().isEmpty());
-        assertEquals(1, decision.notApplicable().size());
-        assertEquals("jurisdiction", decision.notApplicable().get(0).get("dimension"));
-    }
-
-    @Test
-    void policyWithinApplicabilityIsInScope() {
-        stubClauses(Map.of(100L, 5L));
-        Policy limited = policy(5L, null, null);
-        limited.setApplicableJurisdictions("南山区,福田区");
-        stubPolicies(List.of(limited));
-        Rule inScope = rule(100L);
-
-        LeaseRuleScope.Decision decision = scope.apply(List.of(inScope), Map.of("jurisdiction", "福田区"), null);
-
-        assertEquals(List.of(inScope), decision.rules());
-        assertTrue(decision.notApplicable().isEmpty());
-    }
-
-    @Test
-    void policyApplicabilityIsUndeterminedWhenFactMissing() {
-        stubClauses(Map.of(100L, 5L));
-        Policy limited = policy(5L, null, null);
-        limited.setApplicableSubjectTypes("COLLECTIVE_ENTERPRISE");
-        stubPolicies(List.of(limited));
-
-        LeaseRuleScope.Decision decision = scope.apply(List.of(rule(100L)), Map.of(), null);
-
-        assertTrue(decision.rules().isEmpty());
-        assertEquals(1, decision.notApplicable().size());
-        assertEquals("subject_type", decision.notApplicable().get(0).get("dimension"));
     }
 
     private static Rule leaseRule(long clauseId, String segment) {

@@ -17,37 +17,6 @@
       </div>
     </div>
 
-    <el-card v-if="policy.leaseSegment" shadow="never" class="block applicability">
-      <template #header>
-        <span>适用范围</span>
-        <span class="hint" style="margin-left: 8px">
-          条线内部再按这些维度判定政策是否在场；留空表示不限。申报单未填对应事实时本政策不入场，并在决策视图标注原因。
-        </span>
-      </template>
-      <div class="appl-row">
-        <div class="appl-item">
-          <span class="appl-label">适用主体类型</span>
-          <el-select v-model="applicability.subjectTypes" multiple clearable style="width: 100%">
-            <el-option label="行政事业单位" value="GOVERNMENT_UNIT" />
-            <el-option label="集体企业" value="COLLECTIVE_ENTERPRISE" />
-          </el-select>
-        </div>
-        <div class="appl-item">
-          <span class="appl-label">适用地域</span>
-          <el-select v-model="applicability.jurisdictions" multiple filterable allow-create
-                     default-first-option clearable style="width: 100%" placeholder="输入后回车添加，如 南山区" />
-        </div>
-        <div class="appl-item">
-          <span class="appl-label">适用物业范围</span>
-          <el-select v-model="applicability.propertyScopes" multiple clearable style="width: 100%">
-            <el-option label="政府物业" value="GOVERNMENT_PROPERTY" />
-            <el-option label="集体物业" value="COLLECTIVE_PROPERTY" />
-          </el-select>
-        </div>
-      </div>
-      <el-button size="small" type="primary" @click="saveApplicability">保存适用范围</el-button>
-    </el-card>
-
     <el-tabs v-model="tab">
       <el-tab-pane label="源文件" name="source">
         <div class="bar">
@@ -199,7 +168,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -226,20 +195,12 @@ const clauseItems = ref([])
 const coverage = ref(null)
 const legalRefs = ref([])
 const reviewFilter = ref('all')
-const applicability = reactive({ subjectTypes: [], jurisdictions: [], propertyScopes: [] })
 
-function splitCsv(raw) {
-  return String(raw || '').split(',').map(s => s.trim()).filter(Boolean)
-}
-async function saveApplicability() {
-  policy.value = await updatePolicy(id(), {
-    libraryId: policy.value.libraryId,
-    applicableSubjectTypes: applicability.subjectTypes.join(','),
-    applicableJurisdictions: applicability.jurisdictions.join(','),
-    applicablePropertyScopes: applicability.propertyScopes.join(',')
-  })
-  ElMessage.success('适用范围已保存')
-}
+
+
+
+
+
 const FIELD_LABEL = {
   property_status: '物业状态', property_coowned: '是否共有', coowner_consent: '共有人同意',
   funding_source: '资金来源', lease_method: '招租方式', lease_term_months: '租期（月）',
@@ -556,9 +517,9 @@ async function load() {
     return
   }
   expireDate.value = policy.value.expireDate
-  applicability.subjectTypes = splitCsv(policy.value.applicableSubjectTypes)
-  applicability.jurisdictions = splitCsv(policy.value.applicableJurisdictions)
-  applicability.propertyScopes = splitCsv(policy.value.applicablePropertyScopes)
+
+
+
   chunks.value = await getChunks(id())
   qas.value = await getQas(id())
   rules.value = await getPolicyRules(id())
@@ -659,9 +620,6 @@ async function runDecompose() {
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
 .hint { color: #7b8aa0; font-size: 12.5px; }
 .block { margin-bottom: 10px; }
-.appl-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; }
-.appl-item { flex: 1; min-width: 220px; }
-.appl-label { display: block; font-size: 12.5px; color: #5d6f88; margin-bottom: 4px; }
 .chunk-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
 .path { font-size: 12px; color: #7b8aa0; margin-bottom: 8px; }
 .source-text { white-space: pre-wrap; line-height: 1.8; color: #2b3547; background: #fafbfd;

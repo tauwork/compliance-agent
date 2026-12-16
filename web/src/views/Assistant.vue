@@ -207,31 +207,9 @@
                   <el-col :span="24">
                     <el-form-item label="业务条线" required>
                       <el-radio-group v-model="leaseForm.leaseSegment">
-                        <el-radio-button value="GOVERNMENT">政府物业租赁</el-radio-button>
                         <el-radio-button value="COLLECTIVE">集体物业租赁</el-radio-button>
+                        <el-radio-button value="GOVERNMENT" disabled>政府物业租赁</el-radio-button>
                       </el-radio-group>
-                      <span class="segment-tip">预审只执行所选条线的规则，未选条线不能提交</span>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="申报主体类型">
-                      <el-select v-model="leaseForm.subjectType" clearable placeholder="用于判定政策是否适用">
-                        <el-option label="行政事业单位" value="GOVERNMENT_UNIT"/>
-                        <el-option label="集体企业" value="COLLECTIVE_ENTERPRISE"/>
-                      </el-select>
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="所在地域">
-                      <el-input v-model="leaseForm.jurisdiction" placeholder="如 南山区" />
-                    </el-form-item>
-                  </el-col>
-                  <el-col :span="8">
-                    <el-form-item label="物业范围">
-                      <el-select v-model="leaseForm.propertyScope" clearable placeholder="用于判定政策是否适用">
-                        <el-option label="政府物业" value="GOVERNMENT_PROPERTY"/>
-                        <el-option label="集体物业" value="COLLECTIVE_PROPERTY"/>
-                      </el-select>
                     </el-form-item>
                   </el-col>
                   <el-col :span="12"><el-form-item label="租赁资产名称"><el-input v-model="leaseForm.assetName" /></el-form-item></el-col>
@@ -566,7 +544,6 @@ const guaForm = ref({
 })
 const leaseForm = ref({
   leaseSegment: '',
-  subjectType: '', jurisdiction: '', propertyScope: '',
   assetName: '南山某临街商铺（演示）', assetType: '商铺',
   leaseTermMonths: 84, monthlyRent: 2.8,
   leaseMethod: 'NON_PUBLIC', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
@@ -1030,7 +1007,6 @@ watch(() => session.user?.id, () => {
 </script>
 
 <style scoped>
-.segment-tip { margin-left: 12px; font-size: 12px; color: #909399; }
 /* 高度接管视口：标题区之下整块铺满，输入框不再被挤到屏幕外 */
 .assist { max-width: 1100px; height: calc(100vh - var(--header-h) - var(--main-pad) * 2); display: flex; flex-direction: column; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

@@ -68,7 +68,7 @@ public class AuditEngine {
         List<Map<String, Object>> institutionHits = decision.institutionHits() == null ? List.of()
                 : decision.institutionHits().stream().map(InstitutionScopeResolver.Hit::toMap).toList();
         return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage,
-                decision.policyIds(), institutionHits, decision.notApplicable());
+                decision.policyIds(), institutionHits);
     }
 
     private ReviewScope resolve(String businessScenario, String leaseSegment) {
