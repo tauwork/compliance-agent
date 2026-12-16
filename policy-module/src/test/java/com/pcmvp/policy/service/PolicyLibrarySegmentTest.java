@@ -56,6 +56,8 @@ class PolicyLibrarySegmentTest {
     private final ClauseMapper clauseMapper = mock(ClauseMapper.class);
     private final ObligationMapper obligationMapper = mock(ObligationMapper.class);
     private final RuleMapper ruleMapper = mock(RuleMapper.class);
+    private final com.pcmvp.rule.mapper.RuleSourceMapper ruleSourceMapper =
+            mock(com.pcmvp.rule.mapper.RuleSourceMapper.class);
     private final RuleSetMapper ruleSetMapper = mock(RuleSetMapper.class);
     private final RuleCategoryMapper ruleCategoryMapper = mock(RuleCategoryMapper.class);
     private final PolicyCategoryMapper categoryMapper = mock(PolicyCategoryMapper.class);
@@ -70,7 +72,7 @@ class PolicyLibrarySegmentTest {
 
     private PolicyService service() {
         return new PolicyService(policyMapper, clauseMapper, obligationMapper, ruleMapper,
-                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper,
+                ruleSourceMapper, ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper,
                 docService, dedupService, scenarioDetector, segmentDetector, audit);
     }
 

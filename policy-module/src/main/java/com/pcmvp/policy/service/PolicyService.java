@@ -22,8 +22,10 @@ import com.pcmvp.policy.owner.CompanyNameParser;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
+import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
+import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.GroupCode;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.SegmentException;
@@ -56,6 +58,7 @@ public class PolicyService {
     private final ClauseMapper clauseMapper;
     private final ObligationMapper obligationMapper;
     private final com.pcmvp.rule.mapper.RuleMapper ruleMapper;
+    private final RuleSourceMapper ruleSourceMapper;
     private final RuleSetMapper ruleSetMapper;
     private final RuleCategoryMapper ruleCategoryMapper;
     private final PolicyCategoryMapper categoryMapper;
@@ -68,6 +71,7 @@ public class PolicyService {
 
     public PolicyService(PolicyMapper policyMapper, ClauseMapper clauseMapper,
                          ObligationMapper obligationMapper, com.pcmvp.rule.mapper.RuleMapper ruleMapper,
+                         RuleSourceMapper ruleSourceMapper,
                          RuleSetMapper ruleSetMapper, RuleCategoryMapper ruleCategoryMapper,
                          PolicyCategoryMapper categoryMapper, PolicyLibraryMapper libraryMapper,
                          PolicyDocService docService, PolicyDedupService dedupService,
@@ -77,6 +81,7 @@ public class PolicyService {
         this.clauseMapper = clauseMapper;
         this.obligationMapper = obligationMapper;
         this.ruleMapper = ruleMapper;
+        this.ruleSourceMapper = ruleSourceMapper;
         this.ruleSetMapper = ruleSetMapper;
         this.ruleCategoryMapper = ruleCategoryMapper;
         this.categoryMapper = categoryMapper;
@@ -512,7 +517,7 @@ public class PolicyService {
         return related.size();
     }
 
-    /** 本政策拆出的规则，加上种子政策对应的已发布规则。 */
+    /** 本政策拆出的规则，加上已并入其他政策规则的本政策纳入依据（仅已发布生效规则）。 */
     public List<com.pcmvp.rule.domain.Rule> rulesOf(Long id) {
         Policy p = get(id);
         List<Long> clauseIds = clauseMapper.selectList(new LambdaQueryWrapper<Clause>()
@@ -525,6 +530,7 @@ public class PolicyService {
             else if (p.getTitle().contains("租赁")) refKey = "租赁";
             else if (p.getTitle().contains("处置")) refKey = "演示办法";
         }
+        List<Long> includedRuleIds = includedPublishedRuleIds(id);
         LambdaQueryWrapper<com.pcmvp.rule.domain.Rule> q = new LambdaQueryWrapper<>();
         String codePrefix = "D-" + id + "-";
         String key = refKey;
@@ -532,9 +538,43 @@ public class PolicyService {
             w.likeRight(com.pcmvp.rule.domain.Rule::getCode, codePrefix);
             if (!clauseIds.isEmpty()) w.or().in(com.pcmvp.rule.domain.Rule::getClauseId, clauseIds);
             if (key != null) w.or().like(com.pcmvp.rule.domain.Rule::getClauseRef, key);
+            if (!includedRuleIds.isEmpty()) w.or().in(com.pcmvp.rule.domain.Rule::getId, includedRuleIds);
         });
         q.orderByAsc(com.pcmvp.rule.domain.Rule::getCode);
-        return ruleMapper.selectList(q);
+        List<com.pcmvp.rule.domain.Rule> list = ruleMapper.selectList(q);
+        attachSources(list);
+        return list;
+    }
+
+    /** 通过 rule_source 纳入本政策条款的已发布生效规则（合并发布后原草稿可能已被清理，出处仍保留）。 */
+    private List<Long> includedPublishedRuleIds(Long policyId) {
+        List<Long> sourceRuleIds = ruleSourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+                        .eq(RuleSource::getPolicyId, policyId))
+                .stream().map(RuleSource::getRuleId).filter(Objects::nonNull).distinct().toList();
+        if (sourceRuleIds.isEmpty()) return List.of();
+        return ruleMapper.selectList(new LambdaQueryWrapper<com.pcmvp.rule.domain.Rule>()
+                        .in(com.pcmvp.rule.domain.Rule::getId, sourceRuleIds)
+                        .eq(com.pcmvp.rule.domain.Rule::getStatus, "published")
+                        .eq(com.pcmvp.rule.domain.Rule::getEnabled, true)
+                        .isNull(com.pcmvp.rule.domain.Rule::getMergedInto)
+                        .and(w -> w.isNull(com.pcmvp.rule.domain.Rule::getEffective)
+                                .or().eq(com.pcmvp.rule.domain.Rule::getEffective, true)))
+                .stream().map(com.pcmvp.rule.domain.Rule::getId).toList();
+    }
+
+    private void attachSources(List<com.pcmvp.rule.domain.Rule> list) {
+        if (list.isEmpty()) return;
+        List<Long> ids = list.stream().map(com.pcmvp.rule.domain.Rule::getId).toList();
+        List<RuleSource> all = ruleSourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+                .in(RuleSource::getRuleId, ids)
+                .orderByAsc(RuleSource::getId));
+        Map<Long, List<RuleSource>> byRule = new LinkedHashMap<>();
+        for (RuleSource source : all) {
+            byRule.computeIfAbsent(source.getRuleId(), k -> new ArrayList<>()).add(source);
+        }
+        for (com.pcmvp.rule.domain.Rule rule : list) {
+            rule.setSources(byRule.getOrDefault(rule.getId(), List.of()));
+        }
     }
 
     /** 人工修正义务（AI产出可改，标记revised_by=human，体现"AI提效、人定性"） */

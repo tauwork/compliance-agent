@@ -228,6 +228,38 @@ const rulesByItem = computed(() => {
   }
   return map
 })
+function normQuote(text) {
+  return (text || '').replace(/\s+/g, '').replace(/[；;。.]+$/, '')
+}
+function stripTitleMarks(title) {
+  return (title || '').trim().replace(/^《+/, '').replace(/》+$/, '')
+}
+function ruleRelation(rule) {
+  if (!rule) return '与另一条同一规则'
+  const sources = rule.sources || []
+  const primary = sources.find(s => s.sourceRole === 'PRIMARY') || sources[0] || null
+  const clauseRef = rule.clauseRef || primary?.clauseNo || ''
+  if (primary && primary.policyId != null && Number(primary.policyId) !== Number(id())) {
+    const title = stripTitleMarks(primary.policyTitle)
+    if (title) return `与《${title}》${clauseRef}同一规则`
+  }
+  return clauseRef ? `与${clauseRef}同一规则` : '与另一条同一规则'
+}
+// 条款草稿被并入其他政策已发布规则后，原草稿会随重新拆解清理，只剩目标规则上的纳入依据；
+// 按「条款项 + 原文依据片段」把目标规则挂回原条款项，避免显示成未生成规则。
+const includedRuleByItem = computed(() => {
+  const map = new Map()
+  for (const rule of rules.value || []) {
+    if (rule.status !== 'published' || rule.enabled === false || rule.effective === false || rule.mergedInto != null) continue
+    for (const src of rule.sources || []) {
+      if (Number(src.policyId) !== Number(id()) || src.sourceRole !== 'INCLUDED') continue
+      if (src.clauseId == null || !src.evidenceQuote) continue
+      const key = `${src.clauseId}|${normQuote(src.evidenceQuote)}`
+      if (!map.has(key)) map.set(key, rule)
+    }
+  }
+  return map
+})
 const WHY_BY_ROLE = {
   NARRATIVE: '这是标题或过渡句，没有应当、不得、可以，不生成规则。',
   DEFINITION: '这是定义或原则，只说明概念，不构成可以判定申报对错的条件。',
@@ -289,18 +321,24 @@ function reviewFromItem(item) {
   const addRelated = (target) => {
     if (target && !linked.some(itemRule => itemRule.id === target.id)) linked.push(target)
   }
+  const included = includedRuleByItem.value.get(`${item.clauseId}|${normQuote(item.itemText)}`)
+  if (included) {
+    addRelated(included)
+    relation = ruleRelation(included)
+  }
   for (const rule of [...linked]) {
     if (rule.mergedInto == null) continue
     const target = allRules.find(itemRule => itemRule.id === rule.mergedInto)
     addRelated(target)
-    relation = target?.clauseRef ? `与${target.clauseRef}同一规则` : '与另一条款同一规则'
+    relation = ruleRelation(target)
   }
   for (const review of reviews.value || []) {
-    if (review.decisionType !== 'new_rule' || !review.merge?.candidate) continue
+    if (review.decisionType !== 'new_rule' || !review.merge?.mergeable || !review.merge.candidate) continue
+    if (!['EQUAL', 'LOOSER'].includes(review.merge.relation)) continue
     if (review.draftRuleId == null || !linked.some(rule => rule.id === review.draftRuleId)) continue
     const target = allRules.find(itemRule => itemRule.id === review.merge.candidate.id) || review.merge.candidate
     addRelated(target)
-    relation = target?.clauseRef ? `与${target.clauseRef}同一规则` : '与另一条款同一规则'
+    relation = ruleRelation(target)
   }
   const pending = (reviews.value || []).some(review => review.status === 'pending' && (
     review.itemId === item.id || review.otherItemId === item.id

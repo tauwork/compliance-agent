@@ -55,6 +55,8 @@ class PolicyLibraryTransferTest {
         ClauseMapper clauseMapper = mock(ClauseMapper.class);
         ObligationMapper obligationMapper = mock(ObligationMapper.class);
         RuleMapper ruleMapper = mock(RuleMapper.class);
+        com.pcmvp.rule.mapper.RuleSourceMapper ruleSourceMapper =
+                mock(com.pcmvp.rule.mapper.RuleSourceMapper.class);
         RuleSetMapper ruleSetMapper = mock(RuleSetMapper.class);
         RuleCategoryMapper ruleCategoryMapper = mock(RuleCategoryMapper.class);
         PolicyCategoryMapper categoryMapper = mock(PolicyCategoryMapper.class);
@@ -69,7 +71,7 @@ class PolicyLibraryTransferTest {
         ObjectProvider<PolicyAudit> audit = mock(ObjectProvider.class);
 
         PolicyService service = new PolicyService(policyMapper, clauseMapper, obligationMapper, ruleMapper,
-                ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper,
+                ruleSourceMapper, ruleSetMapper, ruleCategoryMapper, categoryMapper, libraryMapper,
                 docService, dedupService, scenarioDetector, segmentDetector, audit);
 
         Policy policy = new Policy();
