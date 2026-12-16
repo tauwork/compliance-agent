@@ -4,6 +4,7 @@ package com.pcmvp.policy.structure.semantic;
 public class PredicateBinding {
 
     private String textContains;
+    private java.util.List<String> textContainsAny;
     private String code;
     private String name;
     private String articleNo;
@@ -13,12 +14,40 @@ public class PredicateBinding {
     /** 例外集合对应的派生判定字段（如 nonpublic_lawfulness），规则 DSL 引用该字段即视为引用该例外。 */
     private String derivedField;
 
+    /** 该谓词只在 appliesField 的事实取值等于 appliesValue 时才派生。 */
+    private String appliesField;
+    private String appliesValue;
+
     public String getTextContains() {
         return textContains;
     }
 
     public void setTextContains(String textContains) {
         this.textContains = textContains;
+    }
+
+    public java.util.List<String> getTextContainsAny() {
+        return textContainsAny;
+    }
+
+    public void setTextContainsAny(java.util.List<String> textContainsAny) {
+        this.textContainsAny = textContainsAny;
+    }
+
+    public String getAppliesField() {
+        return appliesField;
+    }
+
+    public void setAppliesField(String appliesField) {
+        this.appliesField = appliesField;
+    }
+
+    public String getAppliesValue() {
+        return appliesValue;
+    }
+
+    public void setAppliesValue(String appliesValue) {
+        this.appliesValue = appliesValue;
     }
 
     public String getCode() {

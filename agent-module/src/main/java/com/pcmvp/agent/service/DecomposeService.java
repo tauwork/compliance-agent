@@ -76,7 +76,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v5";
+    private static final String RULE_PROMPT_VERSION = "rule-v6";
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -890,8 +890,16 @@ public class DecomposeService {
         sb.append("needs 只用于字段指南里完全没有对应字段的项。\n");
         sb.append("neededFact 只写事实本身，不要附带处理建议（如「需人工核查」）。\n");
         sb.append("【关键】规则 DSL 描述的是「违规命中条件」——规则命中即预警。\n");
-        sb.append("role=PERMISSION 是合法情形/例外，绝不能生成命中规则；role=DEFINITION/OPEN_LIST/PROCEDURE 也不要生成事实规则。\n");
-        sb.append("role=VIOLATION/OBLIGATION/CONDITION 才允许生成规则。\n");
+        sb.append("项的处理分层：\n");
+        sb.append("1. 纯例外/合法情形项（role=PERMISSION 且已绑定 predicate_code）：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
+        sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则，");
+        sb.append("形态为：条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 neq LAWFUL；");
+        sb.append("必须按具体方式拆分规则（不同方式的例外派生字段不同，如单一来源一条、直接协议一条）；");
+        sb.append("遵循就高不就低，允许集合内或更高竞争强度的方式不得写入违规命中条件；");
+        sb.append("不得生成缺少例外派生字段的「裸判方式」规则。\n");
+        sb.append("3. 文件应载明/明确某事项（如方案应当明确交易方式）：统一走 declaration_material 的 submitted/stated，不得用 lease_trade_method 取值 OTHER 判定「未明确」。\n");
+        sb.append("4. OTHER（其他法定方式）不在自动违规判定集合内，不得生成自动违规规则。\n");
+        sb.append("5. role=DEFINITION/OPEN_LIST/PROCEDURE 不要生成事实规则；role=VIOLATION/OBLIGATION/CONDITION 及上述第 2 类条件性允许选择项才允许生成规则。\n");
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n条款项：\n");
@@ -901,8 +909,11 @@ public class DecomposeService {
             if (item.getItemNo() != null && !"0".equals(item.getItemNo()) && !"全文".equals(item.getItemNo())) {
                 sb.append(" ").append(item.getItemNo());
             }
-            sb.append(" role=").append(item.getRole()).append("\n")
-                    .append(item.getItemText()).append("\n");
+            sb.append(" role=").append(item.getRole());
+            if (item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
+                sb.append(" predicate=").append(item.getPredicateCode());
+            }
+            sb.append("\n").append(item.getItemText()).append("\n");
         }
         if (!injectedRefs.isEmpty()) {
             sb.append("被引条款原文（引用型条款项判定时必须把被引条款的条件并入该项的判定；")
@@ -944,7 +955,10 @@ public class DecomposeService {
             // 字段维度定案（2026-12-14）：platform_type 拟退役，草稿先做平台谓词归位，
             // 再去重、再做字段比较形态归一；改写后统一走 dslRejectReason 全部护栏（fail-closed）。
             JsonNode dsl = normalizeDraftDsl(n.path("dsl"), domain);
-            if (ClauseItem.PERMISSION.equals(role)) {
+            if (ClauseItem.PERMISSION.equals(role)
+                    && item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
+                // 已绑定 predicate_code 的纯例外/合法情形项不单独生成命中规则，
+                // 只作为例外谓词分支由引用它的违规规则联动判定。
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("permission_not_covered",
                         "合法情形/例外项：不能生成命中规则，需由谓词或分支要件覆盖",
                         List.of(), dsl.toString()));

@@ -6,6 +6,7 @@ import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
 import com.pcmvp.audit.review.DecisionViewAssembler;
 import com.pcmvp.audit.review.NonpublicLawfulness;
+import com.pcmvp.audit.review.PredicateDerivedEvaluator;
 import com.pcmvp.audit.review.ReviewScope;
 import com.pcmvp.review.domain.BizDocument;
 import com.pcmvp.review.domain.BizDocumentFile;
@@ -55,6 +56,7 @@ public class DocumentAuditService {
     private final DocumentReviewService reviews;
     private final AttachmentExtractionService attachments;
     private final DecisionViewAssembler decisionView;
+    private final PredicateDerivedEvaluator predicateDerived;
     private final ObjectMapper om = new ObjectMapper();
 
     /** 交易方式六值枚举（与 lease_method 独立维度）。 */
@@ -62,11 +64,15 @@ public class DocumentAuditService {
             "OPEN_BIDDING", "AUCTION", "COMPETITIVE_NEGOTIATION",
             "SINGLE_SOURCE_NEGOTIATION", "DIRECT_AGREEMENT", "OTHER");
 
+    /** 例外证明事实的白名单取值：COMPLETE / MISSING。 */
+    private static final Set<String> EXCEPTION_SUPPORT_VALUES = Set.of("COMPLETE", "MISSING");
+
     public DocumentAuditService(BizDocumentMapper documents, ReviewRecordMapper records,
                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
                                 DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
                                 DocumentReviewService reviews, AttachmentExtractionService attachments,
-                                DecisionViewAssembler decisionView) {
+                                DecisionViewAssembler decisionView,
+                                PredicateDerivedEvaluator predicateDerived) {
         this.documents = documents;
         this.records = records;
         this.scenarios = scenarios;
@@ -77,6 +83,7 @@ public class DocumentAuditService {
         this.reviews = reviews;
         this.attachments = attachments;
         this.decisionView = decisionView;
+        this.predicateDerived = predicateDerived;
     }
 
     @Transactional
@@ -220,6 +227,14 @@ public class DocumentAuditService {
         String tradeMethod = text(form.get("leaseTradeMethod"));
         if (LEASE_TRADE_METHODS.contains(tradeMethod)) {
             fact.put("lease_trade_method", tradeMethod);
+        }
+        String singleSourceSupport = text(form.get("singleSourceSupport"));
+        if (EXCEPTION_SUPPORT_VALUES.contains(singleSourceSupport)) {
+            fact.put("single_source_support", singleSourceSupport);
+        }
+        String directAgreementSupport = text(form.get("directAgreementSupport"));
+        if (EXCEPTION_SUPPORT_VALUES.contains(directAgreementSupport)) {
+            fact.put("direct_agreement_support", directAgreementSupport);
         }
         String sign = text(form.get("signType"));
         if (sign.contains("续")) fact.put("is_renewal", true);
@@ -370,6 +385,16 @@ public class DocumentAuditService {
             wanted.add("lease_term_months");
             wanted.add("city_approval_no");
         }
+        if (wanted.contains("single_source_lawfulness")) {
+            wanted.add("lease_trade_method");
+            wanted.add("bidder_count");
+            wanted.add("single_source_support");
+        }
+        if (wanted.contains("direct_agreement_lawfulness")) {
+            wanted.add("lease_trade_method");
+            wanted.add("bidder_count");
+            wanted.add("direct_agreement_support");
+        }
         if (wanted.contains("days_to_expiry")) {
             wanted.add("contract_end_date");
         }
@@ -380,7 +405,8 @@ public class DocumentAuditService {
         return fact;
     }
 
-    private void derive(Map<String, Object> fact) {
+    /** 包级可见以便单测验证确定性派生与覆盖行为。 */
+    void derive(Map<String, Object> fact) {
         if (fact.get("assessment_date") instanceof String date && !date.isBlank()) {
             fact.put("days_since_assessment", ChronoUnit.DAYS.between(LocalDate.parse(date), LocalDate.now()));
         }
@@ -400,6 +426,10 @@ public class DocumentAuditService {
         if (fact.get("days_to_expiry") == null && fact.get("contract_end_date") instanceof String date
                 && !date.isBlank()) {
             fact.put("days_to_expiry", (double) ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(date)));
+        }
+        if (predicateDerived != null) {
+            // 强制覆盖派生字段，避免附件 LLM 或文本抽取结果绕过确定性求值
+            predicateDerived.evaluate(fact);
         }
     }
 
@@ -421,6 +451,8 @@ public class DocumentAuditService {
             case "extension_months" -> numberAfter(text, "延续期限", "顺延期限");
             case "lease_method" -> LeaseMethodTextParser.extractLeaseMethod(text);
             case "lease_trade_method" -> LeaseMethodTextParser.extractTradeMethod(text);
+            case "single_source_support" -> support(textAfter(text, "单一来源情形证明材料", "单一来源适用情形证明"));
+            case "direct_agreement_support" -> support(textAfter(text, "直接协议适用情形证明", "协议租赁适用情形证明"));
             case "nonpublic_reason" -> mapReason(textAfter(text, "非公开理由", "非公开情形", "出租理由"));
             case "nonpublic_support" -> support(textAfter(text, "证明材料", "说明材料", "证明文件"));
             case "entity_type" -> mapEntityType(textAfter(text, "单位性质", "主体类型", "单位类型"));
@@ -442,7 +474,7 @@ public class DocumentAuditService {
             case "bid_base_type" -> mapBidBase(textAfter(text, "底价依据", "定价依据"));
             case "appraisal_filing_no" -> blank(textAfter(text, "评估备案号", "评估报告备案"));
             case "plan_filing_no" -> blank(textAfter(text, "方案备案号", "出租方案备案"));
-            case "bidder_count" -> numberAfter(text, "报名人数", "意向承租方数量");
+            case "bidder_count" -> numberAfter(text, "报名人数", "意向承租方数量", "意向承租人数", "符合条件的意向承租人数量");
             case "public_notice_days" -> numberAfter(text, "公示天数", "公示");
             case "original_base_rent" -> numberAfter(text, "原招租底价", "原底价");
             case "price_cut_ratio" -> ratioAfter(text, "降价幅度", "下调幅度");

@@ -15,6 +15,7 @@ import com.pcmvp.audit.mapper.InspectionRunMapper;
 import com.pcmvp.audit.domain.PrecheckOpinion;
 import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
+import com.pcmvp.audit.review.PredicateDerivedEvaluator;
 import com.pcmvp.rule.model.LeaseSegment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,13 +51,15 @@ public class InspectionService {
     private final InspectionRunMapper runMapper;
     private final InspectionFindingMapper findingMapper;
     private final DeclarationMaterialMapper materialMapper;
+    private final PredicateDerivedEvaluator predicateDerived;
     private final ObjectMapper om = new ObjectMapper();
 
     public InspectionService(PrecheckService assetPrecheck, GuaranteePrecheckService guaranteePrecheck,
                              LeasePrecheckService leasePrecheck, AuditEngine engine,
                              PrecheckSupport support, HashChainService chain,
                              InspectionRunMapper runMapper, InspectionFindingMapper findingMapper,
-                             DeclarationMaterialMapper materialMapper) {
+                             DeclarationMaterialMapper materialMapper,
+                             PredicateDerivedEvaluator predicateDerived) {
         this.assetPrecheck = assetPrecheck;
         this.guaranteePrecheck = guaranteePrecheck;
         this.leasePrecheck = leasePrecheck;
@@ -66,6 +69,7 @@ public class InspectionService {
         this.runMapper = runMapper;
         this.findingMapper = findingMapper;
         this.materialMapper = materialMapper;
+        this.predicateDerived = predicateDerived;
     }
 
     @Transactional
@@ -177,6 +181,9 @@ public class InspectionService {
                 continue;
             }
             Map<String, Object> fact = replay(d.getId(), "lease", leasePrecheck.normalize(d));
+            if (predicateDerived != null) {
+                predicateDerived.evaluate(fact);
+            }
             fact.put("lease_segment", segment.name());
             // 材料核对事实以 declaration_material 行数据为准（快照/normalize 均不含 M 规则事实）
             fact.putAll(MaterialRowWriter.factsOfRows(materialMapper.selectList(
@@ -275,6 +282,8 @@ public class InspectionService {
         f.put("monthlyRent", num(d.getMonthlyRent()));
         f.put("leaseMethod", d.getLeaseMethod());
         f.put("leaseTradeMethod", d.getLeaseTradeMethod());
+        f.put("singleSourceSupport", d.getSingleSourceSupport());
+        f.put("directAgreementSupport", d.getDirectAgreementSupport());
         f.put("nonpublicReason", d.getNonpublicReason());
         f.put("nonpublicSupport", d.getNonpublicSupport());
         f.put("entityType", d.getEntityType());

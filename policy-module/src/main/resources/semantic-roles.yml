@@ -191,21 +191,27 @@ rulePatterns:
     severity: 红
 
 predicateBindings:
-  # 触发以 textContains 为准，跨政策生效；不得写 articleNo 绑定条款号——
+  # 触发以 textContains / textContainsAny 为准，跨政策生效；不得写 articleNo 绑定条款号——
   # 同类条款在不同政策的编号不同，绑定编号必然错配。
   - textContains: 非公开
     code: NONPUBLIC_LAWFUL
     derivedField: nonpublic_lawfulness
-  - textContains: 协议租赁
+  - textContainsAny: [协议租赁, 直接协议, 直接采用协议方式]
     code: DIRECT_AGREEMENT_LAWFUL
     name: 协议租赁合法情形
     valueType: ENUM
-    branches: '[{"branch":"SOLE_BIDDER","dsl":[{"field":"lease_method","op":"eq","value":"PUBLIC"},{"field":"bidder_count","op":"eq","value":1}]}]'
-  - textContains: 单一来源
+    derivedField: direct_agreement_lawfulness
+    appliesField: lease_trade_method
+    appliesValue: DIRECT_AGREEMENT
+    branches: '[{"branch":"SOLE_BIDDER","dsl":[{"field":"lease_method","op":"eq","value":"PUBLIC"},{"field":"bidder_count","op":"eq","value":1}]},{"branch":"QUALIFIED_CIRCUMSTANCE","dsl":[{"field":"direct_agreement_support","op":"eq","value":"COMPLETE"}]}]'
+  - textContainsAny: [单一来源]
     code: SINGLE_SOURCE_LAWFUL
     name: 单一来源合法情形
     valueType: ENUM
-    branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]}]'
+    derivedField: single_source_lawfulness
+    appliesField: lease_trade_method
+    appliesValue: SINGLE_SOURCE_NEGOTIATION
+    branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]},{"branch":"QUALIFIED_CIRCUMSTANCE","dsl":[{"field":"single_source_support","op":"eq","value":"COMPLETE"}]}]'
 
 # ---- DSL 伴随要求护栏 ----
 # 条款原文声明了某项伴随要求（groundPhrases 接地词）时，规则里必须带上它；
@@ -337,6 +343,27 @@ dslNameRules:
   - field: property_use
     arrayContainsValues: ["OTHER"]
     reason: 其他类是开放集合，其余档请用 not_in 排除已列举类别，OTHER 不得作为档位判断取值（事实侧无 OTHER 映射前提）
+  # 交易方式例外联动：引用受限方式时，必须同时引用对应合法性派生字段
+  - field: lease_trade_method
+    forbidValues: ["SINGLE_SOURCE_NEGOTIATION"]
+    requireField: single_source_lawfulness
+    reason: 单一来源谈判命中规则必须同时判断其合法例外（single_source_lawfulness），否则会把法定适用情形误报为违规
+  - field: lease_trade_method
+    arrayContainsValues: ["SINGLE_SOURCE_NEGOTIATION"]
+    requireField: single_source_lawfulness
+    reason: 单一来源谈判命中规则必须同时判断其合法例外（single_source_lawfulness），否则会把法定适用情形误报为违规
+  - field: lease_trade_method
+    forbidValues: ["DIRECT_AGREEMENT"]
+    requireField: direct_agreement_lawfulness
+    reason: 直接协议命中规则必须同时判断其合法例外（direct_agreement_lawfulness），否则会把法定适用情形误报为违规
+  - field: lease_trade_method
+    arrayContainsValues: ["DIRECT_AGREEMENT"]
+    requireField: direct_agreement_lawfulness
+    reason: 直接协议命中规则必须同时判断其合法例外（direct_agreement_lawfulness），否则会把法定适用情形误报为违规
+  # “方案/文件应当明确交易方式”属于材料核对，不能用交易方式枚举判定
+  - namePhrases: ["明确交易方式"]
+    field: lease_trade_method
+    reason: 方案/文件应当明确交易方式属于应载明事项，使用 declaration_material 的 submitted/stated 表达，不能用 lease_trade_method 枚举判定
 
 # ---- 引导句识别（列举引导段，子项从这里继承情态） ----
 introPhrases:

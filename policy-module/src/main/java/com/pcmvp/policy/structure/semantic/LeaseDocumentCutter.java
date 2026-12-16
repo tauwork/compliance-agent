@@ -295,7 +295,7 @@ public class LeaseDocumentCutter {
         return written;
     }
 
-    private void writePredicates(Long policyId, SemanticResult semantic) {
+    void writePredicates(Long policyId, SemanticResult semantic) {
         if (lexiconRegistry.lexicon().getPredicateBindings() == null) {
             return;
         }
@@ -331,13 +331,28 @@ public class LeaseDocumentCutter {
                 row.setValueType(binding.getValueType() == null ? "ENUM" : binding.getValueType());
                 row.setDerivedField(binding.getDerivedField());
                 row.setBranches(binding.getBranches());
+                row.setAppliesField(binding.getAppliesField());
+                row.setAppliesValue(binding.getAppliesValue());
                 row.setEnabled(true);
                 row.setCreatedAt(LocalDateTime.now());
                 predicateMapper.insert(row);
-            } else if (hasDerivedField
-                    && (existing.getDerivedField() == null || existing.getDerivedField().isBlank())) {
-                existing.setDerivedField(binding.getDerivedField());
-                predicateMapper.updateById(existing);
+            } else {
+                // 谓词配置是单一来源：已有行同步覆盖分支/派生字段/适用方式，不能只在为空时更新。
+                String name = binding.getName() == null || binding.getName().isBlank()
+                        ? existing.getName() : binding.getName();
+                String valueType = binding.getValueType() == null || binding.getValueType().isBlank()
+                        ? (existing.getValueType() == null ? "ENUM" : existing.getValueType()) : binding.getValueType();
+                String derivedField = hasDerivedField ? binding.getDerivedField() : existing.getDerivedField();
+                String branches = hasBranches ? binding.getBranches() : existing.getBranches();
+                predicateMapper.update(null, new LambdaUpdateWrapper<RulePredicate>()
+                        .eq(RulePredicate::getId, existing.getId())
+                        .set(RulePredicate::getName, name)
+                        .set(RulePredicate::getValueType, valueType)
+                        .set(RulePredicate::getDerivedField, derivedField)
+                        .set(RulePredicate::getBranches, branches)
+                        .set(RulePredicate::getAppliesField, binding.getAppliesField())
+                        .set(RulePredicate::getAppliesValue, binding.getAppliesValue())
+                        .set(RulePredicate::getEnabled, true));
             }
         }
     }

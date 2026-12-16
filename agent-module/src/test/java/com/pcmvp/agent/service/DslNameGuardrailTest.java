@@ -85,6 +85,53 @@ class DslNameGuardrailTest {
                 "公告条款用公示天数等本义字段表达，不受该护栏影响");
     }
 
+    private static final String METHOD_CLAUSE =
+            "符合条件的意向承租人有2个以上的，应当公开招租；只有1个的可以采用单一来源谈判方式。";
+
+    @Test
+    void singleSourceEqWithoutLawfulnessRejected() throws Exception {
+        String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"}]";
+        assertEquals("单一来源谈判命中规则必须同时判断其合法例外（single_source_lawfulness），否则会把法定适用情形误报为违规",
+                rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", dsl));
+    }
+
+    @Test
+    void singleSourceInWithoutLawfulnessRejected() throws Exception {
+        String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"in\",\"value\":[\"SINGLE_SOURCE_NEGOTIATION\"]}]";
+        assertEquals("单一来源谈判命中规则必须同时判断其合法例外（single_source_lawfulness），否则会把法定适用情形误报为违规",
+                rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", dsl));
+    }
+
+    @Test
+    void singleSourceWithLawfulnessPasses() throws Exception {
+        String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
+                + "{\"field\":\"single_source_lawfulness\",\"op\":\"neq\",\"value\":\"LAWFUL\"}]";
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", dsl));
+    }
+
+    @Test
+    void directAgreementEqAndInWithoutLawfulnessRejected() throws Exception {
+        String eq = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"}]";
+        String in = "[{\"field\":\"lease_trade_method\",\"op\":\"in\",\"value\":[\"DIRECT_AGREEMENT\"]}]";
+        String reason = "直接协议命中规则必须同时判断其合法例外（direct_agreement_lawfulness），否则会把法定适用情形误报为违规";
+        assertEquals(reason, rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", eq));
+        assertEquals(reason, rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", in));
+    }
+
+    @Test
+    void directAgreementWithLawfulnessPasses() throws Exception {
+        String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"},"
+                + "{\"field\":\"direct_agreement_lawfulness\",\"op\":\"neq\",\"value\":\"LAWFUL\"}]";
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", dsl));
+    }
+
+    @Test
+    void explicitTradeMethodNameUsingTradeMethodEnumRejected() throws Exception {
+        String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"OTHER\"}]";
+        assertEquals("方案/文件应当明确交易方式属于应载明事项，使用 declaration_material 的 submitted/stated 表达，不能用 lease_trade_method 枚举判定",
+                rejectOnClause(METHOD_CLAUSE, "招租方案未明确交易方式", dsl));
+    }
+
     @Test
     void thresholdClauseWithoutNoticePasses() throws Exception {
         String clause = "集体企业财产对外招租符合以下标准之一的，原则上应当通过公共资源交易平台公开招租："

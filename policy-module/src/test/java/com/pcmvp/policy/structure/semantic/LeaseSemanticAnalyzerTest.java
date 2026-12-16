@@ -44,6 +44,24 @@ class LeaseSemanticAnalyzerTest {
     }
 
     @Test
+    void textContainsAnyBindsDirectAgreementAndChildInheritsParentTrigger() {
+        SemanticResult result = analyzer.analyze(List.of(
+                node(16, "p", null, DocumentNode.PARAGRAPH, "符合下列情形之一的，可以采取直接协议方式："),
+                node(16, "c", "p", DocumentNode.ITEM, "（一）只有1个符合条件的意向承租人；")));
+        assertTrue(result.rules().stream().anyMatch(r -> "c".equals(r.nodeKey())
+                && "DIRECT_AGREEMENT_LAWFUL".equals(r.predicateCode())));
+    }
+
+    @Test
+    void textContainsAnyBindsSingleSourceWithParentTrigger() {
+        SemanticResult result = analyzer.analyze(List.of(
+                node(16, "p2", null, DocumentNode.PARAGRAPH, "符合下列情形之一的，可以采取单一来源谈判方式："),
+                node(16, "c2", "p2", DocumentNode.ITEM, "（一）符合适用情形的；")));
+        assertTrue(result.rules().stream().anyMatch(r -> "c2".equals(r.nodeKey())
+                && "SINGLE_SOURCE_LAWFUL".equals(r.predicateCode())));
+    }
+
+    @Test
     void inclusiveListIsNotAProviso() {
         SemanticResult result = analyzer.analyze(List.of(node(16, "n", null, DocumentNode.PARAGRAPH,
                 "物业租赁合同的内容应包括但不限于下列条款：")));

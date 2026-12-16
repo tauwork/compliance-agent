@@ -178,7 +178,7 @@ public class AttachmentExtractionService {
         putNumber(facts, "appraised_rent", numberAfter(text, "评估租金", "评估价"));
         putNumber(facts, "deposit_amount", numberAfter(text, "押金", "保证金"));
         putNumber(facts, "lease_area_sqm", numberAfter(text, "建筑面积", "面积"));
-        putNumber(facts, "bidder_count", numberAfter(text, "报名人数"));
+        putNumber(facts, "bidder_count", numberAfter(text, "报名人数", "意向承租人数", "符合条件的意向承租人数量"));
         putNumber(facts, "public_notice_days", numberAfter(text, "公示天数", "公示"));
         putText(facts, "supervisor_approval_no", textAfter(text, "主管部门批复", "批复文号"));
         putText(facts, "fiscal_filing_no", textAfter(text, "财政备案号", "备案号"));

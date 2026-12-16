@@ -67,6 +67,8 @@ export const PRECHECK_SCHEMAS = {
             SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
           }
         },
+        { key: 'singleSourceSupport', label: '单一来源例外证明', options: { COMPLETE: '已提供', MISSING: '未提供' } },
+        { key: 'directAgreementSupport', label: '直接协议例外证明', options: { COMPLETE: '已提供', MISSING: '未提供' } },
         {
           key: 'nonpublicReason', label: '非公开理由',
           options: {
@@ -140,7 +142,7 @@ export const PRECHECK_SCHEMAS = {
           options: { GUIDE: '指导价', APPRAISAL: '评估底价', LAST_CONTRACT: '上一轮合同' }
         },
         { key: 'appraisalFilingNo', label: '评估报告备案号' },
-        { key: 'bidderCount', label: '报名人数' },
+        { key: 'bidderCount', label: '符合条件的意向承租人数量' },
         { key: 'publicNoticeDays', label: '公示天数' },
         { key: 'originalBaseRent', label: '原招租底价（万元/月）' },
         { key: 'priceCutRatio', label: '单次降价幅度', display: pct },

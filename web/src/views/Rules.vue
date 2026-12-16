@@ -972,7 +972,10 @@ function dimensionText(dim) {
   const fieldLabels = {
     lease_area_sqm: '面积', monthly_rent: '月租金', public_notice_days: '公示期限',
     lease_term_months: '租赁期限', platform_type: '发布渠道', change_type: '变更类型',
-    lease_method: '招租方式', lease_trade_method: '交易方式', tenant_type: '承租对象', contract_type: '合同类型',
+    lease_method: '招租方式', lease_trade_method: '交易方式',
+    single_source_support: '单一来源例外证明', direct_agreement_support: '直接协议例外证明',
+    single_source_lawfulness: '单一来源合法性', direct_agreement_lawfulness: '直接协议合法性',
+    tenant_type: '承租对象', contract_type: '合同类型',
     property_type: '物业类型', revenue_mode: '收益模式', entity_type: '主体类型'
   }
   const opLabels = { RANGE: '数值门槛', SET: '集合取值', EQ: '等值条件', FIELD: '字段比较', MATERIAL: '材料要求' }

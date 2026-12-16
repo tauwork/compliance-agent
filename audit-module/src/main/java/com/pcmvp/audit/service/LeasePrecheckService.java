@@ -8,6 +8,7 @@ import com.pcmvp.audit.review.AuditEngine;
 import com.pcmvp.audit.review.AuditVerdict;
 import com.pcmvp.audit.review.DecisionViewAssembler;
 import com.pcmvp.audit.review.NonpublicLawfulness;
+import com.pcmvp.audit.review.PredicateDerivedEvaluator;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.model.SegmentException;
@@ -38,15 +39,18 @@ public class LeasePrecheckService {
     private final PrecheckSupport support;
     private final MaterialRowWriter materialRows;
     private final DecisionViewAssembler decisionView;
+    private final PredicateDerivedEvaluator predicateDerived;
 
     public LeasePrecheckService(LeaseDeclarationMapper declMapper,
                                 AuditEngine engine, PrecheckSupport support,
-                                MaterialRowWriter materialRows, DecisionViewAssembler decisionView) {
+                                MaterialRowWriter materialRows, DecisionViewAssembler decisionView,
+                                PredicateDerivedEvaluator predicateDerived) {
         this.declMapper = declMapper;
         this.engine = engine;
         this.support = support;
         this.materialRows = materialRows;
         this.decisionView = decisionView;
+        this.predicateDerived = predicateDerived;
     }
 
     @Transactional
@@ -94,6 +98,8 @@ public class LeasePrecheckService {
         Map<String, Object> f = new HashMap<>();
         f.put("lease_method", d.getLeaseMethod() == null ? "" : d.getLeaseMethod());
         f.put("lease_trade_method", nz(d.getLeaseTradeMethod()));
+        f.put("single_source_support", nz(d.getSingleSourceSupport()));
+        f.put("direct_agreement_support", nz(d.getDirectAgreementSupport()));
         f.put("nonpublic_reason", d.getNonpublicReason() == null ? "" : d.getNonpublicReason());
         f.put("nonpublic_support", d.getNonpublicSupport() == null ? "" : d.getNonpublicSupport());
         f.put("entity_type", d.getEntityType() == null ? "" : d.getEntityType());
@@ -166,6 +172,9 @@ public class LeasePrecheckService {
         f.put("nonpublic_lawfulness", NonpublicLawfulness.evaluate(
                 d.getLeaseMethod(), d.getNonpublicReason(), d.getLeaseTermMonths(),
                 d.getNonpublicSupport(), d.getCityApprovalNo()));
+        if (predicateDerived != null) {
+            predicateDerived.evaluate(f);
+        }
         return f;
     }
 

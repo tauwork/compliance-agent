@@ -325,21 +325,65 @@ public class DroolsEvalService {
         return !Boolean.TRUE.equals(fact.get("material_content:" + name + ":" + content));
     }
 
+    /**
+     * 三态条件求值（例外谓词分支求值用）：TRUE / FALSE，返回 null 表示 UNKNOWN。
+     * 与 matchOne 共享同一比较语义，区别是事实缺失/null/空串时返回 UNKNOWN 而非命中失败。
+     */
+    public static Boolean ternary(Map<String, Object> c, Map<String, Object> fact) {
+        if (c == null || fact == null) return null;
+        String field = String.valueOf(c.get("field"));
+        String op = String.valueOf(c.get("op"));
+        Object v = fact.get(field);
+        if (missing(v)) return null;
+        Object value = c.get("value");
+        try {
+            return switch (op) {
+                case "eq" -> eq(v, value);
+                case "neq" -> !eq(v, value);
+                case "gt" -> cmp(v, value) > 0;
+                case "gte" -> cmp(v, value) >= 0;
+                case "lt" -> cmp(v, value) < 0;
+                case "lte" -> cmp(v, value) <= 0;
+                case "lt_field" -> {
+                    Object other = fact.get(String.valueOf(value));
+                    if (missing(other)) yield null;
+                    yield cmp(v, other) < 0;
+                }
+                case "in" -> {
+                    if (!(value instanceof List<?> vals)) yield true;
+                    yield vals.stream().anyMatch(x -> eq(v, x));
+                }
+                case "not_in" -> {
+                    if (!(value instanceof List<?> vals)) yield true;
+                    yield vals.stream().noneMatch(x -> eq(v, x));
+                }
+                default -> null;
+            };
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static boolean missing(Object value) {
+        return value == null || (value instanceof String s && s.isBlank());
+    }
+
     /** 相等比较：数值统一转double比较，其余equals */
-    private boolean eq(Object v, Object value) {
+    private static boolean eq(Object v, Object value) {
         if (v instanceof Number a && value instanceof Number b) {
             return a.doubleValue() == b.doubleValue();
         }
+        if (value == null) return false;
         return v.equals(value);
     }
 
     /** 数值比较（BigDecimal/Integer/Double统一转double） */
     @SuppressWarnings("unchecked")
-    private int cmp(Object v, Object value) {
+    private static int cmp(Object v, Object value) {
         if (v instanceof Number a && value instanceof Number b) {
             return Double.compare(a.doubleValue(), b.doubleValue());
         }
-        if (v instanceof Comparable a && value instanceof Comparable b
+        if (value != null && v instanceof Comparable a && value instanceof Comparable b
                 && v.getClass() == value.getClass()) {
             return a.compareTo(b);
         }

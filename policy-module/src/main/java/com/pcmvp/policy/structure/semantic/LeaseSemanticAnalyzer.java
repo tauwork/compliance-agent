@@ -302,7 +302,7 @@ public class LeaseSemanticAnalyzer {
         if (PERMISSION.equals(roleOfModality(norm.modality()))) {
             String blob = compact(norm.evidenceText()) + compact(parentText);
             for (PredicateBinding binding : lexicon.getPredicateBindings()) {
-                if (binding.getTextContains() != null && blob.contains(compact(binding.getTextContains()))) {
+                if (matchesBinding(binding, blob)) {
                     out.add(new RuleCandidate(norm.nodeKey(), norm.normKey(), RuleCandidate.PREDICATE,
                             binding.getCode(), binding.getCode(), null, null, null, binding.getCode()));
                 }
@@ -359,6 +359,20 @@ public class LeaseSemanticAnalyzer {
             gaps.add(norm.nodeKey() + " 有 " + norm.modality() + " norm，但没有落到白名单字段");
         }
         return out;
+    }
+
+    private static boolean matchesBinding(PredicateBinding binding, String blob) {
+        if (binding.getTextContains() != null && blob.contains(compact(binding.getTextContains()))) {
+            return true;
+        }
+        if (binding.getTextContainsAny() != null) {
+            for (String phrase : binding.getTextContainsAny()) {
+                if (phrase != null && !phrase.isEmpty() && blob.contains(compact(phrase))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean allowed(RulePattern pattern, List<String> gaps, String nodeKey) {

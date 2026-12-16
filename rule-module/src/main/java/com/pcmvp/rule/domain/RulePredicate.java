@@ -34,6 +34,11 @@ public class RulePredicate {
 
     private String branches;
 
+    /** 谓词仅在 appliesField 的事实取值等于 appliesValue 时才派生。 */
+    private String appliesField;
+
+    private String appliesValue;
+
     private Boolean enabled;
 
     private LocalDateTime createdAt;

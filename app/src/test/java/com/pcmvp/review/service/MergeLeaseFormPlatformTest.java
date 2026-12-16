@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MergeLeaseFormPlatformTest {
 
     private final DocumentAuditService service = new DocumentAuditService(
-            null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null);
 
     @Test
     void onExchangeYesDerivesPublic() {

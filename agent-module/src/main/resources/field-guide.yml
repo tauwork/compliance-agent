@@ -1,8 +1,8 @@
 # =============================================================================
 # 租赁交易方式维度定案（2026-12-16）：lease_method 承载「是否公开招租」（A 维度），
 # lease_trade_method 承载「交易方式（承租人选择方式）」（B 维度，细则第四条六值枚举）；
-# 二者独立、不互相推导。合格意向承租人数 × 交易方式等耦合规则尚未定案，
-# 禁止在规则中做跨维度推导或互斥约束。
+# 二者独立、不互相推导。合格意向承租人数（bidder_count）× 交易方式的耦合规则按
+# 就高不就低与合法例外联动口径表达，见 lease_trade_method.guide。
 #
 # 字段字典唯一数据源：字段指南渲染、场景白名单、取值域校验全部由本文件派生。
 # 禁止在 Java 里维护字段/取值副本——历史教训（阶段1修正，提交 64bd7f5）：
@@ -42,9 +42,25 @@ domains:
         values: [PUBLIC, NON_PUBLIC]
         rejectLabel: 招租方式
       - name: lease_trade_method
-        guide: "字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导"
+        guide: "字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导；规则口径：竞争强度由高到低 OPEN_BIDDING > AUCTION > COMPETITIVE_NEGOTIATION > SINGLE_SOURCE_NEGOTIATION，DIRECT_AGREEMENT 仅在符合其合法适用情形时允许；就高不就低，条款允许集合内或更高竞争强度的方式不判违规，只有采用条款未允许且竞争性更低的方式（SINGLE_SOURCE_NEGOTIATION / DIRECT_AGREEMENT）才作为违规命中方向；命中条件使用 SINGLE_SOURCE_NEGOTIATION 或 DIRECT_AGREEMENT 时必须同时引用对应的合法性派生字段（single_source_lawfulness / direct_agreement_lawfulness）；“招租方案/交易方案应当明确交易方式”属于材料/文件应载明事项，用 declaration_material 的 submitted/stated 表达，不得用 lease_trade_method eq OTHER 表达"
         values: [OPEN_BIDDING, AUCTION, COMPETITIVE_NEGOTIATION, SINGLE_SOURCE_NEGOTIATION, DIRECT_AGREEMENT, OTHER]
         rejectLabel: 交易方式
+      - name: single_source_support
+        guide: "字符串，单一来源谈判适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明"
+        values: [COMPLETE, MISSING]
+        rejectLabel: 单一来源例外证明
+      - name: direct_agreement_support
+        guide: "字符串，直接协议方式适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明"
+        values: [COMPLETE, MISSING]
+        rejectLabel: 直接协议例外证明
+      - name: single_source_lawfulness
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件"
+        values: [LAWFUL, UNLAWFUL, UNVERIFIED]
+        rejectLabel: 单一来源合法性
+      - name: direct_agreement_lawfulness
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件"
+        values: [LAWFUL, UNLAWFUL, UNVERIFIED]
+        rejectLabel: 直接协议合法性
       - name: nonpublic_reason
         guide: "字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED"
         values: [R1, R2, R3, R4, R5, R6, UNSPECIFIED]
@@ -110,7 +126,7 @@ domains:
       - name: appraisal_filing_no
         guide: "字符串，评估报告备案号"
       - name: bidder_count
-        guide: "数值，报名人数"
+        guide: "数值，符合条件的意向承租人数量（报名且经资格审查通过的人数）；报名人数/意向承租人数/符合条件的意向承租人数量为同一口径"
       - name: public_notice_days
         guide: "数值，公示天数"
       - name: original_base_rent

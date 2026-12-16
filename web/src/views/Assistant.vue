@@ -242,6 +242,22 @@
                     </el-form-item>
                   </el-col>
                   <el-col :span="12">
+                    <el-form-item label="单一来源例外证明">
+                      <el-select v-model="leaseForm.singleSourceSupport" clearable>
+                        <el-option label="已提供" value="COMPLETE" />
+                        <el-option label="未提供" value="MISSING" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="直接协议例外证明">
+                      <el-select v-model="leaseForm.directAgreementSupport" clearable>
+                        <el-option label="已提供" value="COMPLETE" />
+                        <el-option label="未提供" value="MISSING" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
                     <el-form-item label="非公开理由">
                       <el-select v-model="leaseForm.nonpublicReason" clearable>
                         <el-option label="R1 公益/国计民生" value="R1"/><el-option label="R2 同层级单位" value="R2"/>
@@ -416,7 +432,7 @@
                     </el-form-item>
                   </el-col>
                   <el-col :span="12"><el-form-item label="评估报告备案号"><el-input v-model="leaseForm.appraisalFilingNo" /></el-form-item></el-col>
-                  <el-col :span="12"><el-form-item label="报名人数"><el-input-number v-model="leaseForm.bidderCount" :min="0" /></el-form-item></el-col>
+                  <el-col :span="12"><el-form-item label="符合条件的意向承租人数量"><el-input-number v-model="leaseForm.bidderCount" :min="0" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="公示天数"><el-input-number v-model="leaseForm.publicNoticeDays" :min="0" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="原招租底价（万元/月）"><el-input-number v-model="leaseForm.originalBaseRent" :min="0" :precision="2" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="单次降价幅度"><el-input-number v-model="leaseForm.priceCutRatio" :min="0" :max="1" :step="0.01" :precision="2" /></el-form-item></el-col>
@@ -558,7 +574,8 @@ const leaseForm = ref({
   leaseSegment: '',
   assetName: '南山某临街商铺（演示）', assetType: '商铺',
   leaseTermMonths: 84, monthlyRent: 2.8,
-  leaseMethod: 'NON_PUBLIC', leaseTradeMethod: '', nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
+  leaseMethod: 'NON_PUBLIC', leaseTradeMethod: '', singleSourceSupport: '', directAgreementSupport: '',
+  nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
   entityType: 'GENERAL', appraisedRent: 4.2, depositAmount: 5, rentArrears: 0,
   extensionMonths: 0, rentAdjustClause: true, subleaseClause: true,
   supervisorApprovalNo: 'P-2026-001', fiscalFilingNo: 'F-2026-001',

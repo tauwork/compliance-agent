@@ -54,7 +54,11 @@ class FieldGuideSnapshotTest {
     private static final String LEASE_BASELINE = """
             - declaration_material：申报材料核对区数据行，材料名写进 value 而不是字段名。op 只能用 submitted（该材料未提交时命中）或 stated（材料未写明 content 指定内容时命中，需同时给 content）
             - lease_method：字符串，是否公开招租（招租路径），只能取「PUBLIC」（公开招租）或「NON_PUBLIC」（非公开招租）；只表达是否公开招租，不表达公开招标/竞价/竞争性谈判等具体交易方式（具体方式由 lease_trade_method 承载）
-            - lease_trade_method：字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导
+            - lease_trade_method：字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导；规则口径：竞争强度由高到低 OPEN_BIDDING > AUCTION > COMPETITIVE_NEGOTIATION > SINGLE_SOURCE_NEGOTIATION，DIRECT_AGREEMENT 仅在符合其合法适用情形时允许；就高不就低，条款允许集合内或更高竞争强度的方式不判违规，只有采用条款未允许且竞争性更低的方式（SINGLE_SOURCE_NEGOTIATION / DIRECT_AGREEMENT）才作为违规命中方向；命中条件使用 SINGLE_SOURCE_NEGOTIATION 或 DIRECT_AGREEMENT 时必须同时引用对应的合法性派生字段（single_source_lawfulness / direct_agreement_lawfulness）；“招租方案/交易方案应当明确交易方式”属于材料/文件应载明事项，用 declaration_material 的 submitted/stated 表达，不得用 lease_trade_method eq OTHER 表达
+            - single_source_support：字符串，单一来源谈判适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明
+            - direct_agreement_support：字符串，直接协议方式适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明
+            - single_source_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件
+            - direct_agreement_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件
             - nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED
             - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
             - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）
@@ -80,7 +84,7 @@ class FieldGuideSnapshotTest {
             - platform_type：拟退役过渡字段，规则 DSL 不得引用；「是否经公共资源交易平台公开招租」由 lease_method（PUBLIC/NON_PUBLIC）承载
             - bid_base_type：字符串，GUIDE(指导价)/APPRAISAL(评估底价)/LAST_CONTRACT(上一轮合同)
             - appraisal_filing_no：字符串，评估报告备案号
-            - bidder_count：数值，报名人数
+            - bidder_count：数值，符合条件的意向承租人数量（报名且经资格审查通过的人数）；报名人数/意向承租人数/符合条件的意向承租人数量为同一口径
             - public_notice_days：数值，公示天数
             - original_base_rent：数值，原招租底价（万元/月）
             - price_cut_ratio：数值，单次降价幅度（0.10 表示 10%）
