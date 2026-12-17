@@ -10,9 +10,12 @@ import com.pcmvp.rule.domain.Rule;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -194,5 +197,85 @@ class TieredTermRuleTest {
 
         assertNull(out);
         assertTrue(gaps.isEmpty());
+    }
+
+    /** 模型给放宽例外项（PERMISSION）单独产出的同标准草稿：同条款内与分档上限档重复，应被丢弃。 */
+    @Test
+    void duplicateLlmDraftOnRelaxItemIsDropped() throws Exception {
+        Clause clause = clause();
+        ClauseItem relax = relaxItem(RELAX_TEXT);
+        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
+        List<Rule> tiered = tier("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]",
+                clause, List.of(mainItem(), relax), List.of(mainItem(), relax), Map.of(), gaps);
+        Set<Rule> tieredSet = identitySet(tiered);
+        Rule llmDuplicate = llmDraft(10L, 101L, "符合第五条、第六条情形但出租期限超过20年",
+                "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]",
+                "lease|lease_term_months|gt|240");
+
+        List<Rule> out = service.dedupeClauseDrafts(
+                List.of(tiered.get(0), tiered.get(1), llmDuplicate), tieredSet);
+
+        assertEquals(2, out.size());
+        assertEquals("出租期限超过10年（未满20年，例外待核查）", out.get(0).getName());
+        assertEquals("出租期限超过20年", out.get(1).getName());
+        assertEquals(100L, out.get(1).getItemId(), "保留分档改写产出的上限档，而不是例外项的模型草稿");
+    }
+
+    /** 即便模型草稿先出现，分档改写产物也优先保留（顺序无关）。 */
+    @Test
+    void tieredCapWinsEvenWhenLlmDraftComesFirst() throws Exception {
+        Clause clause = clause();
+        ClauseItem relax = relaxItem(RELAX_TEXT);
+        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
+        List<Rule> tiered = tier("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]",
+                clause, List.of(mainItem(), relax), List.of(mainItem(), relax), Map.of(), gaps);
+        Set<Rule> tieredSet = identitySet(tiered);
+        Rule llmDuplicate = llmDraft(10L, 101L, "符合第五条、第六条情形但出租期限超过20年",
+                "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]",
+                "lease|lease_term_months|gt|240");
+
+        List<Rule> out = service.dedupeClauseDrafts(
+                List.of(llmDuplicate, tiered.get(0), tiered.get(1)), tieredSet);
+
+        assertEquals(2, out.size());
+        assertTrue(out.stream().noneMatch(r -> Long.valueOf(101L).equals(r.getItemId())),
+                "例外项的模型草稿被分档产物替换");
+        assertTrue(out.stream().anyMatch(r -> "出租期限超过20年".equals(r.getName())
+                && Long.valueOf(100L).equals(r.getItemId())));
+        assertTrue(out.stream().anyMatch(r -> "出租期限超过10年（未满20年，例外待核查）".equals(r.getName())));
+    }
+
+    /** 跨条款同标准或同条款不同命中处置各自保留，不误去重。 */
+    @Test
+    void differentClauseOrReviewRequiredIsKept() {
+        String dsl = "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]";
+        String key = "lease|lease_term_months|gt|120";
+        Rule first = llmDraft(10L, 100L, "超过10年", dsl, key);
+        Rule otherClause = llmDraft(11L, 200L, "超过10年", dsl, key);
+        Rule otherDisposition = llmDraft(10L, 101L, "超过10年", dsl, key);
+        otherDisposition.setReviewRequired(true);
+
+        List<Rule> out = service.dedupeClauseDrafts(
+                List.of(first, otherClause, otherDisposition), identitySet(List.of()));
+
+        assertEquals(3, out.size());
+    }
+
+    private Rule llmDraft(Long clauseId, Long itemId, String name, String dsl, String dedupeKey) {
+        Rule r = new Rule();
+        r.setName(name);
+        r.setClauseId(clauseId);
+        r.setItemId(itemId);
+        r.setScenario("lease");
+        r.setReviewRequired(false);
+        r.setDsl(dsl);
+        r.setDedupeKey(dedupeKey);
+        return r;
+    }
+
+    private static Set<Rule> identitySet(List<Rule> rules) {
+        Set<Rule> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        set.addAll(rules);
+        return set;
     }
 }
