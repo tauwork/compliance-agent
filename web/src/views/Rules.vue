@@ -405,26 +405,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="pointDlg.visible" title="发布前归点" width="560px">
-      <p class="hint" style="margin: 0 0 10px">发布规则必须挂到判定点上（审核叙事的固定关卡）；门槛/变动/过渡类可再选角色。</p>
-      <div v-for="(row, ri) in pointDlg.rows" :key="row.id" class="point-row">
-        <div class="point-label">{{ row.label }}</div>
-        <div class="point-selects">
-          <el-select v-model="row.point" placeholder="判定点（必选）" filterable style="width: 260px">
-            <el-option v-for="p in points" :key="p.code" :label="`${p.name}（${p.code}）`" :value="p.code" />
-          </el-select>
-          <el-select v-model="row.role" placeholder="角色（选填）" clearable filterable style="width: 180px">
-            <el-option v-for="r in roles" :key="r.code" :label="`${r.name}（${r.code}）`" :value="r.code" />
-          </el-select>
-        </div>
-        <div v-if="pointDlg.rows.length > 1" class="point-index">{{ ri + 1 }}</div>
-      </div>
-      <template #footer>
-        <el-button @click="pointDlg.visible = false">取消</el-button>
-        <el-button type="primary" @click="confirmPoints">确认发布</el-button>
-      </template>
-    </el-dialog>
-
     <el-dialog v-model="reviewDlg.visible" :title="reviewDialogTitle" width="880px">
       <template v-if="reviewDlg.group">
         <div class="meta">
@@ -576,7 +556,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { applyRuleMerge, createRuleCategory, createRuleSet, deleteRuleCategory, getDecisionPoints, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { applyRuleMerge, createRuleCategory, createRuleSet, deleteRuleCategory, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 import { explainCondition, explainDsl } from '../ruleDsl'
 import RuleSourceList from '../components/RuleSourceList.vue'
@@ -616,11 +596,6 @@ function isLeaseGroupStart(category, set) {
   return (category.sets || []).find(item => item.groupCode === 'LEASE') === set
 }
 
-// 归点：发布前必选判定点（目录 = lease-decision-view.yml 纯域词汇）
-const points = ref([])
-const roles = ref([])
-const pointDlg = ref({ visible: false, rows: [] })
-const PUBLISH_RESOLUTIONS = ['approve', 'pick_left', 'pick_right']
 const mergeDlg = ref(false)
 const mergePlans = ref([])
 const mergeOnlyActionable = ref(false)
@@ -1119,11 +1094,6 @@ function mergeReasonObligation(row) {
   if (seg) parts.push(seg)
   const stage = row.anchor.merge?.stage || row.members?.[0]?.merge?.stage
   if (stage && stage !== 'GENERAL') parts.push(stageLabel(stage))
-  const dp = row.keeperRule?.decisionPoint || row.anchor.merge?.decisionPoint
-  if (dp) {
-    const p = points.value.find(x => x.code === dp)
-    parts.push(`判定点 ${p ? `${p.name}（${p.code}）` : dp}`)
-  }
   return parts.length ? `${parts.join(' · ')}，属于同一义务` : '属于同一义务'
 }
 function mergeReasonDimension(row) {
@@ -1404,11 +1374,6 @@ async function loadResolved() {
   }
 }
 async function resolveReview(item, action) {
-  if (PUBLISH_RESOLUTIONS.includes(action.resolution)) {
-    reviewDlg.value.visible = false
-    openPointDlg([item], action.resolution, 'review')
-    return
-  }
   try {
     await resolveRuleReview(item.id, action.resolution)
     reviewDlg.value.visible = false
@@ -1441,7 +1406,24 @@ async function approveNewRules() {
       )
     } catch { return }
   }
-  openPointDlg(rows, 'approve', 'review')
+  await publishNewRules(rows)
+}
+async function publishNewRules(rows) {
+  let done = 0
+  for (const row of rows) {
+    try {
+      await resolveRuleReview(row.id, 'approve')
+      done += 1
+    } catch (e) {
+      const reason = e.response?.data?.message || e.response?.data || '发布失败'
+      ElMessage.error(done ? `已发布 ${done} 条，后续处理失败：${reason}` : reason)
+      await Promise.all([loadReviews(), load()])
+      return
+    }
+  }
+  reviewDlg.value.visible = false
+  ElMessage.success(`已发布 ${rows.length} 条规则`)
+  await Promise.all([loadReviews(), load()])
 }
 async function runPrimaryReview(row) {
   const kind = primaryKind(row)
@@ -1453,8 +1435,7 @@ async function runPrimaryReview(row) {
     await mergeIntoPublished(row)
     return
   }
-  reviewDlg.value.visible = false
-  openPointDlg([row], 'approve', 'review')
+  await resolveReview(row, { resolution: 'approve' })
 }
 async function mergeIntoPublished(row) {
   const cand = row.merge?.candidate
@@ -1467,7 +1448,7 @@ async function mergeIntoPublished(row) {
     )
   } catch { return }
   try {
-    await resolveRuleReview(row.id, 'merge_into', null, null, { targetRuleId: cand.id })
+    await resolveRuleReview(row.id, 'merge_into', { targetRuleId: cand.id })
     reviewDlg.value.visible = false
     ElMessage.success(`已并入 ${cand.code}，草稿已标记为已合并`)
     await Promise.all([loadReviews(), load()])
@@ -1499,7 +1480,7 @@ async function mergeGroupIntoPublished(row) {
   } catch { return }
   for (const item of members) {
     try {
-      await resolveRuleReview(item.id, 'merge_into', null, null, { targetRuleId: cand.id })
+      await resolveRuleReview(item.id, 'merge_into', { targetRuleId: cand.id })
     } catch (e) {
       ElMessage.error(e.response?.data?.message || '合并失败')
       await Promise.all([loadReviews(), load()])
@@ -1554,8 +1535,7 @@ async function handleReviewMore(cmd, row) {
     return
   }
   if (cmd === 'approve') {
-    reviewDlg.value.visible = false
-    openPointDlg([row], 'approve', 'review')
+    await resolveReview(row, { resolution: 'approve' })
     return
   }
   if (cmd === 'replace_published') {
@@ -1569,7 +1549,7 @@ async function handleReviewMore(cmd, row) {
       )
     } catch { return }
     try {
-      await resolveRuleReview(row.id, 'replace_published', null, null, { targetRuleId: cand.id })
+      await resolveRuleReview(row.id, 'replace_published', { targetRuleId: cand.id })
       reviewDlg.value.visible = false
       ElMessage.success('已替换现行标准')
       await Promise.all([loadReviews(), load()])
@@ -1579,47 +1559,6 @@ async function handleReviewMore(cmd, row) {
     }
   }
 }
-function openPointDlg(items, resolution, mode) {
-  pointDlg.value.rows = items.map(item => ({
-    id: item.id,
-    label: `${item.proposedName || (item.right && item.right.name) || (item.left && item.left.name) || '规则'}（${item.decisionType === 'new_rule' ? '新规则' : item.decisionType === 'conflict' ? '冲突采用' : '发布'}）`,
-    resolution,
-    mode,
-    point: '',
-    role: ''
-  }))
-  pointDlg.value.visible = true
-}
-async function confirmPoints() {
-  const missing = pointDlg.value.rows.filter(row => !row.point)
-  if (missing.length) {
-    ElMessage.warning('每条规则都要选择判定点')
-    return
-  }
-  let done = 0
-  for (const row of pointDlg.value.rows) {
-    try {
-      if (row.mode === 'transition') {
-        await ruleTransition(row.id, 'publish', row.point, row.role || null)
-      } else {
-        await resolveRuleReview(row.id, row.resolution, row.point, row.role || null)
-      }
-      done += 1
-    } catch (e) {
-      const reason = e.response?.data?.message || e.response?.data || '发布失败'
-      ElMessage.error(done ? `已发布 ${done} 条，后续处理失败：${reason}` : reason)
-      pointDlg.value = { visible: false, rows: [] }
-      await Promise.all([loadReviews(), load()])
-      return
-    }
-  }
-  const count = pointDlg.value.rows.length
-  pointDlg.value = { visible: false, rows: [] }
-  reviewDlg.value.visible = false
-  ElMessage.success(`已发布 ${count} 条规则`)
-  await Promise.all([loadReviews(), load()])
-}
-
 async function load() {
   const [nextTree, nextRules] = await Promise.all([getRuleTree(), getRules(), loadReviews()])
   // 按分组排序，保证租赁分组下的两个条线规则集相邻
@@ -1692,16 +1631,14 @@ async function withdrawDraft(row) {
   }
 }
 async function transit(row, action) {
-  if (action === 'publish') {
-    openPointDlg([{ id: row.id, proposedName: row.name, right: { name: row.name }, decisionType: 'draft' }], null, 'transition')
-    return
+  if (action !== 'publish') {
+    try {
+      await ElMessageBox.confirm(`驳回「${row.name}」后，它不会参与判定。`, '驳回规则')
+    } catch { return }
   }
   try {
-    await ElMessageBox.confirm(`驳回「${row.name}」后，它不会参与判定。`, '驳回规则')
-  } catch { return }
-  try {
     await ruleTransition(row.id, action)
-    ElMessage.success('已驳回')
+    ElMessage.success(action === 'publish' ? '已发布' : '已驳回')
     await load()
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '操作失败')
@@ -1954,19 +1891,8 @@ async function doMerge() {
   }
 }
 
-async function loadPoints() {
-  try {
-    const data = await getDecisionPoints()
-    points.value = data.points || []
-    roles.value = data.roles || []
-  } catch {
-    // 目录接口不可用时，发布动作会被后端校验拦住
-  }
-}
-
 onMounted(() => {
   load()
-  loadPoints()
 })
 </script>
 
@@ -2004,10 +1930,6 @@ onMounted(() => {
 .review-rule-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .review-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
 .ops { display: flex; gap: 8px; }
-.point-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed #eef1f6; }
-.point-label { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.point-selects { display: flex; gap: 8px; flex: none; }
-.point-index { color: #8b99ad; font-size: 12px; width: 16px; text-align: right; }
 .kpi .k { color: #7b8aa0; font-size: 12px; }
 .kpi .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .bar { display: flex; align-items: center; gap: 12px; }

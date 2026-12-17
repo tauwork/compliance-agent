@@ -45,10 +45,6 @@ app:
       # 编号体例外置：新增体例只改 parser-profiles.yml，不改 Java。
       profiles-file: ${STRUCTURE_PARSER_PROFILES:classpath:parser-profiles.yml}
       default-profile: ${STRUCTURE_PARSER_PROFILE:lease-default}
-  rule:
-    decision-view:
-      # 判定点目录（纯域词汇）：新增判定点/角色只改 lease-decision-view.yml，不改 Java
-      file: ${DECISION_VIEW_FILE:classpath:lease-decision-view.yml}
   chat:
     # auto: 有可用 chunk 用 chunk，否则回退 clause；chunk/clause 可强制
     retrieval: ${CHAT_RETRIEVAL:auto}

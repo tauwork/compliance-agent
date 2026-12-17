@@ -1017,7 +1017,7 @@ function parseHits(raw) {
   }
 }
 
-// ===== decisionView 判定点视图：渲染交给共享组件 DecisionView.vue =====
+// ===== decisionView 判定视图：渲染交给共享组件 DecisionView.vue =====
 
 function newChat() {
   convLoadSeq++
@@ -1204,7 +1204,7 @@ watch(() => session.user?.id, () => {
 .pcard-pass { color: #1E9E6A; }
 .phit { padding: 8px 0; border-top: 1px solid #f0f3f8; }
 .phit b { margin-left: 6px; }
-/* decisionView 判定点视图：样式在共享组件 DecisionView.vue 内 */
+/* decisionView 判定视图：样式在共享组件 DecisionView.vue 内 */
 .dv-raw-head { margin-top: 8px; width: 100%; text-align: left; border: none; background: #f6f8fb; color: #7b8aa0;
   font-size: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
 .plaw { margin-top: 4px; font-size: 12px; color: #5d6f88; }

@@ -31,17 +31,15 @@ public class RuleReviewService {
     private final RuleMapper rules;
     private final RuleSourceMapper sources;
     private final DroolsEvalService eval;
-    private final DecisionViewCatalog catalog;
     private final ObjectProvider<ReviewMergeAdvisor> mergeAdvisor;
 
     public RuleReviewService(RuleReviewMapper reviews, RuleMapper rules,
-                             RuleSourceMapper sources, DroolsEvalService eval, DecisionViewCatalog catalog,
+                             RuleSourceMapper sources, DroolsEvalService eval,
                              ObjectProvider<ReviewMergeAdvisor> mergeAdvisor) {
         this.reviews = reviews;
         this.rules = rules;
         this.sources = sources;
         this.eval = eval;
-        this.catalog = catalog;
         this.mergeAdvisor = mergeAdvisor;
     }
 
@@ -124,7 +122,6 @@ public class RuleReviewService {
         return out;
     }
 
-    /** resolution 触发发布时，受目录约束的场景必须带判定点（decisionPoint），角色选填。 */
     /** 已发布规则退回草稿：停用并生成一条待审核新规则待办，供重新审核发布或驳回。 */
     @Transactional
     public Rule withdrawToDraft(Long id) {
@@ -185,15 +182,9 @@ public class RuleReviewService {
         return list.isEmpty() ? null : list.get(0);
     }
 
-    @Transactional
-    public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole) {
-        return resolve(id, resolution, decisionPoint, decisionRole, null);
-    }
-
     /** targetRuleId 用于审核阶段的合并处理（并入已发布 / 替换现行）。 */
     @Transactional
-    public RuleReview resolve(Long id, String resolution, String decisionPoint, String decisionRole,
-                             Long targetRuleId) {
+    public RuleReview resolve(Long id, String resolution, Long targetRuleId) {
         RuleReview row = reviews.selectById(id);
         if (row == null || "memory".equals(row.getDecisionType())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在");
@@ -202,9 +193,9 @@ public class RuleReviewService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "这张待办已经处理过");
         }
         switch (row.getDecisionType()) {
-            case "conflict" -> resolveConflict(row, resolution, decisionPoint, decisionRole);
+            case "conflict" -> resolveConflict(row, resolution);
             case "update" -> resolveUpdate(row, resolution);
-            case "new_rule" -> resolveNew(row, resolution, decisionPoint, decisionRole, targetRuleId);
+            case "new_rule" -> resolveNew(row, resolution, targetRuleId);
             case "coverage" -> resolveCoverage(row, resolution);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的待办");
         }
@@ -216,15 +207,15 @@ public class RuleReviewService {
         return row;
     }
 
-    private void resolveConflict(RuleReview row, String resolution, String decisionPoint, String decisionRole) {
+    private void resolveConflict(RuleReview row, String resolution) {
         Rule left = must(row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId());
         Rule right = must(row.getOtherRuleId() != null ? row.getOtherRuleId() : row.getDraftRuleId());
         if ("pick_left".equals(resolution)) {
-            publish(left, decisionPoint, decisionRole);
+            publish(left);
             retire(right);
             rememberReject(row, right);
         } else if ("pick_right".equals(resolution)) {
-            publish(right, decisionPoint, decisionRole);
+            publish(right);
             retire(left);
             rememberReject(row, left);
         } else {
@@ -257,14 +248,13 @@ public class RuleReviewService {
         }
     }
 
-    private void resolveNew(RuleReview row, String resolution, String decisionPoint, String decisionRole,
-                            Long targetRuleId) {
+    private void resolveNew(RuleReview row, String resolution, Long targetRuleId) {
         Rule draft = must(row.getDraftRuleId());
         if (!"draft".equals(draft.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "草稿已不在待审核状态，请刷新后重试");
         }
         if ("approve".equals(resolution)) {
-            publish(draft, decisionPoint, decisionRole);
+            publish(draft);
         } else if ("reject".equals(resolution)) {
             retire(draft);
         } else if ("merge_into".equals(resolution)) {
@@ -403,12 +393,8 @@ public class RuleReviewService {
         reviews.insert(memory);
     }
 
-    /** 发布动作：受目录约束的场景（lease）必须先归点，判定点必须在目录内。 */
-    private void publish(Rule rule, String decisionPoint, String decisionRole) {
-        if (catalog.covers(rule.getScenario())) {
-            rule.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
-            rule.setDecisionRole(catalog.normalizeRole(decisionRole));
-        }
+    /** 发布动作。 */
+    private void publish(Rule rule) {
         rule.setStatus("published");
         rule.setEnabled(true);
         rule.touch();

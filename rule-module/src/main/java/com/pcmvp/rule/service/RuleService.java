@@ -38,16 +38,14 @@ public class RuleService {
     private final RuleSetMapper setMapper;
     private final RuleSourceMapper sourceMapper;
     private final DroolsEvalService evalService;
-    private final DecisionViewCatalog catalog;
 
     public RuleService(RuleMapper mapper, RuleCategoryMapper categoryMapper, RuleSetMapper setMapper,
-                       RuleSourceMapper sourceMapper, DroolsEvalService evalService, DecisionViewCatalog catalog) {
+                       RuleSourceMapper sourceMapper, DroolsEvalService evalService) {
         this.mapper = mapper;
         this.categoryMapper = categoryMapper;
         this.setMapper = setMapper;
         this.sourceMapper = sourceMapper;
         this.evalService = evalService;
-        this.catalog = catalog;
     }
 
     public List<Map<String, Object>> tree() {
@@ -344,7 +342,7 @@ public class RuleService {
 
     /** 草稿状态流转：trial试跑 / publish发布 / reject驳回（发布须人工审批，M2接入门禁记录） */
     @Transactional
-    public Rule transition(Long id, String action, String decisionPoint, String decisionRole) {
+    public Rule transition(Long id, String action) {
         Rule r = get(id);
         String target = switch (action) {
             case "trial" -> "trial";
@@ -359,11 +357,6 @@ public class RuleService {
                 throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）才能发布");
             }
             requireSegmentMatch(r, r.getSetId() == null ? null : setMapper.selectById(r.getSetId()));
-            if (catalog.covers(r.getScenario())) {
-                // 发布校验：受目录约束的场景发布时必须归点，保证增量规则与存量一致自洽
-                r.setDecisionPoint(catalog.requireKnownPoint(decisionPoint));
-                r.setDecisionRole(catalog.normalizeRole(decisionRole));
-            }
         }
         r.setStatus(target);
         r.touch();

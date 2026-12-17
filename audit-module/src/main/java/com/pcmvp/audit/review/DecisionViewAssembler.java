@@ -1,17 +1,13 @@
 package com.pcmvp.audit.review;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
-import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.RuleHit;
-import com.pcmvp.rule.service.DecisionViewCatalog;
 import com.pcmvp.rule.service.DroolsEvalService;
-import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -24,43 +20,23 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * decisionView 装配器（只读）：评审一笔单据时按目录的 18 个判定点依次看到「要过的关」，
- * 每关下并排展示在场政策的规则及命中/缺字段情况。不回写 opinion/hits，判定引擎与 DSL 不动。
+ * decisionView 装配器（只读）：评审一笔单据时展示在场政策的命中规则、核查提示与待人工核查事项，
+ * 不回写 opinion/hits，判定引擎与 DSL 不动。
  */
 @Service
 public class DecisionViewAssembler {
 
-    private final RuleMapper ruleMapper;
     private final RuleSourceMapper sourceMapper;
     private final PolicyMapper policyMapper;
     private final DroolsEvalService eval;
-    private final DecisionViewCatalog catalog;
     private final RuleHitEvidence evidence;
-    private final ObjectMapper om = new ObjectMapper();
 
-    public DecisionViewAssembler(RuleMapper ruleMapper, RuleSourceMapper sourceMapper,
-                                 PolicyMapper policyMapper, DroolsEvalService eval, DecisionViewCatalog catalog,
-                                 RuleHitEvidence evidence) {
-        this.ruleMapper = ruleMapper;
+    public DecisionViewAssembler(RuleSourceMapper sourceMapper, PolicyMapper policyMapper,
+                                 DroolsEvalService eval, RuleHitEvidence evidence) {
         this.sourceMapper = sourceMapper;
         this.policyMapper = policyMapper;
         this.eval = eval;
-        this.catalog = catalog;
         this.evidence = evidence;
-    }
-
-    /** 启动校验：已发布且启用的目录场景规则必须已归点，否则启动失败并列出 code。 */
-    @PostConstruct
-    public void requireDecisionPointOnPublishedRules() {
-        List<Rule> unassigned = ruleMapper.selectList(new LambdaQueryWrapper<Rule>()
-                .eq(Rule::getStatus, "published")
-                .eq(Rule::getEnabled, true)
-                .eq(Rule::getScenario, catalog.scenario())
-                .isNull(Rule::getDecisionPoint));
-        if (!unassigned.isEmpty()) {
-            throw new IllegalStateException("已发布" + catalog.scenario() + "规则存在未归点，启动失败："
-                    + unassigned.stream().map(Rule::getCode).sorted().collect(Collectors.joining("、")));
-        }
     }
 
     /**
@@ -79,7 +55,7 @@ public class DecisionViewAssembler {
      *  在场政策由 LeaseRuleScope 给出（公共政策全量在场 + 字号命中的企业制度）；
      *  无当事人时引擎跑全部公共政策规则（legacy 路径，policyIds 只含公共政策），视图不过滤，保持与命中一致。 */
     Scoped inScopeRules(List<Long> policyIds, String leaseSegment) {
-        List<Rule> all = eval.selectRules(catalog.scenario(), null, leaseSegment);
+        List<Rule> all = eval.selectRules("lease", null, leaseSegment);
         if (all.isEmpty()) {
             return new Scoped(List.of(), Map.of(), Map.of());
         }
@@ -106,79 +82,48 @@ public class DecisionViewAssembler {
 
     Map<String, Object> build(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
                               List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf) {
-        String path = derivePath(fact, rules);
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
-        List<Map<String, Object>> points = new ArrayList<>();
+        List<Map<String, Object>> hitRules = new ArrayList<>();
         List<Map<String, Object>> advisories = new ArrayList<>();
-        for (DecisionViewCatalog.NamedCode point : catalog.points()) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("code", point.getCode());
-            row.put("name", point.getName());
-            String reason = applicabilityReason(point.getCode(), path, rules, fact);
-            if (reason != null) {
-                row.put("status", "NOT_APPLICABLE");
-                row.put("reason", reason);
-                row.put("rules", List.of());
-                points.add(row);
-                continue;
-            }
-            List<Rule> under = rules.stream()
-                    .filter(r -> point.getCode().equals(r.getDecisionPoint()))
-                    .toList();
-            if (under.isEmpty()) {
-                row.put("status", "NO_RULE");
-                row.put("rules", List.of());
-                points.add(row);
-                continue;
-            }
-            List<Map<String, Object>> ruleRows = new ArrayList<>();
-            boolean anyHit = false;
-            boolean anyAdvisory = false;
-            for (Rule r : under) {
+        for (Rule r : rules) {
+            boolean hit = hitCodes.contains(r.getCode());
+            String ownHint = hintOf.get(r.getId());
+            if (hit) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("code", r.getCode());
                 item.put("policyId", policyOf.get(r.getId()));
                 item.put("name", r.getName());
                 item.put("clauseRef", r.getClauseRef());
                 item.put("severity", r.getSeverity());
-                boolean hit = hitCodes.contains(r.getCode());
-                // 表单路径引擎没算缺字段，装配器补算；已执行未命中 missing 为空
-                List<String> missing = hit ? List.of() : eval.missingFields(r, fact);
-                boolean advisory = !hit && eval.outcome(r, fact) == DroolsEvalService.Outcome.UNDETERMINED;
-                item.put("hit", hit);
-                item.put("missing", missing);
-                String ownHint = hintOf.get(r.getId());
-                if (hit) {
-                    List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
-                    if (!ev.isEmpty()) {
-                        item.put("evidence", ev);
-                    }
-                    if (ownHint != null && !ownHint.isBlank()) {
-                        item.put("checkHint", ownHint);
-                    }
-                } else if (advisory) {
-                    String hint = ownHint != null && !ownHint.isBlank()
-                            ? ownHint : ADVISORY_DEFAULT_HINT;
-                    item.put("advisory", true);
-                    item.put("advisorySeverity", "黄");
-                    item.put("checkHint", hint);
-                    Map<String, Object> adv = new LinkedHashMap<>();
-                    adv.put("code", r.getCode());
-                    adv.put("policyId", policyOf.get(r.getId()));
-                    adv.put("name", r.getName());
-                    adv.put("clauseRef", r.getClauseRef());
-                    adv.put("missing", missing);
-                    adv.put("checkHint", hint);
-                    advisories.add(adv);
+                item.put("hit", true);
+                item.put("missing", List.of());
+                List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
+                if (!ev.isEmpty()) {
+                    item.put("evidence", ev);
                 }
-                anyHit |= hit;
-                anyAdvisory |= advisory;
-                ruleRows.add(item);
+                if (ownHint != null && !ownHint.isBlank()) {
+                    item.put("checkHint", ownHint);
+                }
+                hitRules.add(item);
+                continue;
             }
-            row.put("rules", ruleRows);
-            row.put("status", anyHit ? "HIT" : anyAdvisory ? "ADVISORY" : "PASS");
-            points.add(row);
+            // 表单路径引擎没算缺字段，装配器补算；已执行未命中 missing 为空
+            List<String> missing = eval.missingFields(r, fact);
+            boolean advisory = eval.outcome(r, fact) == DroolsEvalService.Outcome.UNDETERMINED;
+            if (advisory) {
+                String hint = ownHint != null && !ownHint.isBlank()
+                        ? ownHint : ADVISORY_DEFAULT_HINT;
+                Map<String, Object> adv = new LinkedHashMap<>();
+                adv.put("code", r.getCode());
+                adv.put("policyId", policyOf.get(r.getId()));
+                adv.put("name", r.getName());
+                adv.put("clauseRef", r.getClauseRef());
+                adv.put("severity", r.getSeverity());
+                adv.put("missing", missing);
+                adv.put("checkHint", hint);
+                advisories.add(adv);
+            }
         }
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> institutionHits = v == null || v.institutionHits() == null
@@ -187,10 +132,7 @@ public class DecisionViewAssembler {
         out.put("policies", policyRows(v == null || v.policyIds() == null ? List.of() : v.policyIds(),
                 institutionHits));
         out.put("applicableSystems", institutionHits);
-
-        out.put("path", path);
-        out.put("platform", fact == null ? "" : str(fact.get("platform_type")));
-        out.put("points", points);
+        out.put("hitRules", hitRules);
         out.put("advisories", advisories);
         return out;
     }
@@ -233,89 +175,5 @@ public class DecisionViewAssembler {
         } catch (RuntimeException e) {
             return Map.of();
         }
-    }
-
-    /** 路径推导：按目录声明顺序匹配（角色命中 / 事实字段 in/eq/gte），全不匹配 → UNKNOWN。 */
-    String derivePath(Map<String, Object> fact, List<Rule> rules) {
-        for (Map.Entry<String, DecisionViewCatalog.PathBean> e : catalog.paths().entrySet()) {
-            if (pathMatches(e.getValue(), fact, rules)) {
-                return e.getKey();
-            }
-        }
-        return "UNKNOWN";
-    }
-
-    private boolean pathMatches(DecisionViewCatalog.PathBean p, Map<String, Object> fact, List<Rule> rules) {
-        if (p.getRoleHit() != null
-                && rules.stream().noneMatch(r -> p.getRoleHit().equals(r.getDecisionRole()))) {
-            return false;
-        }
-        if (p.getFactIn() != null) {
-            for (Map.Entry<String, List<Object>> e : p.getFactIn().entrySet()) {
-                Object v = fact == null ? null : fact.get(e.getKey());
-                List<Object> candidates = e.getValue() == null ? List.of() : e.getValue();
-                if (!candidates.stream().anyMatch(c -> eqVal(v, c))) {
-                    return false;
-                }
-            }
-        }
-        if (p.getFactEq() != null) {
-            for (Map.Entry<String, Object> e : p.getFactEq().entrySet()) {
-                if (!eqVal(fact == null ? null : fact.get(e.getKey()), e.getValue())) {
-                    return false;
-                }
-            }
-        }
-        if (p.getFactGte() != null) {
-            for (Map.Entry<String, Object> e : p.getFactGte().entrySet()) {
-                Object v = fact == null ? null : fact.get(e.getKey());
-                if (!(v instanceof Number n) || e.getValue() == null
-                        || n.doubleValue() < Double.parseDouble(String.valueOf(e.getValue()))) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /** 点级适用条件：documentTypes / paths / roleRequired / factEq；不符返回原因维度名。 */
-    String applicabilityReason(String pointCode, String path, List<Rule> rules, Map<String, Object> fact) {
-        DecisionViewCatalog.ApplicabilityBean app = catalog.applicabilityOf(pointCode);
-        if (app == null) {
-            return null;
-        }
-        if (app.getPaths() != null && !app.getPaths().contains(path)) {
-            return "path";
-        }
-        if (app.getRoleRequired() != null
-                && rules.stream().noneMatch(r -> app.getRoleRequired().equals(r.getDecisionRole()))) {
-            return "role";
-        }
-        if (app.getFactEq() != null) {
-            for (Map.Entry<String, Object> e : app.getFactEq().entrySet()) {
-                if (!eqVal(fact == null ? null : fact.get(e.getKey()), e.getValue())) {
-                    return e.getKey();
-                }
-            }
-        }
-        if (app.getDocumentTypes() != null) {
-            String dt = fact == null ? "" : str(fact.get("document_type"));
-            if (!app.getDocumentTypes().contains(dt)) {
-                return "document_type";
-            }
-        }
-        return null;
-    }
-
-    /** 数值统一转 double 比较，其余按字符串比较（与规则引擎 eq 语义一致）。 */
-    private static boolean eqVal(Object v, Object expected) {
-        if (v instanceof Number a && expected instanceof Number b) {
-            return a.doubleValue() == b.doubleValue();
-        }
-        return String.valueOf(v).equals(String.valueOf(expected));
-    }
-
-    private static String str(Object v) {
-        return v == null ? "" : String.valueOf(v).trim();
     }
 }

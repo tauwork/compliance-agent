@@ -17,23 +17,11 @@ public class RuleController {
     private final RuleService service;
     private final RuleReviewService reviews;
     private final MaterialChecklistService checklist;
-    private final com.pcmvp.rule.service.DecisionViewCatalog catalog;
 
-    public RuleController(RuleService service, RuleReviewService reviews, MaterialChecklistService checklist,
-                          com.pcmvp.rule.service.DecisionViewCatalog catalog) {
+    public RuleController(RuleService service, RuleReviewService reviews, MaterialChecklistService checklist) {
         this.service = service;
         this.reviews = reviews;
         this.checklist = checklist;
-        this.catalog = catalog;
-    }
-
-    /** 判定点目录（纯域词汇）：审批归点下拉的选项来源。 */
-    @GetMapping("/decision-points")
-    public Map<String, Object> decisionPoints() {
-        Map<String, Object> out = new java.util.LinkedHashMap<>();
-        out.put("points", catalog.points());
-        out.put("roles", catalog.roles());
-        return out;
     }
 
     /** 申报材料核对模板：聚合 published（可选含 draft）规则 dsl 中 declaration_material 的材料行。 */
@@ -119,16 +107,13 @@ public class RuleController {
         return service.toggle(id);
     }
 
-    /** 状态流转：action = trial / publish / reject / draft（已发布退回草稿并重新进入待审核）；发布受目录约束的场景须带 decisionPoint。 */
+    /** 状态流转：action = trial / publish / reject / draft（已发布退回草稿并重新进入待审核）。 */
     @PostMapping("/{id}/transition")
-    public Rule transition(@PathVariable Long id, @RequestParam String action,
-                           @RequestBody(required = false) Map<String, String> body) {
+    public Rule transition(@PathVariable Long id, @RequestParam String action) {
         if ("draft".equals(action)) {
             return reviews.withdrawToDraft(id);
         }
-        return service.transition(id, action,
-                body == null ? null : body.get("decisionPoint"),
-                body == null ? null : body.get("decisionRole"));
+        return service.transition(id, action);
     }
 
     @GetMapping("/reviews")
@@ -142,8 +127,7 @@ public class RuleController {
         Object target = body.get("targetRuleId");
         Long targetRuleId = target == null || String.valueOf(target).isBlank()
                 ? null : Long.valueOf(String.valueOf(target));
-        reviews.resolve(id, string(body.get("resolution")), string(body.get("decisionPoint")),
-                string(body.get("decisionRole")), targetRuleId);
+        reviews.resolve(id, string(body.get("resolution")), targetRuleId);
     }
 
     /** 审核阶段合并同批草稿：保留一条仍待审核，其余并入保留项并关闭待办。 */

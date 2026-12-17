@@ -173,8 +173,6 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             merge.put("keeper", groupMergeable ? brief(branchKeeper) : null);
             merge.put("stage", sig.stage());
             merge.put("dimension", sig.dimension());
-            merge.put("decisionPoint", sig.decisionPoint());
-            merge.put("decisionRole", sig.decisionRole());
             merge.put("familySize", familyDrafts.size());
             merge.put("familyRuleIds", familyDrafts.stream().map(Rule::getId).toList());
             merge.put("defaultAction", defaultAction);
@@ -216,8 +214,6 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 nz(rule.getLeaseSegment()),
                 RuleMergeKey.stage(stageText),
                 RuleMergeKey.scopeDiscriminator(rule.getDsl()),
-                nz(rule.getDecisionPoint()),
-                nz(rule.getDecisionRole()),
                 dimension);
     }
 
@@ -249,19 +245,13 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
         return value == null ? "" : value;
     }
 
-    private record DraftSig(String scenario, String segment, String stage, String scope,
-                            String decisionPoint, String decisionRole, String dimension) {
+    private record DraftSig(String scenario, String segment, String stage, String scope, String dimension) {
         boolean sameFamily(DraftSig other) {
             if (other == null) return false;
             if (!Objects.equals(scenario, other.scenario)) return false;
             if (LeaseSegment.isLease(scenario) && !Objects.equals(segment, other.segment)) return false;
             if (!Objects.equals(stage, other.stage)) return false;
             if (!Objects.equals(scope, other.scope)) return false;
-            // 判定点/角色只有双方都已具备时才比较；草稿发布前为空，按家族其他维度预判
-            if (!decisionPoint.isEmpty() && !other.decisionPoint.isEmpty()
-                    && !Objects.equals(decisionPoint, other.decisionPoint)) return false;
-            if (!decisionRole.isEmpty() && !other.decisionRole.isEmpty()
-                    && !Objects.equals(decisionRole, other.decisionRole)) return false;
             return true;
         }
     }

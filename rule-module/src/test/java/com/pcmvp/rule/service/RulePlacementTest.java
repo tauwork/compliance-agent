@@ -40,9 +40,8 @@ class RulePlacementTest {
     private final RuleSetMapper setMapper = mock(RuleSetMapper.class);
     private final RuleSourceMapper sourceMapper = mock(RuleSourceMapper.class);
     private final DroolsEvalService evalService = mock(DroolsEvalService.class);
-    private final DecisionViewCatalog catalog = mock(DecisionViewCatalog.class);
     private final RuleService service =
-            new RuleService(mapper, categoryMapper, setMapper, sourceMapper, evalService, catalog);
+            new RuleService(mapper, categoryMapper, setMapper, sourceMapper, evalService);
 
     private static RuleSet set(long id, String groupCode, String segment) {
         RuleSet set = new RuleSet();

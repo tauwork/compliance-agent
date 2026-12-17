@@ -36,10 +36,8 @@ public final class RuleMergeKey {
     }
 
     /** 公共与公司共用同一语义键，便于命中聚合；适用对象由 tier/ownerCompanyKey 区分。 */
-    public static String familyKey(String scenario, String decisionPoint, String decisionRole,
-                                   String clauseTitle, String dsl) {
-        return nz(scenario) + "|" + nz(decisionPoint) + "|" + nz(decisionRole)
-                + "|" + stage(clauseTitle) + "|" + scopeDiscriminator(dsl);
+    public static String familyKey(String scenario, String clauseTitle, String dsl) {
+        return nz(scenario) + "|" + stage(clauseTitle) + "|" + scopeDiscriminator(dsl);
     }
 
     /**

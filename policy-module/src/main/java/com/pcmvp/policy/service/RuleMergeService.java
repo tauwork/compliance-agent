@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
  * 最小规则合并：公共规则按同一义务合并，公司规则作为覆盖层。
  *
  * <p>不读取政策标题、文号、条款号、规则 code 或具体阈值来判断类型。
- * 类型来自 policy.owner_company_key；家族键来自 decisionPoint/decisionRole/条款标题阶段/DSL 维度；
+ * 类型来自 policy.owner_company_key；家族键来自场景/条款标题阶段/DSL 维度；
  * 严格度来自 RuleStrictness 的条件覆盖比较。
  */
 @Service
@@ -189,8 +189,7 @@ public class RuleMergeService {
             // 阶段只取条款标题：正文常包含“合同/评估/备案”等词，会把招租门槛误归到别的阶段。
             String stageText = clause.getTitle() == null || clause.getTitle().isBlank()
                     ? (clause.getContent() == null ? "" : clause.getContent()) : clause.getTitle();
-            String family = RuleMergeKey.familyKey(rule.getScenario(), rule.getDecisionPoint(),
-                    rule.getDecisionRole(), stageText, rule.getDsl());
+            String family = RuleMergeKey.familyKey(rule.getScenario(), stageText, rule.getDsl());
             List<RuleSource> ruleSources = sources.selectList(new LambdaQueryWrapper<RuleSource>()
                     .eq(RuleSource::getRuleId, rule.getId())
                     .orderByAsc(RuleSource::getId));
@@ -610,7 +609,7 @@ public class RuleMergeService {
 
     private static String stageOf(String familyKey) {
         String[] parts = familyKey == null ? new String[0] : familyKey.split("\\|", -1);
-        return parts.length > 3 ? parts[3] : "";
+        return parts.length > 1 ? parts[1] : "";
     }
 
     private static String firstNonBlank(String first, String second) {
