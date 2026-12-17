@@ -70,7 +70,8 @@ class FieldGuideSnapshotTest {
             - deposit_amount：数值，押金/履约保证金（万元）
             - rent_arrears：数值，拖欠租金金额（万元）
             - rent_adjust_clause：布尔，合同是否约定每年调整租金
-            - sublease_clause：布尔，合同是否明确不得转租
+            - sublease_clause：布尔，合同是否明确不得转租；规则口径：命中条件为 sublease_clause eq false 时必须同时引用转租分租例外证明 sublease_support（neq COMPLETE，核验是否属于允许转租的例外情形）与租赁合同是否明确禁止虚增面积、违法加收水电和燃气费等行为的 declaration_material stated 条件，合并为一条 reviewRequired=true 的规则并填写 checkHint 提示人工核验例外情形，不得拆成多条或省略任一条件
+            - sublease_support：字符串，同意承租人转租、分租的适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明；判断是否属于允许转租的合法例外时使用
             - supervisor_approval_no：字符串，主管部门批复/审批文号，空串表示缺失
             - fiscal_filing_no：字符串，财政部门备案号，空串表示缺失
             - investor_approval_no：字符串，出资单位/指定管理人审批文号，空串表示缺失

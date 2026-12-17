@@ -167,4 +167,43 @@ class DslNameGuardrailTest {
         assertNull(rejectOnClause(clause, "月租金底价50万元以上未公开招租", dsl),
                 "门槛条款不含公告主题词，招租方式字段照常放行");
     }
+
+    private static final String SUBLEASE_CLAUSE =
+            "租赁合同原则上约定承租人不得转租、分租。因出租作为保障性住房、拟建产业园区等情形的，"
+                    + "公司可以同意承租人将租赁集体资产转租、分租并在招租方案中明确，"
+                    + "但租赁合同应当明确承租人不得实施虚增面积、违法加收水电和燃气费等行为。";
+
+    @Test
+    void subleaseClauseFalseWithoutSupportRejected() throws Exception {
+        String dsl = "[{\"field\":\"sublease_clause\",\"op\":\"eq\",\"value\":false}]";
+        assertEquals("合同未约定不得转租的命中规则必须同时核验转租、分租合法例外（sublease_support），不能只判合同条款",
+                rejectOnClause(SUBLEASE_CLAUSE, "租赁合同未明确不得转租分租", dsl));
+    }
+
+    @Test
+    void subleaseClauseFalseWithoutMaterialRejected() throws Exception {
+        String dsl = "[{\"field\":\"sublease_clause\",\"op\":\"eq\",\"value\":false},"
+                + "{\"field\":\"sublease_support\",\"op\":\"neq\",\"value\":\"COMPLETE\"}]";
+        assertEquals("合同未约定不得转租的命中规则必须同时核对租赁合同是否明确禁止虚增面积、违法加收水电和燃气费等行为（declaration_material stated）",
+                rejectOnClause(SUBLEASE_CLAUSE, "租赁合同未明确不得转租分租", dsl));
+    }
+
+    @Test
+    void subleaseMergedRulePasses() throws Exception {
+        String dsl = "[{\"field\":\"sublease_clause\",\"op\":\"eq\",\"value\":false},"
+                + "{\"field\":\"sublease_support\",\"op\":\"neq\",\"value\":\"COMPLETE\"},"
+                + "{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\","
+                + "\"content\":\"承租人不得实施虚增面积、违法加收水电和燃气费等行为\"}]";
+        assertNull(rejectOnClause(SUBLEASE_CLAUSE, "租赁合同未明确不得转租分租", dsl));
+    }
+
+    @Test
+    void subleaseSiblingStatedItemNotAffected() throws Exception {
+        String clause = "在确认承租人租赁之日起30日内，公司应当与承租人签订书面租赁合同，主要内容包括："
+                + "（一）合同当事人的名称、住所、法定代表人；（七）转租、分租约定（如有）。";
+        String dsl = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\","
+                + "\"content\":\"合同当事人的名称、住所、法定代表人\"}]";
+        assertNull(rejectOnClause(clause, "租赁合同未载明合同当事人名称", dsl),
+                "同一条款下与转租无关的应载明项不得被转租护栏误伤");
+    }
 }

@@ -61,6 +61,7 @@ public class OpinionComposer {
             Map.entry("extension_months", "延续执行（月）"),
             Map.entry("rent_adjust_clause", "约定年度调租"),
             Map.entry("sublease_clause", "约定不得转租"),
+            Map.entry("sublease_support", "转租分租例外证明"),
             Map.entry("supervisor_approval_no", "主管部门批复"),
             Map.entry("fiscal_filing_no", "财政备案号"),
             Map.entry("investor_approval_no", "出资单位审批"),

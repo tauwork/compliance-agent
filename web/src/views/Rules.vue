@@ -951,6 +951,7 @@ function dimensionText(dim) {
     lease_method: '招租方式', lease_trade_method: '交易方式',
     single_source_support: '单一来源例外证明', direct_agreement_support: '直接协议例外证明',
     single_source_lawfulness: '单一来源合法性', direct_agreement_lawfulness: '直接协议合法性',
+    sublease_support: '转租分租例外证明',
     tenant_type: '承租对象', contract_type: '合同类型',
     property_type: '物业类型', revenue_mode: '收益模式', entity_type: '主体类型',
     is_renewal: '是否续租', original_lease_area_sqm: '原租赁合同出租面积',

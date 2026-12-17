@@ -50,6 +50,8 @@ public class LeaseDeclaration {
     private Integer extensionMonths;
     private Boolean rentAdjustClause;
     private Boolean subleaseClause;
+    /** 同意承租人转租、分租合法例外的通用证明材料事实：COMPLETE / MISSING。 */
+    private String subleaseSupport;
     private String supervisorApprovalNo;
     private String fiscalFilingNo;
     private String investorApprovalNo;

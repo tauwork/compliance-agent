@@ -120,6 +120,7 @@ public class LeasePrecheckService {
         f.put("rent_arrears", d.getRentArrears() == null ? null : d.getRentArrears().doubleValue());
         f.put("rent_adjust_clause", Boolean.TRUE.equals(d.getRentAdjustClause()));
         f.put("sublease_clause", Boolean.TRUE.equals(d.getSubleaseClause()));
+        f.put("sublease_support", nz(d.getSubleaseSupport()));
         f.put("supervisor_approval_no", nz(d.getSupervisorApprovalNo()));
         f.put("fiscal_filing_no", nz(d.getFiscalFilingNo()));
         f.put("investor_approval_no", nz(d.getInvestorApprovalNo()));

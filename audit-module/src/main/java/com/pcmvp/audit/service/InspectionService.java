@@ -293,6 +293,7 @@ public class InspectionService {
         f.put("extensionMonths", d.getExtensionMonths());
         f.put("rentAdjustClause", Boolean.TRUE.equals(d.getRentAdjustClause()));
         f.put("subleaseClause", Boolean.TRUE.equals(d.getSubleaseClause()));
+        f.put("subleaseSupport", d.getSubleaseSupport());
         f.put("supervisorApprovalNo", d.getSupervisorApprovalNo());
         f.put("fiscalFilingNo", d.getFiscalFilingNo());
         f.put("investorApprovalNo", d.getInvestorApprovalNo());

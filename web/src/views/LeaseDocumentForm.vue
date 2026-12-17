@@ -10,6 +10,7 @@
           <div><dt>交易方式</dt><dd>{{ show(tradeMethodLabel(form.leaseTradeMethod)) }}</dd></div>
           <div><dt>单一来源例外证明</dt><dd>{{ show(supportLabel(form.singleSourceSupport)) }}</dd></div>
           <div><dt>直接协议例外证明</dt><dd>{{ show(supportLabel(form.directAgreementSupport)) }}</dd></div>
+          <div><dt>转租分租例外证明</dt><dd>{{ show(supportLabel(form.subleaseSupport)) }}</dd></div>
         </dl>
       </section>
       <section class="block">
@@ -113,6 +114,12 @@
           </el-form-item>
           <el-form-item label="直接协议例外证明">
             <el-select v-model="form.directAgreementSupport" clearable style="width: 100%">
+              <el-option label="已提供" value="COMPLETE" />
+              <el-option label="未提供" value="MISSING" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="转租分租例外证明">
+            <el-select v-model="form.subleaseSupport" clearable style="width: 100%">
               <el-option label="已提供" value="COMPLETE" />
               <el-option label="未提供" value="MISSING" />
             </el-select>

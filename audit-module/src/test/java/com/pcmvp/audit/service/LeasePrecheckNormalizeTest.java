@@ -61,6 +61,27 @@ class LeasePrecheckNormalizeTest {
         assertEquals(null, fact.get("third_party_assessment_status"));
     }
 
+    @Test
+    void subleaseSupportNormalized() {
+        LeasePrecheckService service = new LeasePrecheckService(
+                null, null, null, null, null, evaluator(),
+                new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
+        LeaseDeclaration d = new LeaseDeclaration();
+        d.setLeaseTradeMethod("");
+        d.setSingleSourceSupport("");
+        d.setDirectAgreementSupport("");
+        d.setSubleaseSupport("COMPLETE");
+        Map<String, Object> fact = service.normalize(d);
+        assertEquals("COMPLETE", fact.get("sublease_support"));
+
+        LeaseDeclaration empty = new LeaseDeclaration();
+        empty.setLeaseTradeMethod("");
+        empty.setSingleSourceSupport("");
+        empty.setDirectAgreementSupport("");
+        Map<String, Object> emptyFact = service.normalize(empty);
+        assertEquals("", emptyFact.get("sublease_support"));
+    }
+
     @SuppressWarnings("unchecked")
     private static PredicateDerivedEvaluator evaluator() {
         RulePredicate row = new RulePredicate();

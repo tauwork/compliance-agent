@@ -8,6 +8,7 @@ export const FIELD_LABEL = {
   days_to_expiry: '距到期天数', lease_method: '是否公开招租', lease_trade_method: '交易方式', nonpublic_reason: '非公开理由',
   nonpublic_support: '非公开证明材料', nonpublic_lawfulness: '非公开合法性',
   single_source_support: '单一来源例外证明', direct_agreement_support: '直接协议例外证明',
+  sublease_support: '转租分租例外证明',
   single_source_lawfulness: '单一来源合法性', direct_agreement_lawfulness: '直接协议合法性', entity_type: '单位类型',
   property_use: '物业用途', property_status: '物业状态', property_coowned: '是否共有',
   coowner_consent: '共有人同意', funding_source: '资金来源', rent_adjust_clause: '约定年度调租',

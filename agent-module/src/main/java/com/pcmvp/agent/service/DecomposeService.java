@@ -51,7 +51,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -78,7 +80,11 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v9";
+    private static final String RULE_PROMPT_VERSION = "rule-v10";
+    /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
+    private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
+            "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
+            "DIRECT_AGREEMENT", "direct_agreement_lawfulness");
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -753,7 +759,8 @@ public class DecomposeService {
     // ---------------- ⑤ 规则草稿 ----------------
 
     /** 一批条款项的规则草稿结果：规则与缺口一起返回，由调用方串行合并，避免并发写共享集合。 */
-    private record BatchResult(List<Rule> rules, Map<Long, RuleCoverageService.GapInfo> gaps) {
+    private record BatchResult(List<Rule> rules, Map<Long, RuleCoverageService.GapInfo> gaps,
+                               Set<Rule> tieredRules) {
     }
 
     /** OTHER 桶被拒草稿的暂存：等同批列举档出现后确定性改写为补集（2026-12-14 定案，无人工介入）。 */
@@ -774,6 +781,7 @@ public class DecomposeService {
             byClause.computeIfAbsent(item.getClauseId(), k -> new ArrayList<>()).add(item);
         }
         List<Rule> out = new ArrayList<>();
+        Set<Rule> tieredRules = Collections.newSetFromMap(new IdentityHashMap<>());
         // 模板优先占位：配置化模板先进入去重表，LLM 只补充模板未覆盖的情形，
         // 避免同一条件被 LLM 先占用、导致规则挂到错误条款项上。
         out.addAll(templateRules(p, clauses, items, domains));
@@ -803,8 +811,10 @@ public class DecomposeService {
         }
         for (BatchResult result : results) {
             out.addAll(result.rules());
+            tieredRules.addAll(result.tieredRules());
             gaps.putAll(result.gaps());
         }
+        out = dedupeClauseDrafts(out, tieredRules);
         int index = nextRuleIndex(p.getId());
         for (Rule r : out) {
             r.setCode("D-" + p.getId() + "-" + (index++));
@@ -854,6 +864,7 @@ public class DecomposeService {
                                            List<Clause> allClauses, List<ClauseItem> allItems) {
         Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
         List<Rule> out = new ArrayList<>();
+        Set<Rule> tieredRules = Collections.newSetFromMap(new IdentityHashMap<>());
         List<OtherBucketDraft> otherBuckets = new ArrayList<>();
         // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
         // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
@@ -933,7 +944,11 @@ public class DecomposeService {
         sb.append("不得生成缺少例外派生字段的「裸判方式」规则。\n");
         sb.append("3. 文件应载明/明确某事项（如方案应当明确交易方式）：统一走 declaration_material 的 submitted/stated，不得用 lease_trade_method 取值 OTHER 判定「未明确」。\n");
         sb.append("4. OTHER（其他法定方式）不在自动违规判定集合内，不得生成自动违规规则。\n");
-        sb.append("5. role=DEFINITION/OPEN_LIST/PROCEDURE 不要生成事实规则；role=VIOLATION/OBLIGATION/CONDITION 及上述第 2 类条件性允许选择项才允许生成规则。\n");
+        sb.append("5. 原则禁止+合法例外+但书合并：同一事项同时含「原则上不得/应当…」（原则禁止）、「特定情形可以…」（合法例外）与「但合同/租赁合同应当明确…」（例外下的但书要求）时，合并为一条 reviewRequired=true 的规则：");
+        sb.append("条件 = 原则字段条件（如 sublease_clause eq false）+ 例外证明字段条件（如 sublease_support neq COMPLETE，字段见字段指南）+ 但书内容对应的 declaration_material stated 条件；");
+        sb.append("必须填写 checkHint 提示人工核验例外情形；不得拆成多条、不得省略任一条件，不得用 lawfulness 派生字段或 neq LAWFUL 合并红黄。\n");
+        sb.append("6. 条款项含「如有」等可选表述（如「…（如有）」）的，不作为规则点，不生成规则。\n");
+        sb.append("7. role=DEFINITION/OPEN_LIST/PROCEDURE 不要生成事实规则；role=VIOLATION/OBLIGATION/CONDITION 及上述第 2 类条件性允许选择项才允许生成规则。\n");
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n条款项：\n");
@@ -966,14 +981,14 @@ public class DecomposeService {
             log.warn("llm rule draft unavailable policyId={} clause={} items={}",
                     p.getId(), clause.getClauseNo(), batch.size());
             markItemSystemError(gaps, batch, "规则生成模型不可用，可重新拆解");
-            return new BatchResult(out, gaps);
+            return new BatchResult(out, gaps, tieredRules);
         }
         JsonNode root = parseRuleDrafts(resp);
         if (root == null) {
             log.warn("llm rule draft json failed policyId={} clause={} items={}",
                     p.getId(), clause.getClauseNo(), batch.size());
             markItemSystemError(gaps, batch, "规则生成结果无法解析为 JSON，可重新拆解");
-            return new BatchResult(out, gaps);
+            return new BatchResult(out, gaps, tieredRules);
         }
         JsonNode arr = root.isArray() ? root : root.path("rules");
         for (JsonNode n : arr) {
@@ -994,6 +1009,12 @@ public class DecomposeService {
             // 字段维度定案（2026-12-14）：platform_type 拟退役，草稿先做平台谓词归位，
             // 再去重、再做字段比较形态归一；改写后统一走 dslRejectReason 全部护栏（fail-closed）。
             JsonNode dsl = normalizeDraftDsl(n.path("dsl"), domain);
+            if (containsOptionalPhrase(item.getItemText())) {
+                gaps.put(item.getId(), new RuleCoverageService.GapInfo("optional_item",
+                        "含「如有」等可选表述的条款项，不作为规则点",
+                        List.of(), dsl.toString()));
+                continue;
+            }
             if (ClauseItem.PERMISSION.equals(role)
                     && item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
                 // 已绑定 predicate_code 的纯例外/合法情形项不单独生成命中规则，
@@ -1025,59 +1046,76 @@ public class DecomposeService {
             item = resolveGroundedItem(p, item, clause, quote, n, allItems,
                     refClausesByItem.getOrDefault(item.getId(), List.of()), gaps);
             if (item == null) continue;
-            String reject = dslRejectReason(dsl, domain, ruleName, clause);
-            if (reject == null) {
-                List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, reviewRequired, quote, domain, dsl,
-                        batch, allItems, refClausesByItem, gaps, checkHint);
-                if (tiered != null) {
-                    // 空列表 = 但书存在但分档改写失败，gap 已登记（fail-closed）
-                    if (!tiered.isEmpty()) out.addAll(tiered);
+            // 多种受限低阶交易方式捆绑在同一条 in 条件里时按方式拆开，各自带对应合法性字段。
+            List<JsonNode> parts = splitBundledLowTradeMethods(dsl);
+            if (parts == null) parts = List.of(dsl);
+            int accepted = 0;
+            RuleCoverageService.GapInfo failed = null;
+            for (JsonNode part : parts) {
+                String partName = parts.size() == 1 ? ruleName : tradeMethodRuleName(ruleName, part);
+                String reject = dslRejectReason(part, domain, partName, clause);
+                if (reject == null) {
+                    List<Rule> tiered = tieredTermRules(p, clause, item, partName, reviewRequired, quote, domain,
+                            part, batch, allItems, refClausesByItem, gaps, checkHint);
+                    if (tiered != null) {
+                        // 空列表 = 但书存在但分档改写失败，gap 已登记（fail-closed）
+                        if (!tiered.isEmpty()) {
+                            out.addAll(tiered);
+                            tieredRules.addAll(tiered);
+                            accepted++;
+                        }
+                        continue;
+                    }
+                    List<Rule> authorized = authorizeExceptionRules(p, clause, item, partName, reviewRequired,
+                            quote, domain, part, allItems, allClauses, refClausesByItem, gaps, checkHint);
+                    if (authorized != null) {
+                        // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
+                        addAuthorizedRules(out, authorized);
+                        if (!authorized.isEmpty()) accepted++;
+                        continue;
+                    }
+                }
+                if (reject != null) {
+                    log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
+                            p.getId(), clause.getClauseNo(), item.getItemNo(), reject);
+                    // OTHER 桶先暂存：其他类档 = 同批列举档的补集，可确定性改写（2026-12-14 定案）；
+                    // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
+                    if (isOtherBucketUse(part)) {
+                        otherBuckets.add(new OtherBucketDraft(partName, reviewRequired,
+                                quote, clause, item, domain, part, checkHint));
+                        continue;
+                    }
+                    RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
+                    if (gap == null) {
+                        gap = RuleCoverageService.GapInfo.invalidDsl(
+                                "生成的条件被校验拦截：" + reject, part.toString());
+                    } else {
+                        gap = new RuleCoverageService.GapInfo(gap.reasonCode(), gap.detail(),
+                                gap.missingFields(), part.toString());
+                    }
+                    failed = gap;
                     continue;
                 }
-                List<Rule> authorized = authorizeExceptionRules(p, clause, item, ruleName, reviewRequired,
-                        quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps, checkHint);
-                if (authorized != null) {
-                    // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
-                    addAuthorizedRules(out, authorized);
+                Rule r = buildDraftRule(p, clause, item, partName, reviewRequired,
+                        quote, domain, part);
+                if (r == null) {
+                    failed = RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解");
                     continue;
                 }
+                r.setReviewRequired(reviewRequired);
+                r.setCheckHint(reviewRequired ? checkHint : null);
+                out.add(r);
+                accepted++;
             }
-            if (reject != null) {
-                log.warn("llm rule dsl rejected policyId={} clause={} item={} reason={}",
-                        p.getId(), clause.getClauseNo(), item.getItemNo(), reject);
-                // OTHER 桶先暂存：其他类档 = 同批列举档的补集，可确定性改写（2026-12-14 定案）；
-                // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
-                if (isOtherBucketUse(dsl)) {
-                    otherBuckets.add(new OtherBucketDraft(ruleName, reviewRequired,
-                            quote, clause, item, domain, dsl, checkHint));
-                    continue;
-                }
-                RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
-                if (gap == null) {
-                    gap = RuleCoverageService.GapInfo.invalidDsl(
-                            "生成的条件被校验拦截：" + reject, dsl.toString());
-                } else {
-                    gap = new RuleCoverageService.GapInfo(gap.reasonCode(), gap.detail(),
-                            gap.missingFields(), dsl.toString());
-                }
-                gaps.put(item.getId(), gap);
-                continue;
+            if (accepted == 0 && failed != null) {
+                gaps.put(item.getId(), failed);
             }
-            Rule r = buildDraftRule(p, clause, item, ruleName, reviewRequired,
-                    quote, domain, dsl);
-            if (r == null) {
-                gaps.put(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
-                continue;
-            }
-            r.setReviewRequired(reviewRequired);
-            r.setCheckHint(reviewRequired ? checkHint : null);
-            out.add(r);
         }
         rewriteOtherBuckets(p, out, otherBuckets, gaps);
         if (!root.isArray()) {
             recordMissingFacts(p, domain, clause, batch, root.path("needs"), out, gaps, refClausesByItem);
         }
-        return new BatchResult(out, gaps);
+        return new BatchResult(out, gaps, tieredRules);
     }
 
     /**
@@ -1717,15 +1755,57 @@ public class DecomposeService {
         return domain + "|" + canonicalDsl(dsl);
     }
 
-    /** 条件顺序无关的去重键：同一组条件无论谁先写，都视为重复规则。 */
+    /** 同一条款内按条款项与处置去重；分档改写产物优先于模型同标准草稿。 */
+    List<Rule> dedupeClauseDrafts(List<Rule> drafts, Set<Rule> tiered) {
+        Map<String, Rule> kept = new LinkedHashMap<>();
+        List<Rule> unkeyed = new ArrayList<>();
+        for (Rule r : drafts) {
+            if (r == null) continue;
+            if (r.getClauseId() == null || r.getDedupeKey() == null || r.getDedupeKey().isBlank()) {
+                unkeyed.add(r);
+                continue;
+            }
+            String key = r.getClauseId() + "|" + r.getDedupeKey() + "|" + Boolean.TRUE.equals(r.getReviewRequired());
+            Rule prior = kept.get(key);
+            if (prior == null) {
+                kept.put(key, r);
+                continue;
+            }
+            boolean tieredWins = tiered.contains(r) && !tiered.contains(prior);
+            if (tieredWins) {
+                kept.put(key, r);
+            }
+            log.info("clause draft deduped clauseId={} key={} dropped={} kept={}",
+                    r.getClauseId(), r.getDedupeKey(),
+                    tieredWins ? prior.getName() : r.getName(),
+                    tieredWins ? r.getName() : prior.getName());
+        }
+        List<Rule> out = new ArrayList<>(kept.values());
+        out.addAll(unkeyed);
+        return out;
+    }
+
+    /** 条件顺序无关的去重键：同一组条件无论谁先写，都视为重复规则；content 等附加键一并纳入。 */
     private String canonicalDsl(String dsl) {
         try {
             JsonNode arr = om.readTree(dsl);
             if (arr == null || !arr.isArray()) return dsl;
             List<String> keys = new ArrayList<>();
             for (JsonNode c : arr) {
-                keys.add(c.path("field").asText() + "|" + c.path("op").asText()
-                        + "|" + c.path("value").toString());
+                StringBuilder term = new StringBuilder();
+                term.append(c.path("field").asText()).append('|').append(c.path("op").asText())
+                        .append('|').append(c.path("value").toString());
+                List<String> extraKeys = new ArrayList<>();
+                c.fieldNames().forEachRemaining(key -> {
+                    if (!("field".equals(key) || "op".equals(key) || "value".equals(key))) {
+                        extraKeys.add(key);
+                    }
+                });
+                extraKeys.sort(String::compareTo);
+                for (String key : extraKeys) {
+                    term.append('|').append(key).append('=').append(c.path(key).toString());
+                }
+                keys.add(term.toString());
             }
             keys.sort(String::compareTo);
             return String.join(";", keys);
@@ -1856,6 +1936,93 @@ public class DecomposeService {
     }
 
     /** 草稿条件序列统一入口：平台谓词归位 → 去重 → 字段比较形态归一 → 去重。 */
+    /**
+     * 同一条规则把多种受限低阶交易方式写进 in（或混合 eq）时，按方式拆开，各自带对应合法性派生字段。
+     * 未捆绑或只有一种受限方式返回 null（调用方按原 dsl 处理）。
+     */
+    List<JsonNode> splitBundledLowTradeMethods(JsonNode dsl) {
+        if (dsl == null || !dsl.isArray()) return null;
+        int tradeIdx = -1;
+        Set<String> methods = new LinkedHashSet<>();
+        for (int i = 0; i < dsl.size(); i++) {
+            JsonNode cond = dsl.get(i);
+            if (!"lease_trade_method".equals(cond.path("field").asText())) continue;
+            String op = cond.path("op").asText();
+            if ("eq".equals(op)) {
+                String value = cond.path("value").asText();
+                if (LOW_TRADE_LAWFULNESS.containsKey(value)) {
+                    methods.add(value);
+                    tradeIdx = i;
+                }
+            } else if ("in".equals(op) && cond.path("value").isArray()) {
+                for (JsonNode value : cond.path("value")) {
+                    if (!LOW_TRADE_LAWFULNESS.containsKey(value.asText())) continue;
+                    methods.add(value.asText());
+                    tradeIdx = i;
+                }
+            }
+            if (tradeIdx >= 0) break;
+        }
+        if (methods.size() < 2) return null;
+        List<JsonNode> lawfulness = new ArrayList<>();
+        for (JsonNode cond : dsl) {
+            if (LOW_TRADE_LAWFULNESS.containsValue(cond.path("field").asText())) {
+                lawfulness.add(cond);
+            }
+        }
+        List<JsonNode> parts = new ArrayList<>();
+        for (String method : methods) {
+            String field = LOW_TRADE_LAWFULNESS.get(method);
+            ArrayNode part = om.createArrayNode();
+            JsonNode own = null;
+            for (int i = 0; i < dsl.size(); i++) {
+                if (i == tradeIdx) continue;
+                JsonNode cond = dsl.get(i);
+                if (LOW_TRADE_LAWFULNESS.containsValue(cond.path("field").asText())) {
+                    if (!field.equals(cond.path("field").asText())) continue;
+                    own = cond;
+                    continue;
+                }
+                part.add(cond.deepCopy());
+            }
+            ObjectNode trade = om.createObjectNode();
+            trade.put("field", "lease_trade_method");
+            trade.put("op", "eq");
+            trade.put("value", method);
+            part.add(trade);
+            if (own != null) {
+                part.add(own.deepCopy());
+            } else if (lawfulness.size() == 1) {
+                ObjectNode cloned = (ObjectNode) lawfulness.get(0).deepCopy();
+                cloned.put("field", field);
+                part.add(cloned);
+            }
+            parts.add(part);
+        }
+        return parts;
+    }
+
+    static String tradeMethodRuleName(String ruleName, JsonNode dsl) {
+        String method = "";
+        if (dsl != null && dsl.isArray()) {
+            for (JsonNode cond : dsl) {
+                if ("lease_trade_method".equals(cond.path("field").asText())
+                        && "eq".equals(cond.path("op").asText())) {
+                    method = cond.path("value").asText();
+                    break;
+                }
+            }
+        }
+        String label = switch (method) {
+            case "SINGLE_SOURCE_NEGOTIATION" -> "单一来源谈判";
+            case "DIRECT_AGREEMENT" -> "直接协议";
+            default -> method;
+        };
+        String name = ruleName == null || ruleName.isBlank() ? "规则" : ruleName;
+        if (label.isBlank() || name.contains(label)) return name;
+        return name + "（" + label + "）";
+    }
+
     JsonNode normalizeDraftDsl(JsonNode raw, String scenario) {
         return normalizeConditions(
                 dedupeConditions(normalizePlatformPredicates(dedupeConditions(raw))), scenario);
@@ -2268,6 +2435,18 @@ public class DecomposeService {
             if (!hasCondition(dsl, c.getField(), c.getOp(), c.getValue())) return false;
         }
         return true;
+    }
+
+    /** 条款项含配置的可选事项短语（如「如有」）时，不作为规则点。 */
+    private boolean containsOptionalPhrase(String text) {
+        if (text == null || text.isBlank() || lexiconRegistry == null) return false;
+        List<String> phrases = lexiconRegistry.lexicon().getOptionalPhrases();
+        if (phrases == null || phrases.isEmpty()) return false;
+        String compact = text.replaceAll("\\s+", "");
+        for (String p : phrases) {
+            if (p != null && !p.isBlank() && compact.contains(p)) return true;
+        }
+        return false;
     }
 
     private static boolean hasField(JsonNode dsl, String field) {

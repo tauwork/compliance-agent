@@ -244,6 +244,10 @@ public class DocumentAuditService {
         if (EXCEPTION_SUPPORT_VALUES.contains(directAgreementSupport)) {
             fact.put("direct_agreement_support", directAgreementSupport);
         }
+        String subleaseSupport = text(form.get("subleaseSupport"));
+        if (EXCEPTION_SUPPORT_VALUES.contains(subleaseSupport)) {
+            fact.put("sublease_support", subleaseSupport);
+        }
         // 显式 isRenewal 优先；历史单据无该字段时保留 signType 文本映射作为兼容回退（仅租赁表单映射）
         Boolean renewal = explicitBool(form.get("isRenewal"));
         if (renewal == null) {
@@ -522,6 +526,7 @@ public class DocumentAuditService {
             case "lease_trade_method" -> LeaseMethodTextParser.extractTradeMethod(text);
             case "single_source_support" -> support(textAfter(text, "单一来源情形证明材料", "单一来源适用情形证明"));
             case "direct_agreement_support" -> support(textAfter(text, "直接协议适用情形证明", "协议租赁适用情形证明"));
+            case "sublease_support" -> support(textAfter(text, "转租分租例外证明", "转租、分租例外证明", "同意转租证明材料"));
             case "nonpublic_reason" -> mapReason(textAfter(text, "非公开理由", "非公开情形", "出租理由"));
             case "nonpublic_support" -> support(textAfter(text, "证明材料", "说明材料", "证明文件"));
             case "entity_type" -> mapEntityType(textAfter(text, "单位性质", "主体类型", "单位类型"));

@@ -322,6 +322,14 @@
                       <el-select v-model="leaseForm.subleaseClause"><el-option :value="true" label="是"/><el-option :value="false" label="否"/></el-select>
                     </el-form-item>
                   </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="转租分租例外证明">
+                      <el-select v-model="leaseForm.subleaseSupport" clearable>
+                        <el-option label="已提供" value="COMPLETE" />
+                        <el-option label="未提供" value="MISSING" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
                   <el-col :span="12"><el-form-item label="主管部门批复"><el-input v-model="leaseForm.supervisorApprovalNo" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="财政备案号"><el-input v-model="leaseForm.fiscalFilingNo" /></el-form-item></el-col>
                   <el-col :span="12"><el-form-item label="出资单位审批"><el-input v-model="leaseForm.investorApprovalNo" /></el-form-item></el-col>
@@ -620,7 +628,7 @@ const leaseForm = ref({
   leaseMethod: 'NON_PUBLIC', leaseTradeMethod: '', singleSourceSupport: '', directAgreementSupport: '',
   nonpublicReason: 'UNSPECIFIED', nonpublicSupport: 'MISSING',
   entityType: 'GENERAL', appraisedRent: 4.2, depositAmount: 5, rentArrears: 0,
-  extensionMonths: 0, rentAdjustClause: true, subleaseClause: true,
+  extensionMonths: 0, rentAdjustClause: true, subleaseClause: true, subleaseSupport: '',
   supervisorApprovalNo: 'P-2026-001', fiscalFilingNo: 'F-2026-001',
   investorApprovalNo: 'I-2026-001', cityApprovalNo: 'C-2026-001',
   leaseAreaSqm: 100, annualRent: 33.6,

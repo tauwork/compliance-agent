@@ -18,7 +18,7 @@ export const FIELDS = {
     ['nonpublicReason', '非公开理由'], ['nonpublicSupport', '非公开材料'],
     ['entityType', '单位类型'], ['appraisedRent', '评估租金（万元/月）'], ['depositAmount', '押金（万元）'],
     ['rentArrears', '欠租（万元）'], ['extensionMonths', '延续执行（月）'], ['rentAdjustClause', '约定年度调租'],
-    ['subleaseClause', '约定不得转租'], ['supervisorApprovalNo', '主管部门批复'], ['fiscalFilingNo', '财政备案号'],
+    ['subleaseClause', '约定不得转租'], ['subleaseSupport', '转租分租例外证明'], ['supervisorApprovalNo', '主管部门批复'], ['fiscalFilingNo', '财政备案号'],
     ['investorApprovalNo', '出资单位审批'], ['cityApprovalNo', '政府同意文号'],
     ['leaseAreaSqm', '面积（㎡）'], ['annualRent', '年租金（万元）'],
     ['internalDecisionDone', '内部决策履行'], ['ownershipProofType', '权属证明材料'],
@@ -122,7 +122,7 @@ export function showValue(key, value) {
     OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
     SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
   }[value] || value
-  if (key === 'singleSourceSupport' || key === 'directAgreementSupport') return {
+  if (key === 'singleSourceSupport' || key === 'directAgreementSupport' || key === 'subleaseSupport') return {
     COMPLETE: '已提供', MISSING: '未提供'
   }[value] || value
   if (key === 'nonpublicReason') return {

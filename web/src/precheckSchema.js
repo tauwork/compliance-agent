@@ -87,6 +87,7 @@ export const PRECHECK_SCHEMAS = {
         { key: 'extensionMonths', label: '延续执行（月）' },
         { key: 'rentAdjustClause', label: '约定年度调租' },
         { key: 'subleaseClause', label: '约定不得转租' },
+        { key: 'subleaseSupport', label: '转租分租例外证明', options: { COMPLETE: '已提供', MISSING: '未提供' } },
         { key: 'supervisorApprovalNo', label: '主管部门批复' },
         { key: 'fiscalFilingNo', label: '财政备案号' },
         { key: 'investorApprovalNo', label: '出资单位审批' },

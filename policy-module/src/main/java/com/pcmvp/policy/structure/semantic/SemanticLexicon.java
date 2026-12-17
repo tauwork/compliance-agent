@@ -9,6 +9,8 @@ public class SemanticLexicon {
     private int narrativeMaxChars = 12;
 
     private List<String> definitionPhrases = new ArrayList<>();
+    /** 可选事项短语：条款项含这些短语（如「如有」）时属于可选表述，不作为规则点。 */
+    private List<String> optionalPhrases = new ArrayList<>();
     private List<String> scopePhrases = new ArrayList<>();
     private List<String> conditionPhrases = new ArrayList<>();
     private List<String> openListPhrases = new ArrayList<>();
@@ -53,6 +55,14 @@ public class SemanticLexicon {
 
     public void setDefinitionPhrases(List<String> definitionPhrases) {
         this.definitionPhrases = definitionPhrases;
+    }
+
+    public List<String> getOptionalPhrases() {
+        return optionalPhrases;
+    }
+
+    public void setOptionalPhrases(List<String> optionalPhrases) {
+        this.optionalPhrases = optionalPhrases;
     }
 
     public List<String> getScopePhrases() {
