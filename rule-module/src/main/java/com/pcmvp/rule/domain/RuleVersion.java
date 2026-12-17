@@ -25,7 +25,7 @@ public class RuleVersion {
 
     private String dsl;
 
-    private String severity;
+    private Boolean reviewRequired;
 
     private LocalDateTime effectiveFrom;
 

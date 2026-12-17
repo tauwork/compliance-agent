@@ -113,7 +113,7 @@ class FieldGuideSnapshotTest {
             - original_lease_term_months：数值，原租赁合同（上一轮租赁合同）约定的出租期限（月，1年填12）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同期限
             - has_rent_free_clause：布尔，本次租赁合同是否约定了免租期（含免租期、装修期免租等变相免租安排）；有约定填 true，明确没有约定填 false，无法判断则省略该字段
             - third_party_assessment_status：字符串枚举，本次租赁事项涉及的由具有相应资质的第三方机构出具评估/鉴证/检测报告（如续租价格评估报告）的核验状态：QUALIFIED(已提供对应报告，且能确认由具有相应资质的第三方机构出具并对本事项作出评估或确定)/NOT_PROVIDED(本次申报未提供对应报告，无论合同正文是否提及已评估)/UNQUALIFIED(已提供但明确不合格：非对应类型报告、出具机构不具备相应资质、或未针对本事项作出评估)/UNVERIFIABLE(已提供报告，但无法判断机构资质或报告是否针对本事项)。续租等需要第三方评估的场景下必须从四态中选择一个输出，拿不准必须填 UNVERIFIABLE，不得省略；只有明确判断才填 QUALIFIED/UNQUALIFIED
-            示例：{"itemRef":"<itemKey>","name":"规则名","severity":"红","evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
+            示例：{"itemRef":"<itemKey>","name":"规则名","reviewRequired":false,"evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
 
             """;
 
@@ -137,7 +137,7 @@ class FieldGuideSnapshotTest {
             - resolution_no：字符串，空串表示缺失
             - days_since_assessment：数值（天数）
             - deal_discount：数值（成交价/挂牌价比值，如 0.9）
-            示例：{"itemRef":"<itemKey>","name":"非公开协议转让未经审批","severity":"红","evidenceQuote":"应当进场公开转让","dsl":[{"field":"disposal_mode","op":"eq","value":"非公开协议转让"},{"field":"exemption","op":"eq","value":false}]}
+            示例：{"itemRef":"<itemKey>","name":"非公开协议转让未经审批","reviewRequired":false,"evidenceQuote":"应当进场公开转让","dsl":[{"field":"disposal_mode","op":"eq","value":"非公开协议转让"},{"field":"exemption","op":"eq","value":false}]}
 
             """;
 }

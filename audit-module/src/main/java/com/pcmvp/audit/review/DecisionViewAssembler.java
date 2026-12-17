@@ -10,7 +10,8 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
-import com.pcmvp.rule.service.RuleSeverity;
+import com.pcmvp.rule.service.HitSeverity;
+import com.pcmvp.rule.service.RuleReviewPolicy;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -113,7 +114,7 @@ public class DecisionViewAssembler {
                 if (!ev.isEmpty()) {
                     item.put("evidence", ev);
                 }
-                if (RuleSeverity.isYellow(severity)) {
+                if (HitSeverity.isYellow(severity)) {
                     String reason = yellowHitReason(r, ownHint);
                     String hint = nonBlank(ownHint) ? ownHint.trim() : defaultYellowHitHint(r, reason);
                     item.put("reason", reason);
@@ -150,7 +151,7 @@ public class DecisionViewAssembler {
                 row.put("policyId", policyOf.get(r.getId()));
                 row.put("name", r.getName());
                 row.put("clauseRef", r.getClauseRef());
-                row.put("severity", severity);
+                row.put("reviewRequired", RuleReviewPolicy.requiresReview(r.getReviewRequired()));
                 unhitRules.add(row);
             }
         }
@@ -181,8 +182,7 @@ public class DecisionViewAssembler {
     }
 
     private static String severityOf(Rule r) {
-        String normalized = RuleSeverity.normalize(r.getSeverity());
-        return normalized == null ? RuleSeverity.YELLOW : normalized;
+        return HitSeverity.fromReviewRequired(r.getReviewRequired());
     }
 
     private static boolean nonBlank(String value) {

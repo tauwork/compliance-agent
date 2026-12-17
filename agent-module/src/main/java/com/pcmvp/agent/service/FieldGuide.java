@@ -94,11 +94,11 @@ public class FieldGuide {
     }
 
     /** 渲染为 prompt 里的「示例：{...}」行；字段声明顺序即 JSON 键序。 */
-    @JsonPropertyOrder({"itemRef", "name", "severity", "evidenceQuote", "dsl"})
+    @JsonPropertyOrder({"itemRef", "name", "reviewRequired", "evidenceQuote", "dsl"})
     public static class ExampleRule {
         private String itemRef;
         private String name;
-        private String severity;
+        private Boolean reviewRequired;
         private String evidenceQuote;
         private List<Map<String, Object>> dsl = new ArrayList<>();
 
@@ -106,8 +106,8 @@ public class FieldGuide {
         public void setItemRef(String itemRef) { this.itemRef = itemRef; }
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
-        public String getSeverity() { return severity; }
-        public void setSeverity(String severity) { this.severity = severity; }
+        public Boolean getReviewRequired() { return reviewRequired; }
+        public void setReviewRequired(Boolean reviewRequired) { this.reviewRequired = reviewRequired; }
         public String getEvidenceQuote() { return evidenceQuote; }
         public void setEvidenceQuote(String evidenceQuote) { this.evidenceQuote = evidenceQuote; }
         public List<Map<String, Object>> getDsl() { return dsl; }

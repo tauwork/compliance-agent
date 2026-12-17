@@ -352,7 +352,7 @@ public class LeaseSemanticAnalyzer {
             out.add(new RuleCandidate(norm.nodeKey(), norm.normKey(),
                     pattern.getKind() == null ? RuleCandidate.FACT : pattern.getKind(),
                     pattern.getCode(), pattern.getName(), first.field(), first.op(), first.value(), null,
-                    pattern.getSeverity(), List.copyOf(terms)));
+                    pattern.getReviewRequired(), List.copyOf(terms)));
             fact = true;
         }
         if (!fact && (PROHIBITION.equals(norm.modality()) || OBLIGATION.equals(norm.modality()))) {

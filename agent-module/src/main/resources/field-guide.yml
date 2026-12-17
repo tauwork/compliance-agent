@@ -198,7 +198,7 @@ domains:
     exampleRule:
       itemRef: "<itemKey>"
       name: 规则名
-      severity: 红
+      reviewRequired: false
       evidenceQuote: 逐字摘自该项原文的依据片段
       dsl:
         - field: 字段名
@@ -246,7 +246,7 @@ domains:
     exampleRule:
       itemRef: "<itemKey>"
       name: 非公开协议转让未经审批
-      severity: 红
+      reviewRequired: false
       evidenceQuote: 应当进场公开转让
       dsl:
         - field: disposal_mode

@@ -96,7 +96,7 @@ public class RuleReviewService {
             item.put("itemText", row.getItemText());
             item.put("proposedDsl", row.getProposedDsl());
             item.put("proposedName", row.getProposedName());
-            item.put("proposedSeverity", row.getProposedSeverity());
+            item.put("proposedReviewRequired", row.getProposedReviewRequired());
             item.put("detail", row.getDetail());
             item.put("checkHint", row.getCheckHint());
             item.put("proposedCheckHint", row.getCheckHint());
@@ -167,7 +167,7 @@ public class RuleReviewService {
         }
         row.setProposedDsl(rule.getDsl());
         row.setProposedName(rule.getName());
-        row.setProposedSeverity(RuleSeverity.normalize(rule.getSeverity()));
+        row.setProposedReviewRequired(rule.getReviewRequired());
         if (source != null && source.getCheckHint() != null && !source.getCheckHint().isBlank()) {
             row.setCheckHint(source.getCheckHint());
         }
@@ -235,19 +235,19 @@ public class RuleReviewService {
         if (!"replace".equals(resolution)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请保留现行标准或替换为新标准");
         }
-        String rawSeverity = row.getProposedSeverity() != null && !row.getProposedSeverity().isBlank()
-                ? row.getProposedSeverity() : published.getSeverity();
-        String severity = RuleSeverity.require(rawSeverity, "规则");
+        Boolean raw = row.getProposedReviewRequired() != null
+                ? row.getProposedReviewRequired() : published.getReviewRequired();
+        boolean reviewRequired = RuleReviewPolicy.require(raw, "规则");
         String hintCandidate = row.getCheckHint() != null ? row.getCheckHint() : currentSourceHint(published.getId());
-        String hint = RuleSeverity.requireHint(severity, hintCandidate, "黄灯规则");
+        String hint = RuleReviewPolicy.requireHint(reviewRequired, hintCandidate, "规则");
         published.setDsl(row.getProposedDsl());
         if (row.getProposedName() != null && !row.getProposedName().isBlank()) {
             published.setName(row.getProposedName());
         }
-        published.setSeverity(severity);
+        published.setReviewRequired(reviewRequired);
         published.touch();
         rules.updateById(published);
-        // 例外核查提示随替换落库：黄灯写入提示，红灯清空
+        // 例外核查提示随替换落库：需人工复核写入提示，确定违规清空
         syncSourceHint(published.getId(), hint);
     }
 
@@ -262,14 +262,14 @@ public class RuleReviewService {
             retire(draft);
         } else if ("merge_into".equals(resolution)) {
             Rule target = mustPublishedTarget(targetRuleId);
-            String draftSeverity = RuleSeverity.require(draft.getSeverity(), "规则");
-            String targetSeverity = RuleSeverity.require(target.getSeverity(), "规则");
-            if (!Objects.equals(draftSeverity, targetSeverity)) {
+            boolean draftReview = RuleReviewPolicy.require(draft.getReviewRequired(), "规则");
+            boolean targetReview = RuleReviewPolicy.require(target.getReviewRequired(), "规则");
+            if (draftReview != targetReview) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "红黄级别不同，不能直接并入，请选择发布为分支或替换现行");
+                        "命中后处置不同，不能直接并入，请选择发布为分支或替换现行");
             }
-            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftSeverity,
-                    target.getDsl(), targetSeverity);
+            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftReview,
+                    target.getDsl(), targetReview);
             if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "新规则比已发布规则更严或不可比较，不能直接并入，请选择发布为分支或替换现行");
@@ -279,17 +279,17 @@ public class RuleReviewService {
             closeRelatedPending(draft.getId(), "merge_into", row.getId());
         } else if ("replace_published".equals(resolution)) {
             Rule target = mustPublishedTarget(targetRuleId);
-            String rawSeverity = draft.getSeverity() != null && !draft.getSeverity().isBlank()
-                    ? draft.getSeverity() : row.getProposedSeverity();
-            String severity = RuleSeverity.require(rawSeverity, "规则");
+            Boolean raw = draft.getReviewRequired() != null
+                    ? draft.getReviewRequired() : row.getProposedReviewRequired();
+            boolean reviewRequired = RuleReviewPolicy.require(raw, "规则");
             String hintCandidate = row.getCheckHint() != null ? row.getCheckHint()
                     : (draft.getCheckHint() != null ? draft.getCheckHint() : currentSourceHint(draft.getId()));
-            String hint = RuleSeverity.requireHint(severity, hintCandidate, "黄灯规则");
+            String hint = RuleReviewPolicy.requireHint(reviewRequired, hintCandidate, "规则");
             target.setDsl(draft.getDsl());
             if (draft.getName() != null && !draft.getName().isBlank()) {
                 target.setName(draft.getName());
             }
-            target.setSeverity(severity);
+            target.setReviewRequired(reviewRequired);
             if (draft.getClauseRef() != null && !draft.getClauseRef().isBlank()) {
                 target.setClauseRef(draft.getClauseRef());
             }
@@ -334,14 +334,14 @@ public class RuleReviewService {
                     .eq(RuleReview::getDraftRuleId, id)
                     .orderByAsc(RuleReview::getId)
                     .last("LIMIT 1"));
-            String draftSeverity = RuleSeverity.require(draft.getSeverity(), "规则");
-            String keeperSeverity = RuleSeverity.require(keeper.getSeverity(), "规则");
-            if (!Objects.equals(draftSeverity, keeperSeverity)) {
+            boolean draftReview = RuleReviewPolicy.require(draft.getReviewRequired(), "规则");
+            boolean keeperReview = RuleReviewPolicy.require(keeper.getReviewRequired(), "规则");
+            if (draftReview != keeperReview) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "待并入规则与保留规则红黄级别不同，不能并入：" + draft.getCode());
+                        "待并入规则与保留规则命中后处置不同，不能并入：" + draft.getCode());
             }
-            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftSeverity,
-                    keeper.getDsl(), keeperSeverity);
+            RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftReview,
+                    keeper.getDsl(), keeperReview);
             if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "待并入规则比保留规则更严或不可比较，不能并入：" + draft.getCode());
@@ -396,7 +396,7 @@ public class RuleReviewService {
         String canon = RuleCanonical.of(loser.getDsl());
         String fingerprint = RuleCanonical.fingerprint("reject",
                 loser.getLeaseSegment() == null ? "" : loser.getLeaseSegment(),
-                canon, loser.getSeverity() == null ? "" : loser.getSeverity());
+                canon, RuleReviewPolicy.legacyFingerprintToken(loser.getReviewRequired()));
         if (reviews.selectCount(new LambdaQueryWrapper<RuleReview>()
                 .eq(RuleReview::getFingerprint, fingerprint)) > 0) {
             return;
@@ -413,13 +413,13 @@ public class RuleReviewService {
         reviews.insert(memory);
     }
 
-    /** 发布动作：校验红/黄与 checkHint 一致性，并同步 rule_source.check_hint。 */
+    /** 发布动作：校验命中后处置与 checkHint 一致性，并同步 rule_source.check_hint。 */
     private void publish(Rule rule, String hintCandidate) {
-        String severity = RuleSeverity.require(rule.getSeverity(), "规则");
+        boolean reviewRequired = RuleReviewPolicy.require(rule.getReviewRequired(), "规则");
         String rawHint = hintCandidate != null ? hintCandidate
                 : (rule.getCheckHint() != null ? rule.getCheckHint() : currentSourceHint(rule.getId()));
-        String hint = RuleSeverity.requireHint(severity, rawHint, "黄灯规则");
-        rule.setSeverity(severity);
+        String hint = RuleReviewPolicy.requireHint(reviewRequired, rawHint, "规则");
+        rule.setReviewRequired(reviewRequired);
         rule.setStatus("published");
         rule.setEnabled(true);
         rule.touch();
@@ -499,10 +499,10 @@ public class RuleReviewService {
             source.setSourceRole("INCLUDED");
             source.setRelation(relation);
             source.setGenerationMode("review-merge");
-            if (RuleSeverity.isYellow(to.getSeverity())) {
+            if (RuleReviewPolicy.requiresReview(to.getReviewRequired())) {
                 String hint = fallback != null && fallback.getCheckHint() != null && !fallback.getCheckHint().isBlank()
                         ? fallback.getCheckHint() : from.getCheckHint();
-                source.setCheckHint(RuleSeverity.normalizeHint(to.getSeverity(), hint));
+                source.setCheckHint(RuleReviewPolicy.normalizeHint(to.getReviewRequired(), hint));
             }
             source.setCreatedAt(LocalDateTime.now());
             sources.insert(source);
@@ -542,11 +542,11 @@ public class RuleReviewService {
             copy.setPromptVersion(source.getPromptVersion());
             copy.setSourceRole("INCLUDED");
             copy.setRelation(relation);
-            if (RuleSeverity.isYellow(to.getSeverity())) {
+            if (RuleReviewPolicy.requiresReview(to.getReviewRequired())) {
                 String hint = source.getCheckHint() != null && !source.getCheckHint().isBlank()
                         ? source.getCheckHint()
                         : (fallback != null ? fallback.getCheckHint() : from.getCheckHint());
-                copy.setCheckHint(RuleSeverity.normalizeHint(to.getSeverity(), hint));
+                copy.setCheckHint(RuleReviewPolicy.normalizeHint(to.getReviewRequired(), hint));
             }
             copy.setCreatedAt(LocalDateTime.now());
             sources.insert(copy);
@@ -610,7 +610,7 @@ public class RuleReviewService {
         item.put("id", rule.getId());
         item.put("code", rule.getCode());
         item.put("name", rule.getName());
-        item.put("severity", rule.getSeverity());
+        item.put("reviewRequired", rule.getReviewRequired());
         item.put("status", rule.getStatus());
         item.put("dsl", rule.getDsl());
         item.put("clauseRef", rule.getClauseRef());

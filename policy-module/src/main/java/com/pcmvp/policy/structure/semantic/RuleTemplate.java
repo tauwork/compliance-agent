@@ -22,7 +22,7 @@ public class RuleTemplate {
 
     /** 产出 */
     private String name;
-    private String severity;
+    private Boolean reviewRequired;
     private List<TemplateCondition> dsl = new ArrayList<>();
 
     // ---- 匹配 ----
@@ -126,20 +126,12 @@ public class RuleTemplate {
         this.name = name;
     }
 
-    public String getSeverity() {
-        return severity;
+    public Boolean getReviewRequired() {
+        return reviewRequired;
     }
 
-    public void setSeverity(String severity) {
-        if (severity == null || severity.isBlank()) {
-            this.severity = severity;
-            return;
-        }
-        String normalized = com.pcmvp.rule.service.RuleSeverity.normalize(severity);
-        if (normalized == null) {
-            throw new IllegalArgumentException("规则模板级别只能是红/黄：" + severity);
-        }
-        this.severity = normalized;
+    public void setReviewRequired(Boolean reviewRequired) {
+        this.reviewRequired = reviewRequired;
     }
 
     public List<TemplateCondition> getDsl() {

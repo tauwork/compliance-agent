@@ -25,7 +25,8 @@ public class Rule {
 
     private String name;
 
-    private String severity;      // 红/黄（对外唯一口径）
+    /** 命中后是否需人工复核：true=命中转人工复核（黄），false=命中即确定违规（红）。 */
+    private Boolean reviewRequired;
 
     private String dsl;
 

@@ -35,7 +35,7 @@ public class RuleReview {
     private String itemText;
     private String proposedDsl;
     private String proposedName;
-    private String proposedSeverity;
+    private Boolean proposedReviewRequired;
     private String detail;
     /** update 待办携带的人工核查提示，replace 时写入 rule_source.check_hint。 */
     private String checkHint;

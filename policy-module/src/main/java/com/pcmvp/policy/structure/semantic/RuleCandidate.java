@@ -13,7 +13,7 @@ public record RuleCandidate(
         String op,
         String value,
         String predicateCode,
-        String severity,
+        Boolean reviewRequired,
         List<RuleDsl.Term> terms
 ) {
     public static final String FACT = "FACT";

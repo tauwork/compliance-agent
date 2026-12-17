@@ -21,14 +21,14 @@ public final class RuleStrictness {
     private RuleStrictness() {
     }
 
-    public static Relation compare(String leftDsl, String leftSeverity, String rightDsl, String rightSeverity) {
+    public static Relation compare(String leftDsl, Boolean leftReviewRequired, String rightDsl, Boolean rightReviewRequired) {
         List<Cond> left = parse(leftDsl);
         List<Cond> right = parse(rightDsl);
         if (left.isEmpty() || right.isEmpty()) return Relation.INCOMPARABLE;
         boolean leftCovers = covers(left, right);
         boolean rightCovers = covers(right, left);
-        int ls = severity(leftSeverity);
-        int rs = severity(rightSeverity);
+        int ls = reviewScore(leftReviewRequired);
+        int rs = reviewScore(rightReviewRequired);
         if (leftCovers && rightCovers) {
             if (ls == rs) return Relation.EQUAL;
             return ls > rs ? Relation.STRICTER : Relation.LOOSER;
@@ -42,9 +42,9 @@ public final class RuleStrictness {
         return Relation.INCOMPARABLE;
     }
 
-    public static boolean atLeastAsStrict(String candidateDsl, String candidateSeverity,
-                                          String baselineDsl, String baselineSeverity) {
-        Relation relation = compare(candidateDsl, candidateSeverity, baselineDsl, baselineSeverity);
+    public static boolean atLeastAsStrict(String candidateDsl, Boolean candidateReviewRequired,
+                                          String baselineDsl, Boolean baselineReviewRequired) {
+        Relation relation = compare(candidateDsl, candidateReviewRequired, baselineDsl, baselineReviewRequired);
         return relation == Relation.STRICTER || relation == Relation.EQUAL;
     }
 
@@ -173,11 +173,10 @@ public final class RuleStrictness {
         return "in".equals(op) || "not_in".equals(op);
     }
 
-    public static int severity(String value) {
-        String normalized = RuleSeverity.normalize(value);
-        if (RuleSeverity.RED.equals(normalized)) return 3;
-        if (RuleSeverity.YELLOW.equals(normalized)) return 2;
-        return 0;
+    /** 确定违规（false）= 3，需人工复核（true）= 2；null 保守按 2。 */
+    private static int reviewScore(Boolean reviewRequired) {
+        if (Boolean.FALSE.equals(reviewRequired)) return 3;
+        return 2;
     }
 
     private static Double number(Object value) {

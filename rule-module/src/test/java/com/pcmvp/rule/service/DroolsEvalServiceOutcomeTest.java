@@ -18,7 +18,7 @@ class DroolsEvalServiceOutcomeTest {
         Rule r = new Rule();
         r.setCode("T-1");
         r.setName("测试规则");
-        r.setSeverity("黄");
+        r.setReviewRequired(true);
         r.setDsl(dsl);
         return r;
     }

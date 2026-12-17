@@ -140,7 +140,8 @@ public class DroolsEvalService {
             }
             for (int i = 0; i < facts.size(); i++) {
                 if (match(conds, facts.get(i))) {
-                    hits.add(new RuleHit(r.getCode(), r.getName(), r.getSeverity(), i));
+                    hits.add(new RuleHit(r.getCode(), r.getName(),
+                            HitSeverity.fromReviewRequired(r.getReviewRequired()), i));
                 }
             }
         }

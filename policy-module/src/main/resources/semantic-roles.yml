@@ -102,7 +102,7 @@ rulePatterns:
     value: SEIZED
     kind: FACT
     name: 已查封物业仍对外出租
-    severity: 红
+    reviewRequired: false
   - code: dangerous-building
     modality: PROHIBITION
     textContains: 危险建筑
@@ -111,7 +111,7 @@ rulePatterns:
     value: DANGEROUS
     kind: FACT
     name: 危险建筑仍对外出租
-    severity: 红
+    reviewRequired: false
   - code: title-dispute
     modality: PROHIBITION
     textContains: 权属
@@ -120,7 +120,7 @@ rulePatterns:
     value: DISPUTE
     kind: FACT
     name: 权属不明或存在纠纷仍出租
-    severity: 红
+    reviewRequired: false
   - code: office-property
     modality: PROHIBITION
     textContains: 办公用房
@@ -129,13 +129,13 @@ rulePatterns:
     value: OFFICE
     kind: FACT
     name: 办公用房对外出租
-    severity: 红
+    reviewRequired: false
   - code: coowner-consent
     modality: PROHIBITION
     textContains: 共有人同意
     kind: FACT
     name: 未取得共有人同意即出租
-    severity: 红
+    reviewRequired: false
     conditions:
       - field: property_coowned
         op: eq
@@ -151,7 +151,7 @@ rulePatterns:
     value: FISCAL_RENTED
     kind: FACT
     name: 财政资金租入物业再出租
-    severity: 红
+    reviewRequired: false
   - code: appraisal-filing
     modality: OBLIGATION
     textContains: 应报财政部门备案
@@ -160,7 +160,7 @@ rulePatterns:
     value: ""
     kind: FACT
     name: 应报财政部门备案而未备案
-    severity: 红
+    reviewRequired: false
   - code: sublease-forbidden
     modality: OBLIGATION
     textContains: 不得转租
@@ -169,7 +169,7 @@ rulePatterns:
     value: "false"
     kind: FACT
     name: 合同未约定不得转租
-    severity: 红
+    reviewRequired: false
   - code: rent-below-appraisal
     modality: PROHIBITION
     textContains: 不得低于评估价
@@ -178,7 +178,7 @@ rulePatterns:
     value: appraised_rent
     kind: FACT
     name: 出租价格低于评估价
-    severity: 红
+    reviewRequired: false
   - code: term-cap
     modality: PROHIBITION
     textRegex: '不得超过\s*(\d+)\s*年'
@@ -188,7 +188,7 @@ rulePatterns:
     valueScale: 12
     kind: FACT
     name: 租期超过上限
-    severity: 红
+    reviewRequired: false
 
 predicateBindings:
   # 触发以 textContains / textContainsAny 为准，跨政策生效；不得写 articleNo 绑定条款号——

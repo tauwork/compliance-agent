@@ -7,7 +7,6 @@ import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.service.ReviewMergeAdvisor;
 import com.pcmvp.rule.service.RuleMergeKey;
-import com.pcmvp.rule.service.RuleSeverity;
 import com.pcmvp.rule.service.RuleStrictness;
 import org.springframework.stereotype.Component;
 
@@ -85,7 +84,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                     continue;
                 }
                 RuleStrictness.Relation relation = RuleStrictness.compare(
-                        otherRule.getDsl(), sev(otherRule), draft.getDsl(), sev(draft));
+                        otherRule.getDsl(), otherRule.getReviewRequired(), draft.getDsl(), draft.getReviewRequired());
                 if (relation != RuleStrictness.Relation.INCOMPARABLE) {
                     comparableDrafts.add(otherRule);
                 }
@@ -99,7 +98,8 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             for (Rule other : comparableDrafts) {
                 if (Objects.equals(other.getId(), branchKeeper.getId())) continue;
                 RuleStrictness.Relation rel = RuleStrictness.compare(
-                        other.getDsl(), sev(other), branchKeeper.getDsl(), sev(branchKeeper));
+                        other.getDsl(), other.getReviewRequired(),
+                        branchKeeper.getDsl(), branchKeeper.getReviewRequired());
                 if (rel == RuleStrictness.Relation.EQUAL || rel == RuleStrictness.Relation.LOOSER) {
                     duplicateGroup.add(other);
                 }
@@ -111,8 +111,8 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             String keeperRelation = null;
             if (groupMergeable) {
                 keeperRelation = Objects.equals(draft.getId(), branchKeeper.getId()) ? "EQUAL"
-                        : RuleStrictness.compare(draft.getDsl(), sev(draft),
-                                branchKeeper.getDsl(), sev(branchKeeper)).name();
+                        : RuleStrictness.compare(draft.getDsl(), draft.getReviewRequired(),
+                                branchKeeper.getDsl(), branchKeeper.getReviewRequired()).name();
             }
 
             Rule candidate = null;
@@ -122,7 +122,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 DraftSig pubSig = draftSig(pub, clauseById);
                 if (pubSig == null || !pubSig.sameFamily(sig)) continue;
                 RuleStrictness.Relation relation = RuleStrictness.compare(
-                        draft.getDsl(), sev(draft), pub.getDsl(), sev(pub));
+                        draft.getDsl(), draft.getReviewRequired(), pub.getDsl(), pub.getReviewRequired());
                 int score = switch (relation) {
                     case EQUAL -> 4;
                     case LOOSER -> 3;
@@ -188,14 +188,9 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 && rule.getMergedInto() == null;
     }
 
-    private static String sev(Rule rule) {
-        String normalized = RuleSeverity.normalize(rule.getSeverity());
-        return normalized == null ? "" : normalized;
-    }
-
     private static final Comparator<Rule> keeperFirst = (a, b) -> {
         RuleStrictness.Relation relation = RuleStrictness.compare(
-                a.getDsl(), sev(a), b.getDsl(), sev(b));
+                a.getDsl(), a.getReviewRequired(), b.getDsl(), b.getReviewRequired());
         if (relation == RuleStrictness.Relation.STRICTER) return -1;
         if (relation == RuleStrictness.Relation.LOOSER) return 1;
         return Long.compare(idOf(a), idOf(b));
@@ -207,8 +202,8 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
 
     private DraftSig draftSig(Rule rule, Map<Long, Clause> clauseById) {
         if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) return null;
-        String severity = RuleSeverity.normalize(rule.getSeverity());
-        if (severity == null) return null;
+        Boolean reviewRequired = rule.getReviewRequired();
+        if (reviewRequired == null) return null;
         Clause clause = rule.getClauseId() == null ? null : clauseById.get(rule.getClauseId());
         String stageText = "";
         if (clause != null) {
@@ -223,7 +218,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 RuleMergeKey.stage(stageText),
                 RuleMergeKey.scopeDiscriminator(rule.getDsl()),
                 dimension,
-                severity);
+                reviewRequired);
     }
 
     private static Map<String, Object> brief(Rule rule) {
@@ -231,7 +226,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
         m.put("id", rule.getId());
         m.put("code", rule.getCode());
         m.put("name", rule.getName());
-        m.put("severity", rule.getSeverity());
+        m.put("reviewRequired", rule.getReviewRequired());
         m.put("status", rule.getStatus());
         m.put("effective", rule.getEffective());
         m.put("mergedInto", rule.getMergedInto());
@@ -255,14 +250,14 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
     }
 
     private record DraftSig(String scenario, String segment, String stage, String scope, String dimension,
-                            String severity) {
+                            Boolean reviewRequired) {
         boolean sameFamily(DraftSig other) {
             if (other == null) return false;
             if (!Objects.equals(scenario, other.scenario)) return false;
             if (LeaseSegment.isLease(scenario) && !Objects.equals(segment, other.segment)) return false;
             if (!Objects.equals(stage, other.stage)) return false;
             if (!Objects.equals(scope, other.scope)) return false;
-            if (!Objects.equals(severity, other.severity)) return false;
+            if (!Objects.equals(reviewRequired, other.reviewRequired)) return false;
             return true;
         }
     }

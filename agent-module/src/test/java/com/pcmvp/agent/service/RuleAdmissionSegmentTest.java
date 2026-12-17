@@ -109,7 +109,7 @@ class RuleAdmissionSegmentTest {
     void otherSegmentPublishedRuleIsNotAConflict() {
         // 集体条线已发布同 canon、不同级别：不过滤就会和本条线草稿判冲突
         Rule collective = published(1L, 10L, "COLLECTIVE", 100L);
-        collective.setSeverity("黄");
+        collective.setReviewRequired(true);
         Rule government = published(2L, 20L, "GOVERNMENT", 200L);
         government.setDsl("[{\"field\":\"deposit_amount\",\"op\":\"gt\",\"value\":3}]");
         stub(collective, government);
@@ -128,7 +128,7 @@ class RuleAdmissionSegmentTest {
         rule.setClauseId(clauseId);
         rule.setStatus("published");
         rule.setEnabled(true);
-        rule.setSeverity("红");
+        rule.setReviewRequired(false);
         rule.setScenario("lease");
         rule.setLeaseSegment(segment);
         rule.setDsl(DSL);
@@ -142,7 +142,7 @@ class RuleAdmissionSegmentTest {
         rule.setClauseId(clauseId);
         rule.setStatus("draft");
         rule.setEnabled(true);
-        rule.setSeverity("红");
+        rule.setReviewRequired(false);
         rule.setScenario("lease");
         rule.setLeaseSegment("GOVERNMENT");
         rule.setDsl(DSL);

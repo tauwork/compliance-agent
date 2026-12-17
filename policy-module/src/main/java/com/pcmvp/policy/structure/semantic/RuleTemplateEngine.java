@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * 规则模板匹配引擎：按 clause_item 匹配 semantic-roles.yml 的 ruleTemplates，
- * 产出规则草稿所需的 name / severity / DSL JSON。
+ * 产出规则草稿所需的 name / reviewRequired / DSL JSON。
  *
  * <p>取代原 DecomposeService.leaseTemplateRules + nonpublicRules 的 Java 硬编码。
  */
@@ -35,11 +35,10 @@ public class RuleTemplateEngine {
             if (!t.matches(clauseNo, clauseContent, itemNo, itemRole, itemText)) {
                 continue;
             }
-            String severity = com.pcmvp.rule.service.RuleSeverity.normalize(t.getSeverity());
-            if (severity == null) {
-                throw new IllegalStateException("规则模板级别只能是红/黄：" + t.getSeverity());
+            if (t.getReviewRequired() == null) {
+                throw new IllegalStateException("规则模板缺少 reviewRequired：" + t.getName());
             }
-            out.add(new Match(t.resolvedName(itemNo), severity, serialize(t.getDsl())));
+            out.add(new Match(t.resolvedName(itemNo), t.getReviewRequired(), serialize(t.getDsl())));
         }
         return out;
     }
@@ -60,7 +59,7 @@ public class RuleTemplateEngine {
         }
     }
 
-    /** 匹配结果：规则名、严重程度、DSL JSON。 */
-    public record Match(String name, String severity, String dslJson) {
+    /** 匹配结果：规则名、命中后是否需人工复核、DSL JSON。 */
+    public record Match(String name, Boolean reviewRequired, String dslJson) {
     }
 }

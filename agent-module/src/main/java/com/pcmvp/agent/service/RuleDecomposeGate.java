@@ -135,7 +135,7 @@ public class RuleDecomposeGate {
         row.setItemText(trim(decision.itemText(), 500));
         row.setProposedDsl(decision.proposedDsl());
         row.setProposedName(trim(decision.proposedName(), 255));
-        row.setProposedSeverity(decision.proposedSeverity());
+        row.setProposedReviewRequired(decision.proposedReviewRequired());
         row.setDetail(trim(decision.detail(), 500));
         row.setCheckHint(decision.proposedCheckHint());
         Rule left = decision.left();

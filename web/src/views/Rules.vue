@@ -90,10 +90,10 @@
           <el-table-column label="场景" width="100">
             <template #default="{ row }">{{ rowScenario(row) }}</template>
           </el-table-column>
-          <el-table-column label="级别" width="70">
+          <el-table-column label="命中后" width="120">
             <template #default="{ row }">
-              <el-tag v-if="rowSeverity(row)" :type="rowSeverity(row) === '红' ? 'danger' : 'warning'" size="small">
-                {{ rowSeverity(row) }}
+              <el-tag v-if="reviewLabel(rowReviewRequired(row))" :type="rowReviewRequired(row) ? 'warning' : 'danger'" size="small">
+                {{ reviewLabel(rowReviewRequired(row)) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -102,7 +102,7 @@
           </el-table-column>
           <el-table-column label="对照现行" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">
-              <template v-if="rowLeft(row)">{{ rowLeft(row).code }} {{ rowLeft(row).name }}（{{ rowLeft(row).severity }}）</template>
+              <template v-if="rowLeft(row)">{{ rowLeft(row).code }} {{ rowLeft(row).name }}（{{ reviewLabel(rowLeft(row).reviewRequired) }}）</template>
               <span v-else class="hint">—</span>
             </template>
           </el-table-column>
@@ -175,10 +175,10 @@
             <el-option label="全部依据文档" value="all" />
             <el-option v-for="o in basisDocOptions" :key="o.value" :label="`${o.value}（${o.count}）`" :value="o.value" />
           </el-select>
-          <el-select v-model="severity" style="width: 120px">
-            <el-option label="全部级别" value="all" />
-            <el-option label="红" value="红" />
-            <el-option label="黄" value="黄" />
+          <el-select v-model="reviewRequired" style="width: 150px">
+            <el-option label="全部命中后处置" value="all" />
+            <el-option label="需人工复核" :value="true" />
+            <el-option label="确定违规" :value="false" />
           </el-select>
           <el-select v-model="enabled" style="width: 120px">
             <el-option label="全部启停" value="all" />
@@ -194,16 +194,18 @@
           <el-table-column label="规则" min-width="180">
             <template #default="{ row }">
               <div :title="row.name">{{ row.name }}</div>
-              <div v-if="row.severity === '黄' && row.checkHint" class="merge-hint">核查提示：{{ row.checkHint }}</div>
+              <div v-if="row.reviewRequired && row.checkHint" class="merge-hint">核查提示：{{ row.checkHint }}</div>
               <div v-if="mergedChildCodes(row).length" class="merge-hint">已合并 {{ mergedChildCodes(row).join('、') }}</div>
             </template>
           </el-table-column>
           <el-table-column label="场景" width="110">
             <template #default="{ row }">{{ scenarioName(row.scenario) }}</template>
           </el-table-column>
-          <el-table-column label="级别" width="80">
+          <el-table-column label="命中后" width="120">
             <template #default="{ row }">
-              <el-tag :type="row.severity === '红' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
+              <el-tag v-if="reviewLabel(row.reviewRequired)" :type="row.reviewRequired ? 'warning' : 'danger'" size="small">
+                {{ reviewLabel(row.reviewRequired) }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="来源" width="100">
@@ -242,7 +244,7 @@
           <template v-if="active.mergedInto"> · 已并入 #{{ active.mergedInto }}</template>
         </div>
         <RuleSourceList :sources="sources" title="出处" />
-        <div v-if="active.severity === '黄' && active.checkHint" class="hint">核查提示：{{ active.checkHint }}</div>
+        <div v-if="active.reviewRequired && active.checkHint" class="hint">核查提示：{{ active.checkHint }}</div>
         <el-form label-width="90px">
           <el-form-item label="所属规则集">
             <span>{{ ruleSetName(active.setId) }}</span>
@@ -344,11 +346,11 @@
                   </el-tooltip>
                 </div>
                 <div v-for="w in b.winners" :key="w.code">
-                  <div class="hint">{{ w.code }} {{ w.name }}（{{ w.severity }}）</div>
+                  <div class="hint">{{ w.code }} {{ w.name }}（{{ reviewLabel(w.reviewRequired) }}）</div>
                   <template v-if="b.expanded">
                     <div v-for="l in losersFor(b, w)" :key="l.code" class="hint" style="padding-left:18px">
                       {{ l.effective === false ? '包含' : '并入' }}
-                      {{ l.code }} {{ l.name }}（{{ l.severity }}） · {{ relationText(l.relation) }}
+                      {{ l.code }} {{ l.name }}（{{ reviewLabel(l.reviewRequired) }}） · {{ relationText(l.relation) }}
                     </div>
                   </template>
                 </div>
@@ -369,7 +371,7 @@
                     <el-checkbox v-model="r.selected" :disabled="!r.selectable"
                                  @change="syncCompany(c); syncFamily(row)" />
                     <span class="hint">
-                      {{ r.rule.code }} {{ r.rule.name }}（{{ r.rule.severity }}） · {{ relationText(r.relation) }}
+                      {{ r.rule.code }} {{ r.rule.name }}（{{ reviewLabel(r.rule.reviewRequired) }}） · {{ relationText(r.relation) }}
                     </span>
                     <el-tag v-if="companyApplied(r)" size="small" type="success" effect="plain">
                       {{ companyAppliedLabel(r) }}
@@ -380,7 +382,7 @@
                   <div v-if="r.baseline?.length" class="hint" style="padding-left:42px">
                     公共基线：
                     <span v-for="(b, bi) in r.baseline" :key="b.code">
-                      {{ bi ? '；' : '' }}{{ b.code }} {{ b.name }}（{{ b.severity }}）
+                      {{ bi ? '；' : '' }}{{ b.code }} {{ b.name }}（{{ reviewLabel(b.reviewRequired) }}）
                     </span>
                   </div>
                 </div>
@@ -433,9 +435,9 @@
             <div class="merge-side-head">
               <span class="side-badge keep">保留项 A</span>
               <b>{{ mergeKeeperLabel(reviewDlg.group) }}</b>
-              <el-tag v-if="mergeKeeperSeverity(reviewDlg.group)" size="small"
-                      :type="mergeKeeperSeverity(reviewDlg.group) === '红' ? 'danger' : 'warning'">
-                {{ mergeKeeperSeverity(reviewDlg.group) }}
+              <el-tag v-if="reviewLabel(mergeKeeperReviewRequired(reviewDlg.group))" size="small"
+                      :type="mergeKeeperReviewRequired(reviewDlg.group) ? 'warning' : 'danger'">
+                {{ reviewLabel(mergeKeeperReviewRequired(reviewDlg.group)) }}
               </el-tag>
               <el-tag v-if="reviewDlg.group.kind === 'GROUP_PUBLISHED'" size="small" effect="plain">现行</el-tag>
             </div>
@@ -469,9 +471,9 @@
         <div v-if="reviewDlg.item.decisionType === 'new_rule'" class="review-rule">
           <div class="review-rule-head">
             <span class="hint">判断条件</span>
-            <el-tag v-if="reviewSeverity(reviewDlg.item)" size="small"
-                    :type="reviewSeverity(reviewDlg.item) === '红' ? 'danger' : 'warning'">
-              {{ reviewSeverity(reviewDlg.item) }}
+            <el-tag v-if="reviewLabel(reviewReviewRequired(reviewDlg.item))" size="small"
+                    :type="reviewReviewRequired(reviewDlg.item) ? 'warning' : 'danger'">
+              {{ reviewLabel(reviewReviewRequired(reviewDlg.item)) }}
             </el-tag>
           </div>
           <div class="rule-dsl">{{ explainDsl(reviewDlg.item.proposedDsl || reviewDlg.item.right?.dsl) || '—' }}</div>
@@ -479,14 +481,14 @@
         <div v-else class="review-cols">
           <div>
             <div class="hint">现行</div>
-            <div v-if="reviewDlg.item.left">{{ reviewDlg.item.left.code }} {{ reviewDlg.item.left.name }}（{{ reviewDlg.item.left.severity }}）</div>
+            <div v-if="reviewDlg.item.left">{{ reviewDlg.item.left.code }} {{ reviewDlg.item.left.name }}（{{ reviewLabel(reviewDlg.item.left.reviewRequired) }}）</div>
             <div v-if="reviewDlg.item.left">{{ explainDsl(reviewDlg.item.left.dsl) }}</div>
             <div v-else class="hint">还没有已发布规则</div>
           </div>
           <div>
             <div class="hint">这次拆出</div>
-            <div v-if="reviewDlg.item.decisionType === 'update'">{{ reviewDlg.item.proposedName }}（{{ reviewDlg.item.proposedSeverity }}）</div>
-            <div v-else-if="reviewDlg.item.right">{{ reviewDlg.item.right.name }}（{{ reviewDlg.item.right.severity }}）</div>
+            <div v-if="reviewDlg.item.decisionType === 'update'">{{ reviewDlg.item.proposedName }}（{{ reviewLabel(reviewDlg.item.proposedReviewRequired) }}）</div>
+            <div v-else-if="reviewDlg.item.right">{{ reviewDlg.item.right.name }}（{{ reviewLabel(reviewDlg.item.right.reviewRequired) }}）</div>
             <div>{{ explainDsl(reviewDlg.item.decisionType === 'update' ? reviewDlg.item.proposedDsl : (reviewDlg.item.right && reviewDlg.item.right.dsl)) }}</div>
           </div>
         </div>
@@ -498,7 +500,7 @@
         <div v-if="reviewDlg.item.merge?.mergeable" class="meta" style="margin-top: 10px">
           <b>合并判断：</b>{{ mergeTagText(reviewDlg.item) }}
           <template v-if="reviewDlg.item.merge?.candidate && reviewDlg.item.merge.relation !== 'DRAFT_GROUP'">
-            · 候选已发布规则 {{ reviewDlg.item.merge.candidate.code }} {{ reviewDlg.item.merge.candidate.name }}（{{ reviewDlg.item.merge.candidate.severity }}）
+            · 候选已发布规则 {{ reviewDlg.item.merge.candidate.code }} {{ reviewDlg.item.merge.candidate.name }}（{{ reviewLabel(reviewDlg.item.merge.candidate.reviewRequired) }}）
           </template>
         </div>
       </template>
@@ -574,7 +576,7 @@ const categoryName = ref('')
 const setName = ref('')
 const source = ref('all')
 const keyword = ref('')
-const severity = ref('all')
+const reviewRequired = ref('all')
 const enabled = ref('all')
 const basisDoc = ref('all')
 const open = ref(false)
@@ -665,7 +667,7 @@ const cards = computed(() => [
 const shown = computed(() => publishedInSet.value.filter(r => {
   if (source.value === 'ai' && !isAi(r)) return false
   if (source.value === 'builtin' && isAi(r)) return false
-  if (severity.value !== 'all' && r.severity !== severity.value) return false
+  if (reviewRequired.value !== 'all' && r.reviewRequired !== reviewRequired.value) return false
   if (enabled.value === 'on' && !r.enabled) return false
   if (enabled.value === 'off' && r.enabled) return false
   if (basisDoc.value !== 'all' && !basisDocKeys(r).includes(basisDoc.value)) return false
@@ -679,7 +681,7 @@ const shown = computed(() => publishedInSet.value.filter(r => {
 }))
 function resetFilters() {
   keyword.value = ''
-  severity.value = 'all'
+  reviewRequired.value = 'all'
   enabled.value = 'all'
   basisDoc.value = 'all'
   source.value = 'all'
@@ -910,11 +912,15 @@ function reviewSubline(item) {
   if (item.decisionType === 'new_rule') return ['草稿', clause].filter(Boolean).join(' · ')
   return clause || (code ? `规则 ${code}` : '')
 }
-function reviewSeverity(item) {
-  return item.proposedSeverity || item.right?.severity || item.left?.severity || ''
+function reviewLabel(v) {
+  return v === true ? '需人工复核' : v === false ? '确定违规' : ''
+}
+function reviewReviewRequired(item) {
+  if (!item) return null
+  return item.proposedReviewRequired ?? item.right?.reviewRequired ?? item.left?.reviewRequired ?? null
 }
 function reviewCheckHint(item) {
-  if (!item || reviewSeverity(item) === '红') return ''
+  if (!item || reviewReviewRequired(item) === false) return ''
   return item.proposedCheckHint || item.checkHint || item.right?.checkHint || ''
 }
 function reviewDslText(item) {
@@ -983,10 +989,10 @@ function reviewNameHint(item) {
 function rowScenario(row) {
   return scenarioName(reviewMeta(row.anchor).scenario) || '—'
 }
-function rowSeverity(row) {
-  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.severity || row.anchor.proposedSeverity || ''
-  if (row.kind === 'GROUP_DRAFT') return row.keeperItem.proposedSeverity || row.keeperRule?.severity || ''
-  return reviewSeverity(row.item)
+function rowReviewRequired(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.reviewRequired ?? row.anchor.proposedReviewRequired ?? null
+  if (row.kind === 'GROUP_DRAFT') return row.keeperItem.proposedReviewRequired ?? row.keeperRule?.reviewRequired ?? null
+  return reviewReviewRequired(row.item)
 }
 function rowDslText(row) {
   if (row.kind === 'GROUP_PUBLISHED') {
@@ -1063,9 +1069,9 @@ function mergeKeeperLabel(row) {
   }
   return reviewRuleName(row.keeperItem)
 }
-function mergeKeeperSeverity(row) {
-  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.severity || ''
-  return row.keeperItem.proposedSeverity || row.keeperRule?.severity || ''
+function mergeKeeperReviewRequired(row) {
+  if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.reviewRequired ?? null
+  return row.keeperItem.proposedReviewRequired ?? row.keeperRule?.reviewRequired ?? null
 }
 function mergeKeeperDslText(row) {
   const rule = row.kind === 'GROUP_PUBLISHED' ? row.keeperRule : (reviewOwnRule(row.keeperItem) || row.keeperRule)
@@ -1178,7 +1184,7 @@ function resolutionText(res) {
 }
 function ruleLabel(rule) {
   if (!rule) return '—'
-  return `${rule.code || ''} ${rule.name || ''}（${rule.severity || '-'}）`.trim()
+  return `${rule.code || ''} ${rule.name || ''}（${reviewLabel(rule.reviewRequired) || '-'}）`.trim()
 }
 function ruleDslSummary(rule) {
   return rule ? explainDsl(rule.dsl) : ''

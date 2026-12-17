@@ -2,7 +2,7 @@ package com.pcmvp.agent.service;
 
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.service.RuleCanonical;
-import com.pcmvp.rule.service.RuleSeverity;
+import com.pcmvp.rule.service.RuleReviewPolicy;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -31,7 +31,7 @@ public final class RuleAdmission {
             String itemText,
             String proposedDsl,
             String proposedName,
-            String proposedSeverity,
+            Boolean proposedReviewRequired,
             String detail,
             /** update 待办携带的人工核查提示（例外关联改写产出），replace 时落到 rule_source.check_hint。 */
             String proposedCheckHint
@@ -53,7 +53,7 @@ public final class RuleAdmission {
                 continue;
             }
             String canon = RuleCanonical.of(rule.getDsl());
-            publishedByKey.putIfAbsent(key(canon, rule.getSeverity()), rule);
+            publishedByKey.putIfAbsent(key(canon, reviewToken(rule)), rule);
             publishedByCanon.computeIfAbsent(canon, k -> new ArrayList<>()).add(rule);
             if (rule.getItemId() != null) {
                 publishedByItem.putIfAbsent(rule.getItemId(), rule);
@@ -68,11 +68,11 @@ public final class RuleAdmission {
         for (Rule draft : incoming) {
             draft.setEnabled(false);
             String canon = RuleCanonical.of(draft.getDsl());
-            String severity = sev(draft);
-            if (resolved.contains(fingerprint(leaseSegment, "reject", canon, severity))) {
+            String token = reviewToken(draft);
+            if (resolved.contains(fingerprint(leaseSegment, "reject", canon, token))) {
                 continue;
             }
-            String key = key(canon, severity);
+            String key = key(canon, token);
             Long draftPolicy = policyOf(draft, policyId, clausePolicy, true);
             Rule same = publishedByKey.get(key);
             if (same != null && label(scopeLabel, policyOf(same, policyId, clausePolicy, false), draftPolicy) != null) {
@@ -123,7 +123,7 @@ public final class RuleAdmission {
             for (int j = i + 1; j < pool.size(); j++) {
                 Rule a = pool.get(i);
                 Rule b = pool.get(j);
-                if (!sev(a).equals(sev(b))) {
+                if (!reviewToken(a).equals(reviewToken(b))) {
                     continue;
                 }
                 String scope = label(scopeLabel, policyOf(a, policyId, clausePolicy, false),
@@ -166,7 +166,7 @@ public final class RuleAdmission {
             return null;
         }
         for (Rule rule : sameCanon) {
-            if (sev(rule).equals(sev(draft))) {
+            if (reviewToken(rule).equals(reviewToken(draft))) {
                 continue;
             }
             if (label(scopeLabel, policyOf(rule, policyId, clausePolicy, false),
@@ -194,38 +194,38 @@ public final class RuleAdmission {
     }
 
     private static Decision update(String leaseSegment, Rule published, Rule draft, String scope) {
-        String severity = sev(draft);
         return new Decision("update", fingerprint(leaseSegment, "update", String.valueOf(published.getId()),
                 RuleCanonical.of(draft.getDsl())),
                 scope, published, null, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
-                draft.getDsl(), draft.getName(), severity,
+                draft.getDsl(), draft.getName(), draft.getReviewRequired(),
                 "「" + published.getName() + "」的判断标准有变化",
-                checkHintOf(draft, severity));
+                checkHintOf(draft, RuleReviewPolicy.requiresReview(draft.getReviewRequired())));
     }
 
     private static Decision conflict(String leaseSegment, Rule left, Rule right, String scope) {
         // fingerprint 含双方条款项 ID：跨政策对同一已发布规则的同类冲突各自成待办，
         // 否则先入库的政策会占用全局指纹，后入库政策的冲突决策被 replacePending
         // 按 fingerprint 跳过，草稿已插入却没有待办（孤儿草稿，D-8-16 即此情形）。
-        return new Decision("conflict", fingerprint(leaseSegment, "conflict", RuleCanonical.of(left.getDsl()), sev(left),
-                sev(right), String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
+        return new Decision("conflict", fingerprint(leaseSegment, "conflict", RuleCanonical.of(left.getDsl()),
+                reviewToken(left), reviewToken(right),
+                String.valueOf(left.getItemId()), String.valueOf(right.getItemId())),
                 scope, left, right, right.getItemId(), right.getClauseRef(), right.getEvidenceQuote(),
                 null, null, null,
-                "条件相同，级别分别为 " + sev(left) + " 和 " + sev(right), null);
+                "条件相同，命中后处置不同（确定违规 / 需人工复核）", null);
     }
 
     private static Decision fresh(String leaseSegment, Rule draft, String scope) {
-        String severity = sev(draft);
         return new Decision("new_rule", fingerprint(leaseSegment, "new", String.valueOf(draft.getItemId()),
                 RuleCanonical.of(draft.getDsl())),
                 scope, null, draft, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
-                draft.getDsl(), draft.getName(), severity,
-                "新规则：" + draft.getName(), checkHintOf(draft, severity));
+                draft.getDsl(), draft.getName(), draft.getReviewRequired(),
+                "新规则：" + draft.getName(),
+                checkHintOf(draft, RuleReviewPolicy.requiresReview(draft.getReviewRequired())));
     }
 
-    /** 黄灯草稿必须携带人工核查提示；草稿侧缺失时给可执行的默认提示，红灯强制清空。 */
-    private static String checkHintOf(Rule draft, String severity) {
-        if (!RuleSeverity.YELLOW.equals(severity)) return null;
+    /** 需人工复核的草稿必须携带人工核查提示；草稿侧缺失时给可执行的默认提示，确定违规强制清空。 */
+    private static String checkHintOf(Rule draft, boolean reviewRequired) {
+        if (!reviewRequired) return null;
         String hint = draft.getCheckHint();
         if (hint != null && !hint.isBlank()) return hint.trim();
         String name = draft.getName() == null || draft.getName().isBlank() ? "该规则" : draft.getName();
@@ -237,7 +237,7 @@ public final class RuleAdmission {
                 RuleCanonical.of(narrower.getDsl()), String.valueOf(wider.getItemId()), String.valueOf(narrower.getItemId())),
                 scope, wider, narrower, narrower.getItemId(), narrower.getClauseRef(), narrower.getEvidenceQuote(),
                 null, null, null,
-                "「" + narrower.getName() + "」的条件完全落在「" + wider.getName() + "」里，级别相同", null);
+                "「" + narrower.getName() + "」的条件完全落在「" + wider.getName() + "」里，命中后处置相同", null);
     }
 
     /** 条线是指纹的第一段：另一条线的同指纹待办互不相干，非租赁传空串。 */
@@ -265,13 +265,13 @@ public final class RuleAdmission {
         return clausePolicy.get(rule.getClauseId());
     }
 
-    private static String key(String canon, String severity) {
-        return canon + "\u0000" + severity;
+    private static String key(String canon, String token) {
+        return canon + "\u0000" + token;
     }
 
-    private static String sev(Rule rule) {
-        String normalized = RuleSeverity.normalize(rule.getSeverity());
-        return normalized == null ? "" : normalized;
+    /** 指纹与去重键沿用存量“红/黄”token，不对外展示。 */
+    private static String reviewToken(Rule rule) {
+        return RuleReviewPolicy.legacyFingerprintToken(rule.getReviewRequired());
     }
 
 }

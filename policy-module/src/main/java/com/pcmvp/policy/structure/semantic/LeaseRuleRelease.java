@@ -83,7 +83,7 @@ public class LeaseRuleRelease {
         version.setRuleId(rule.getId());
         version.setVersionNo(1);
         version.setDsl(rule.getDsl());
-        version.setSeverity(rule.getSeverity());
+        version.setReviewRequired(rule.getReviewRequired());
         version.setEffectiveFrom(now);
         version.setStatus("active");
         version.setCreatedAt(now);

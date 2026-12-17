@@ -306,17 +306,17 @@ public class RuleService {
         if (r.getVersion() == null) r.setVersion(1L);
         resolveSegment(r);
         place(r, r.getLeaseSegment());
-        String severity = RuleSeverity.require(r.getSeverity(), "规则");
-        String hint = RuleSeverity.requireHint(severity, r.getCheckHint(), "黄灯规则");
-        r.setSeverity(severity);
+        boolean reviewRequired = RuleReviewPolicy.require(r.getReviewRequired(), "规则");
+        String hint = RuleReviewPolicy.requireHint(reviewRequired, r.getCheckHint(), "规则");
+        r.setReviewRequired(reviewRequired);
         r.setCheckHint(hint);
         mapper.insert(r);
         if (hint != null) {
             syncSourceHint(r.getId(), hint);
         }
         evalService.invalidate();
-        log.info("rule created id={} code={} severity={} status={} segment={}",
-                r.getId(), r.getCode(), r.getSeverity(), r.getStatus(), r.getLeaseSegment());
+        log.info("rule created id={} code={} reviewRequired={} status={} segment={}",
+                r.getId(), r.getCode(), r.getReviewRequired(), r.getStatus(), r.getLeaseSegment());
         return r;
     }
 
@@ -347,11 +347,11 @@ public class RuleService {
         if (in.getName() != null) r.setName(in.getName());
         if (in.getDsl() != null) r.setDsl(in.getDsl());
         if (in.getClauseRef() != null) r.setClauseRef(in.getClauseRef());
-        String rawSeverity = in.getSeverity() != null ? in.getSeverity() : r.getSeverity();
-        String severity = RuleSeverity.require(rawSeverity, "规则");
+        Boolean raw = in.getReviewRequired() != null ? in.getReviewRequired() : r.getReviewRequired();
+        boolean reviewRequired = RuleReviewPolicy.require(raw, "规则");
         String hint = in.getCheckHint() != null ? in.getCheckHint() : currentSourceHint(r.getId());
-        String normalizedHint = RuleSeverity.requireHint(severity, hint, "黄灯规则");
-        r.setSeverity(severity);
+        String normalizedHint = RuleReviewPolicy.requireHint(reviewRequired, hint, "规则");
+        r.setReviewRequired(reviewRequired);
         r.setCheckHint(normalizedHint);
         r.touch();
         mapper.updateById(r);
@@ -398,10 +398,10 @@ public class RuleService {
                 throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）才能发布");
             }
             requireSegmentMatch(r, r.getSetId() == null ? null : setMapper.selectById(r.getSetId()));
-            String severity = RuleSeverity.require(r.getSeverity(), "规则");
+            boolean reviewRequired = RuleReviewPolicy.require(r.getReviewRequired(), "规则");
             String hint = r.getCheckHint() != null ? r.getCheckHint() : currentSourceHint(r.getId());
-            String normalizedHint = RuleSeverity.requireHint(severity, hint, "黄灯规则");
-            r.setSeverity(severity);
+            String normalizedHint = RuleReviewPolicy.requireHint(reviewRequired, hint, "规则");
+            r.setReviewRequired(reviewRequired);
             r.setCheckHint(normalizedHint);
             syncSourceHint(r.getId(), normalizedHint);
         }

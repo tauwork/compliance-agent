@@ -108,7 +108,7 @@
                 <div v-for="rule in row.linked" :key="rule.id || rule.code" class="review-rule">
                   <b>{{ rule.name }}</b>
                   <el-tag v-if="rule.ruleKind === 'CONTENT'" size="small" type="info" effect="plain" style="margin-left: 6px">内容核查</el-tag>
-                  <span class="hint">{{ rule.code }} · {{ rule.severity }} · {{ { draft: '草稿', published: '已发布', rejected: '已驳回', trial: '试跑' }[rule.status] || rule.status }}</span>
+                  <span class="hint">{{ rule.code }} · {{ rule.reviewRequired ? '需人工复核' : '确定违规' }} · {{ { draft: '草稿', published: '已发布', rejected: '已驳回', trial: '试跑' }[rule.status] || rule.status }}</span>
                   <div v-if="row.relation && rule.itemId !== row.item_id" class="hint">{{ row.relation }}</div>
                   <div>判断标准：{{ explainDsl(rule.dsl) || '这条规则没有可展示的判断条件' }}</div>
                 </div>

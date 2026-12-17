@@ -37,7 +37,7 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.service.RuleService;
-import com.pcmvp.rule.service.RuleSeverity;
+import com.pcmvp.rule.service.RuleReviewPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -77,7 +77,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v8";
+    private static final String RULE_PROMPT_VERSION = "rule-v9";
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -756,7 +756,7 @@ public class DecomposeService {
     }
 
     /** OTHER 桶被拒草稿的暂存：等同批列举档出现后确定性改写为补集（2026-12-14 定案，无人工介入）。 */
-    private record OtherBucketDraft(String ruleName, String severity, String quote,
+    private record OtherBucketDraft(String ruleName, boolean reviewRequired, String quote,
                                     Clause clause, ClauseItem item, String domain, JsonNode dsl,
                                     String checkHint) {
     }
@@ -826,7 +826,7 @@ public class DecomposeService {
                     c.getClauseNo(), c.getContent(), item.getItemNo(), item.getRole(), item.getItemText())) {
                 Rule r = new Rule();
                 r.setName(m.name());
-                r.setSeverity(m.severity());
+                r.setReviewRequired(m.reviewRequired());
                 r.setDsl(m.dslJson());
                 r.setClauseRef(c.getClauseNo());
                 r.setClauseId(c.getId());
@@ -880,19 +880,19 @@ public class DecomposeService {
                 .append("，本批共 ").append(batch.size()).append(" 项。\n");
         sb.append("请仅对可量化判定的项生成规则 DSL 草稿，输出一个 JSON 对象：{\"rules\":[规则],\"needs\":[缺事实说明]}，没有内容时给空数组。\n");
         sb.append("rules 的每项：\n");
-        sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"severity\":\"红|黄\",");
+        sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"reviewRequired\":true|false,");
         sb.append("\"evidenceQuote\":\"逐字摘自该项原文的依据片段\",");
-        sb.append("\"checkHint\":\"黄灯规则命中时给审核员的人工核查提示，仅黄灯规则填写，一句中文\",");
+        sb.append("\"checkHint\":\"reviewRequired=true 的规则命中时给审核员的人工核查提示，仅 reviewRequired=true 填写，一句中文\",");
         sb.append("\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq|neq|gt|gte|lt|lte|in|lt_field\",\"value\":值}]}\n");
-        sb.append("灯色口径：红=条件成立即确定违规，不得填写 checkHint；黄=条件成立表示存在违规嫌疑或例外/无法核验/关键事实缺失、需要审核员人工复核（如材料/报告已提供但无法判断是否合格、存在未核实例外、UNVERIFIABLE 取值），黄灯规则必须填写 checkHint 说明人工核查什么。\n");
+        sb.append("reviewRequired 口径：false=条件成立即确定违规，不得填写 checkHint；true=条件成立表示存在违规嫌疑或例外/无法核验/关键事实缺失、需要审核员人工复核（如材料/报告已提供但无法判断是否合格、存在未核实例外、UNVERIFIABLE 取值），必须填写 checkHint 说明人工核查什么。\n");
         sb.append("同一项若包含用「且」连接的多个独立禁止/条件要求（如免租期与期限是两个条件），必须分别生成规则并共用同一 itemRef，不得合并或丢弃。\n");
         sb.append("条款原文明确只适用于某种业务情形/阶段/主体，字段指南有对应适用范围字段时，规则 DSL 前部必须把该条件作为前置（例如字段指南中的生命周期/签约类型字段）；具体用哪个字段以字段指南说明为准。\n");
         sb.append("字段间比较方向：lt_field 表示「字段值 < value 指向的字段值」，方向必须对应违规命中条件；要求「本次不得超过原值」时写成「原值字段 lt_field 本次字段」。\n");
         sb.append("字段与取值域（value 必须严格取下列枚举值，禁止自造取值）：\n");
         appendFieldGuide(sb, domain);
-        sb.append("【核验状态枚举拆红黄】若字段指南中某枚举字段声明了「无法判断」取值（unknownValue）或说明包含未提供/不合格/无法判断等核验状态，且条款要求某材料/报告合格或经第三方评估/审批确定的：确定不满足的取值生成红灯规则；无法判断的取值生成黄灯规则并填写 checkHint；不得用 declaration_material 的 submitted/stated 替代；字段和取值域一律以字段指南为准。字段指南没有对应状态字段时才写入 needs。\n");
+        sb.append("【核验状态枚举拆确定违规/需人工复核】若字段指南中某枚举字段声明了「无法判断」取值（unknownValue）或说明包含未提供/不合格/无法判断等核验状态，且条款要求某材料/报告合格或经第三方评估/审批确定的：确定不满足的取值生成 reviewRequired=false 规则；无法判断的取值生成 reviewRequired=true 规则并填写 checkHint；不得用 declaration_material 的 submitted/stated 替代；字段和取值域一律以字段指南为准。字段指南没有对应状态字段时才写入 needs。\n");
         sb.append("needs 的每项：{\"itemRef\":\"<itemKey>\",\"neededFact\":\"判定该项所必需、但字段指南里没有的事实，写成一句可用「是/否」回答的话，例如：该文件是否写明了本项要求的内容\",");
-        sb.append("\"severity\":\"红|黄\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
+        sb.append("\"reviewRequired\":true|false,\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
         sb.append("【应提交材料 / 应载明内容类条款的统一表达】\n");
         sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函，");
         sb.append("或要求合同/文件应当载明、写明、明确、包括某些内容时，不要用其他字段表达，也不要自造字段，");
@@ -924,9 +924,9 @@ public class DecomposeService {
         sb.append("项的处理分层：\n");
         sb.append("1. 纯例外/合法情形项（role=PERMISSION 且已绑定 predicate_code）：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
         sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则，");
-        sb.append("必须按具体方式拆成红/黄两条互斥规则（single_source_lawfulness、direct_agreement_lawfulness、nonpublic_lawfulness 各自独立）：");
-        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNLAWFUL → 红灯；");
-        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → 黄灯并填写 checkHint；");
+        sb.append("必须按具体方式拆成 reviewRequired=false / true 两条互斥规则（single_source_lawfulness、direct_agreement_lawfulness、nonpublic_lawfulness 各自独立）：");
+        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNLAWFUL → reviewRequired=false；");
+        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → reviewRequired=true 并填写 checkHint；");
         sb.append("禁止使用 lawfulness neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条；");
         sb.append("遵循就高不就低，允许集合内或更高竞争强度的方式不得写入违规命中条件；");
         sb.append("不得生成缺少例外派生字段的「裸判方式」规则。\n");
@@ -978,9 +978,9 @@ public class DecomposeService {
         for (JsonNode n : arr) {
             String ruleName = n.path("name").asText("规则草稿");
             String quote = n.path("evidenceQuote").asText("");
-            String severity = normalizeDraftSeverity(n.path("severity").asText("黄"));
-            String checkHint = parseCheckHint(n, severity);
-            if (RuleSeverity.isYellow(severity) && checkHint == null) {
+            boolean reviewRequired = parseReviewRequired(n);
+            String checkHint = parseCheckHint(n, reviewRequired);
+            if (reviewRequired && checkHint == null) {
                 checkHint = fallbackCheckHint(ruleName, clause);
             }
             ClauseItem item = resolveItem(batch, clause, n);
@@ -1026,14 +1026,14 @@ public class DecomposeService {
             if (item == null) continue;
             String reject = dslRejectReason(dsl, domain, ruleName, clause);
             if (reject == null) {
-                List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, severity, quote, domain, dsl,
+                List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, reviewRequired, quote, domain, dsl,
                         batch, allItems, refClausesByItem, gaps, checkHint);
                 if (tiered != null) {
                     // 空列表 = 但书存在但分档改写失败，gap 已登记（fail-closed）
                     if (!tiered.isEmpty()) out.addAll(tiered);
                     continue;
                 }
-                List<Rule> authorized = authorizeExceptionRules(p, clause, item, ruleName, severity,
+                List<Rule> authorized = authorizeExceptionRules(p, clause, item, ruleName, reviewRequired,
                         quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps, checkHint);
                 if (authorized != null) {
                     // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
@@ -1047,7 +1047,7 @@ public class DecomposeService {
                 // OTHER 桶先暂存：其他类档 = 同批列举档的补集，可确定性改写（2026-12-14 定案）；
                 // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
                 if (isOtherBucketUse(dsl)) {
-                    otherBuckets.add(new OtherBucketDraft(ruleName, severity,
+                    otherBuckets.add(new OtherBucketDraft(ruleName, reviewRequired,
                             quote, clause, item, domain, dsl, checkHint));
                     continue;
                 }
@@ -1062,14 +1062,14 @@ public class DecomposeService {
                 gaps.put(item.getId(), gap);
                 continue;
             }
-            Rule r = buildDraftRule(p, clause, item, ruleName, severity,
+            Rule r = buildDraftRule(p, clause, item, ruleName, reviewRequired,
                     quote, domain, dsl);
             if (r == null) {
                 gaps.put(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
                 continue;
             }
-            r.setSeverity(severity);
-            r.setCheckHint(RuleSeverity.isYellow(severity) ? checkHint : null);
+            r.setReviewRequired(reviewRequired);
+            r.setCheckHint(reviewRequired ? checkHint : null);
             out.add(r);
         }
         rewriteOtherBuckets(p, out, otherBuckets, gaps);
@@ -1101,11 +1101,11 @@ public class DecomposeService {
                         p.getId(), ob.clause().getClauseNo(), reason);
                 continue;
             }
-            Rule r = buildDraftRule(p, ob.clause(), ob.item(), ob.ruleName(), ob.severity(),
+            Rule r = buildDraftRule(p, ob.clause(), ob.item(), ob.ruleName(), ob.reviewRequired(),
                     ob.quote(), ob.domain(), rewritten);
             if (r == null) continue;
-            r.setSeverity(normalizeDraftSeverity(ob.severity()));
-            r.setCheckHint(RuleSeverity.isYellow(r.getSeverity()) ? ob.checkHint() : null);
+            r.setReviewRequired(normalizeDraftReviewRequired(ob.reviewRequired()));
+            r.setCheckHint(r.getReviewRequired() ? ob.checkHint() : null);
             out.add(r);
             gaps.remove(ob.item().getId());
             log.info("other bucket rewritten to complement policyId={} clause={} item={} notIn={}",
@@ -1176,7 +1176,7 @@ public class DecomposeService {
      *         非空 = 分档后的规则组（主档带 checkHint）
      */
     List<Rule> tieredTermRules(Policy p, Clause clause, ClauseItem item, String ruleName,
-                               String severity, String quote, String domain, JsonNode dsl,
+                               boolean reviewRequired, String quote, String domain, JsonNode dsl,
                                List<ClauseItem> batch, List<ClauseItem> allItems,
                                Map<Long, List<Clause>> refClausesByItem,
                                Map<Long, RuleCoverageService.GapInfo> gaps, String draftHint) {
@@ -1226,9 +1226,9 @@ public class DecomposeService {
                     "租期分档改写被护栏拦截：" + (tierReject != null ? tierReject : capReject), dsl.toString()));
             return List.of();
         }
-        // 主档（未满上限，可能属例外）强制黄灯并带核查提示；上限档（必然超限）强制红灯且不带提示
-        Rule tier = buildDraftRule(p, clause, item, tierName, RuleSeverity.YELLOW, quote, domain, tierDsl);
-        Rule cap = buildDraftRule(p, clause, item, capName, RuleSeverity.RED, quote, domain, capDsl);
+        // 主档（未满上限，可能属例外）强制需人工复核并带核查提示；上限档（必然超限）强制确定违规且不带提示
+        Rule tier = buildDraftRule(p, clause, item, tierName, true, quote, domain, tierDsl);
+        Rule cap = buildDraftRule(p, clause, item, capName, false, quote, domain, capDsl);
         if (tier == null || cap == null) {
             gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError("租期分档规则序列化失败，可重新拆解"));
             return List.of();
@@ -1240,9 +1240,9 @@ public class DecomposeService {
         if (tierHint == null || tierHint.isBlank()) {
             tierHint = fallbackCheckHint(tierName, clause);
         }
-        tier.setSeverity(RuleSeverity.YELLOW);
+        tier.setReviewRequired(true);
         tier.setCheckHint(tierHint);
-        cap.setSeverity(RuleSeverity.RED);
+        cap.setReviewRequired(false);
         cap.setCheckHint(null);
         return List.of(tier, cap);
     }
@@ -1405,7 +1405,7 @@ public class DecomposeService {
      *         非空 = 改写后的规则（唯一）
      */
     List<Rule> authorizeExceptionRules(Policy p, Clause clause, ClauseItem item, String ruleName,
-                                       String severity, String quote, String domain, JsonNode dsl,
+                                       boolean reviewRequired, String quote, String domain, JsonNode dsl,
                                        List<ClauseItem> allItems, List<Clause> allClauses,
                                        Map<Long, List<Clause>> refClausesByItem,
                                        Map<Long, RuleCoverageService.GapInfo> gaps, String draftHint) {
@@ -1437,15 +1437,15 @@ public class DecomposeService {
                     "公开招租例外关联改写被护栏拦截：" + reject, dsl.toString()));
             return List.of();
         }
-        // 例外关联改写结果强制黄灯（命中后需人工核查授权例外）
-        Rule rule = buildDraftRule(p, clause, item, newName, RuleSeverity.YELLOW, quote, domain,
+        // 例外关联改写结果强制需人工复核（命中后需人工核查授权例外）
+        Rule rule = buildDraftRule(p, clause, item, newName, true, quote, domain,
                 stripped != null ? stripped : dsl);
         if (rule == null) {
             gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError(
                     "公开招租例外关联规则序列化失败，可重新拆解"));
             return List.of();
         }
-        rule.setSeverity(RuleSeverity.YELLOW);
+        rule.setReviewRequired(true);
         String hint = buildAuthorizeCheckHint(sources, allItems);
         if ((hint == null || hint.isBlank()) && draftHint != null && !draftHint.isBlank()) {
             hint = draftHint;
@@ -1465,17 +1465,37 @@ public class DecomposeService {
         return hint.length() <= 200 ? hint : hint.substring(0, 200);
     }
 
-    /** 按级别归一化草稿 checkHint：红灯强制清空；黄灯原样解析（缺失由调用方补默认提示或落 gap）。 */
-    static String parseCheckHint(JsonNode n, String severity) {
-        if (!RuleSeverity.isYellow(severity)) return null;
+    /**
+     * 草稿命中后处置：优先 reviewRequired（布尔或 "true"/"false"）；
+     * 缺失或非法时兼容旧字段 severity（黄/YELLOW → true，红/RED → false）；仍无法判断 → true。
+     */
+    static boolean parseReviewRequired(JsonNode n) {
+        if (n != null && n.has("reviewRequired") && !n.get("reviewRequired").isNull()) {
+            JsonNode value = n.get("reviewRequired");
+            if (value.isBoolean()) return value.booleanValue();
+            if (value.isTextual()) {
+                String text = value.asText("").trim();
+                if ("true".equalsIgnoreCase(text)) return true;
+                if ("false".equalsIgnoreCase(text)) return false;
+            }
+        }
+        if (n != null && n.has("severity") && !n.get("severity").isNull()) {
+            String severity = n.get("severity").asText("").trim();
+            if ("黄".equals(severity) || "YELLOW".equalsIgnoreCase(severity)) return true;
+            if ("红".equals(severity) || "RED".equalsIgnoreCase(severity)) return false;
+        }
+        return true;
+    }
+
+    /** 需人工复核时解析提示；确定违规强制清空。 */
+    static String parseCheckHint(JsonNode n, boolean reviewRequired) {
+        if (!reviewRequired) return null;
         return parseCheckHint(n);
     }
 
-    /** 草稿级别归一化：只允许红/黄；缺省或非法（含历史蓝）一律按黄灯保守处理。 */
-    static String normalizeDraftSeverity(String raw) {
-        if (raw == null || raw.isBlank()) return RuleSeverity.YELLOW;
-        String normalized = RuleSeverity.normalize(raw);
-        return normalized == null ? RuleSeverity.YELLOW : normalized;
+    /** null 保守视为需人工复核；true/false 原样。 */
+    static boolean normalizeDraftReviewRequired(Boolean raw) {
+        return raw == null || raw;
     }
 
     /** 黄灯规则缺少模型 checkHint 时的默认人工复核提示（不依赖政策/条款号）。 */
@@ -1584,10 +1604,10 @@ public class DecomposeService {
 
     /** 由 DSL 构造规则草稿；DSL 序列化失败返回 null。 */
     private Rule buildDraftRule(Policy p, Clause clause, ClauseItem item, String ruleName,
-                                String severity, String quote, String domain, JsonNode dsl) {
+                                boolean reviewRequired, String quote, String domain, JsonNode dsl) {
         Rule r = new Rule();
         r.setName(ruleName);
-        r.setSeverity(normalizeDraftSeverity(severity));
+        r.setReviewRequired(normalizeDraftReviewRequired(reviewRequired));
         try {
             r.setDsl(om.writeValueAsString(dsl));
         } catch (Exception e) {
@@ -2368,7 +2388,7 @@ public class DecomposeService {
             s.setEvidenceQuote(truncate(evidenceQuote, 4000));
             s.setEvidenceMatched(normalizeForMatch(c.getContent()).contains(normalizeForMatch(evidenceQuote)));
         }
-        if (RuleSeverity.isYellow(r.getSeverity())
+        if (RuleReviewPolicy.requiresReview(r.getReviewRequired())
                 && r.getCheckHint() != null && !r.getCheckHint().isBlank()) {
             s.setCheckHint(truncate(r.getCheckHint(), 2000));
         }

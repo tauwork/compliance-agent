@@ -29,7 +29,7 @@
         <div v-if="includedRules(r.code).length" class="dv-included">
           包含规则：
           <span v-for="m in includedRules(r.code)" :key="m.code" class="dv-included-item">
-            {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
+            {{ m.code }} {{ m.name }}（{{ m.reviewRequired ? '需人工复核' : '确定违规' }}）· 已并入
           </span>
         </div>
         <div v-if="hitOpen === r.code && (r.evidence || []).length" class="dv-ev">

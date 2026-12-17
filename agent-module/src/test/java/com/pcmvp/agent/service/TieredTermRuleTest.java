@@ -91,7 +91,7 @@ class TieredTermRuleTest {
     private List<Rule> tier(String dsl, Clause clause, List<ClauseItem> batch,
                             List<ClauseItem> allItems, Map<Long, List<Clause>> refs,
                             Map<Long, RuleCoverageService.GapInfo> gaps) throws Exception {
-        return service.tieredTermRules(new Policy(), clause, mainItem(), "出租期限超过10年", "黄",
+        return service.tieredTermRules(new Policy(), clause, mainItem(), "出租期限超过10年", true,
                 "出租财产期限一般不超过10年", "lease", om.readTree(dsl), batch, allItems, refs, gaps, null);
     }
 
@@ -114,7 +114,7 @@ class TieredTermRuleTest {
         assertEquals("出租期限超过10年（未满20年，例外待核查）", tierRule.getName());
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120},"
                 + "{\"field\":\"lease_term_months\",\"op\":\"lte\",\"value\":240}]", tierRule.getDsl());
-        assertEquals("黄", tierRule.getSeverity());
+        assertEquals(true, tierRule.getReviewRequired());
         assertTrue(tierRule.getCheckHint().startsWith("请核实本次是否属于下列例外情形。符合任一情形的，不构成违规。依据："));
         assertTrue(tierRule.getCheckHint().contains(RELAX_TEXT));
         assertTrue(tierRule.getCheckHint().contains("「第六条」"));
@@ -125,7 +125,7 @@ class TieredTermRuleTest {
         Rule capRule = out.get(1);
         assertEquals("出租期限超过20年", capRule.getName());
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]", capRule.getDsl());
-        assertEquals("红", capRule.getSeverity());
+        assertEquals(false, capRule.getReviewRequired());
         assertNull(capRule.getCheckHint());
         assertTrue(gaps.isEmpty());
     }

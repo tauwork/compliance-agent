@@ -14,8 +14,8 @@ class RuleAdmissionTest {
 
     @Test
     void samePublishedStandardDoesNotCreateAnotherDraft() {
-        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
-        Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"value\":\"SEIZED\",\"op\":\"eq\",\"field\":\"property_status\"}]");
+        Rule published = rule(1L, 10L, "published", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule incoming = rule(null, 10L, "draft", true, false, "[{\"value\":\"SEIZED\",\"op\":\"eq\",\"field\":\"property_status\"}]");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
         assertTrue(result.toInsert().isEmpty());
@@ -24,9 +24,9 @@ class RuleAdmissionTest {
 
     @Test
     void anotherClauseBecomesMergeCandidateDraft() {
-        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule published = rule(1L, 10L, "published", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         published.setItemId(100L);
-        Rule incoming = rule(null, 11L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule incoming = rule(null, 11L, "draft", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         incoming.setItemId(200L);
         incoming.setClauseRef("第七条");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
@@ -37,9 +37,9 @@ class RuleAdmissionTest {
 
     @Test
     void existingSourceIsSkippedSilently() {
-        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule published = rule(1L, 10L, "published", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         published.setItemId(100L);
-        Rule incoming = rule(null, 11L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule incoming = rule(null, 11L, "draft", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         incoming.setItemId(200L);
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Set.of(RuleAdmission.sourceKey(1L, 16L, 11L)),
@@ -50,9 +50,9 @@ class RuleAdmissionTest {
 
     @Test
     void changedStandardIsAnUpdateNotASecondRule() {
-        Rule published = rule(1L, 10L, "published", true, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":60}]");
+        Rule published = rule(1L, 10L, "published", true, true, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":60}]");
         published.setItemId(100L);
-        Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        Rule incoming = rule(null, 10L, "draft", true, false, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         incoming.setItemId(100L);
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(published),
                 Set.of(), Set.of(), Map.of(10L, 16L), (a, b) -> "本文档");
@@ -62,7 +62,7 @@ class RuleAdmissionTest {
 
     @Test
     void rememberedRejectionDropsTheDraft() {
-        Rule incoming = rule(null, 10L, "draft", true, "红", "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
+        Rule incoming = rule(null, 10L, "draft", true, false, "[{\"field\":\"property_status\",\"op\":\"eq\",\"value\":\"SEIZED\"}]");
         String rejected = com.pcmvp.rule.service.RuleCanonical.fingerprint("reject", "",
                 com.pcmvp.rule.service.RuleCanonical.of(incoming.getDsl()), "红");
         RuleAdmission.Result result = RuleAdmission.classify(16, null, List.of(incoming), List.of(),
@@ -76,11 +76,11 @@ class RuleAdmissionTest {
         // 回归（D-8-16 孤儿草稿）：两个政策对同一已发布规则产生同 canon 同级别组合的冲突时，
         // fingerprint 必须按条款项区分，否则先入库政策占用全局指纹、后入库政策的
         // 冲突待办被 replacePending 跳过，草稿已插入却无待办。
-        Rule published = rule(1L, 10L, "published", true, "红", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        Rule published = rule(1L, 10L, "published", true, false, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         published.setItemId(53L);
-        Rule first = rule(null, 20L, "draft", false, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        Rule first = rule(null, 20L, "draft", false, true, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         first.setItemId(488L);
-        Rule second = rule(null, 30L, "draft", false, "黄", "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        Rule second = rule(null, 30L, "draft", false, true, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
         second.setItemId(571L);
 
         RuleAdmission.Result firstResult = RuleAdmission.classify(7, null, List.of(first), List.of(published),
@@ -98,13 +98,13 @@ class RuleAdmissionTest {
         assertEquals(1, secondResult.toInsert().size());
     }
 
-    private static Rule rule(Long id, Long clauseId, String status, boolean enabled, String severity, String dsl) {
+    private static Rule rule(Long id, Long clauseId, String status, boolean enabled, boolean reviewRequired, String dsl) {
         Rule rule = new Rule();
         rule.setId(id);
         rule.setClauseId(clauseId);
         rule.setStatus(status);
         rule.setEnabled(enabled);
-        rule.setSeverity(severity);
+        rule.setReviewRequired(reviewRequired);
         rule.setDsl(dsl);
         rule.setName("规则");
         return rule;

@@ -40,23 +40,17 @@ public final class RuleMergeKey {
         return familyKey(scenario, clauseTitle, dsl, null);
     }
 
-    /** 带级别的语义键：红/黄是不同义务口径，不能并入同一家族（黄灯核查提示不可被红灯吸收）。 */
-    public static String familyKey(String scenario, String clauseTitle, String dsl, String severity) {
+    /** 带命中后处置的语义键：确定违规与需人工复核不能并入同一家族（核查提示不可被确定违规吸收）。 */
+    public static String familyKey(String scenario, String clauseTitle, String dsl, Boolean reviewRequired) {
         String base = nz(scenario) + "|" + stage(clauseTitle) + "|" + scopeDiscriminator(dsl);
-        String sev = RuleSeverity.normalize(severity);
-        return sev == null ? base : base + "|" + severityTag(sev);
+        String tag = reviewDiscriminator(reviewRequired);
+        return tag.isEmpty() ? base : base + "|" + tag;
     }
 
-    private static String severityTag(String severity) {
-        if (RuleSeverity.RED.equals(severity)) return "SEV=RED";
-        if (RuleSeverity.YELLOW.equals(severity)) return "SEV=YELLOW";
-        return "SEV=UNKNOWN";
-    }
-
-    /** 级别判别：合并键/分支键的身份组成部分。 */
-    public static String severityDiscriminator(String severity) {
-        String sev = RuleSeverity.normalize(severity);
-        return sev == null ? "" : severityTag(sev);
+    /** 命中后处置判别：合并键/分支键的身份组成部分。null 不追加。 */
+    public static String reviewDiscriminator(Boolean reviewRequired) {
+        if (reviewRequired == null) return "";
+        return reviewRequired ? "REVIEW=1" : "REVIEW=0";
     }
 
     /**
@@ -152,11 +146,11 @@ public final class RuleMergeKey {
         return branchKey(mergeKey, dsl, null);
     }
 
-    /** 带级别的分支键：同条件不同级别是不同分支，红灯不得吸收黄灯提示。 */
-    public static String branchKey(String mergeKey, String dsl, String severity) {
+    /** 带命中后处置的分支键：同条件不同处置是不同分支，确定违规不得吸收需人工复核的提示。 */
+    public static String branchKey(String mergeKey, String dsl, Boolean reviewRequired) {
         String base = nz(mergeKey) + "#" + conditionKey(dsl);
-        String sev = severityDiscriminator(severity);
-        return sev.isEmpty() ? base : base + "#" + sev;
+        String tag = reviewDiscriminator(reviewRequired);
+        return tag.isEmpty() ? base : base + "#" + tag;
     }
 
     /** 去重后保留顺序，便于稳定输出。 */

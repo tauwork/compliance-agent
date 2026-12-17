@@ -193,12 +193,9 @@ public class FieldGuideRegistry {
         if (ex == null) {
             return;
         }
-        if (isBlank(ex.getItemRef()) || isBlank(ex.getName()) || isBlank(ex.getSeverity())
+        if (isBlank(ex.getItemRef()) || isBlank(ex.getName()) || ex.getReviewRequired() == null
                 || isBlank(ex.getEvidenceQuote())) {
-            throw new IllegalStateException("场景 " + domain + " 的 exampleRule 缺少 itemRef/name/severity/evidenceQuote");
-        }
-        if (com.pcmvp.rule.service.RuleSeverity.normalize(ex.getSeverity()) == null) {
-            throw new IllegalStateException("场景 " + domain + " 的 exampleRule severity 只能是红/黄：" + ex.getSeverity());
+            throw new IllegalStateException("场景 " + domain + " 的 exampleRule 缺少 itemRef/name/reviewRequired/evidenceQuote");
         }
         if (ex.getDsl() == null) {
             return;

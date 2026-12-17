@@ -83,8 +83,8 @@ public class AuditEngine {
 
     static String verdict(boolean noRules, List<RuleHit> hits, List<String> gaps) {
         if (noRules) return "UNCONFIGURED";
-        boolean red = hits.stream().anyMatch(h -> com.pcmvp.rule.service.RuleSeverity.isRed(h.getSeverity()));
-        boolean yellow = hits.stream().anyMatch(h -> com.pcmvp.rule.service.RuleSeverity.isYellow(h.getSeverity()));
+        boolean red = hits.stream().anyMatch(h -> com.pcmvp.rule.service.HitSeverity.isRed(h.getSeverity()));
+        boolean yellow = hits.stream().anyMatch(h -> com.pcmvp.rule.service.HitSeverity.isYellow(h.getSeverity()));
         if (red) return "RED";
         if (yellow) return "YELLOW";
         // 存在 UNDETERMINED 的适用规则（gaps）→ 黄灯，等待审核员人工核查

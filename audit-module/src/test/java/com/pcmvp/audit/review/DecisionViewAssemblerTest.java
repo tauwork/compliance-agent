@@ -24,13 +24,13 @@ class DecisionViewAssemblerTest {
     private final DecisionViewAssembler assembler =
             new DecisionViewAssembler(null, null, eval, new RuleHitEvidence(eval));
 
-    private static Rule rule(long id, String code, String name, String severity,
+    private static Rule rule(long id, String code, String name, boolean reviewRequired,
                              String clauseRef, String dsl) {
         Rule r = new Rule();
         r.setId(id);
         r.setCode(code);
         r.setName(name);
-        r.setSeverity(severity);
+        r.setReviewRequired(reviewRequired);
         r.setClauseRef(clauseRef);
         r.setDsl(dsl == null ? "[]" : dsl);
         return r;
@@ -76,8 +76,8 @@ class DecisionViewAssemblerTest {
     void hitRuleNeedsNoDecisionPointAndShowsPolicy() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("platform_type", "NONE");
-        Rule d31 = rule(2, "D-3-1", "集体门槛", "黄", "细则第二条", null);
-        Rule d41 = rule(3, "D-4-1", "禁止标的", "红", "办法第五条", null);
+        Rule d31 = rule(2, "D-3-1", "集体门槛", true, "细则第二条", null);
+        Rule d41 = rule(3, "D-4-1", "禁止标的", false, "办法第五条", null);
         List<RuleHit> hits = List.of(new RuleHit("D-3-1", "集体门槛", "黄", 0));
         Map<String, Object> view = build(fact, List.of(d41, d31), hits);
         assertFalse(view.containsKey("subject"));
@@ -104,7 +104,7 @@ class DecisionViewAssemblerTest {
     void missingFieldProducesAdvisoryWithDefaultHint() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("bid_base_type", "APPRAISAL");
-        Rule d213 = rule(1, "D-2-13", "评估作价", "黄", "办法第十三条",
+        Rule d213 = rule(1, "D-2-13", "评估作价", true, "办法第十三条",
                 "[{\"field\":\"appraisal_filing_no\",\"op\":\"eq\",\"value\":\"有\"}]");
         Map<String, Object> view = build(fact, List.of(d213), List.of());
         assertTrue(hitRules(view).isEmpty());
@@ -123,7 +123,7 @@ class DecisionViewAssemblerTest {
     void advisoryPrefersRuleOwnCheckHint() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("is_renewal", true);
-        Rule r = rule(1, "D-2-40", "续租评估报告无法核实", "黄", "第二十二条",
+        Rule r = rule(1, "D-2-40", "续租评估报告无法核实", true, "第二十二条",
                 "[{\"field\":\"is_renewal\",\"op\":\"eq\",\"value\":true},"
                         + "{\"field\":\"third_party_assessment_status\",\"op\":\"eq\",\"value\":\"UNVERIFIABLE\"}]");
         AuditVerdict v = new AuditVerdict("YELLOW", "[]", List.of(), "{}", List.of(), List.of(),
@@ -140,10 +140,10 @@ class DecisionViewAssemblerTest {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_method", "NON_PUBLIC");
         fact.put("lease_area_sqm", 4500);
-        Rule hitRule = rule(1, "D-2-1", "大面积非公开", "黄", "细则第五条",
+        Rule hitRule = rule(1, "D-2-1", "大面积非公开", true, "细则第五条",
                 "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000},"
                         + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]");
-        Rule notHitRule = rule(2, "D-2-3", "底价未公开", "黄", "细则第五条",
+        Rule notHitRule = rule(2, "D-2-3", "底价未公开", true, "细则第五条",
                 "[{\"field\":\"monthly_rent\",\"op\":\"gte\",\"value\":50}]");
         List<RuleHit> hits = List.of(new RuleHit("D-2-1", "大面积非公开", "黄", 0));
         AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
@@ -180,7 +180,7 @@ class DecisionViewAssemblerTest {
     @Test
     void applicableSystemsCarryInstitutionEvidence() {
         Map<String, Object> fact = new HashMap<>();
-        Rule d46 = rule(1, "D-4-6", "门槛上平台", "黄", "办法第十一条", null);
+        Rule d46 = rule(1, "D-4-6", "门槛上平台", true, "办法第十一条", null);
         List<Map<String, Object>> institutionHits =
                 List.of(hit(2L, "云溪股份有限公司物业租赁管理制度", "海城市云溪股份有限公司", "LESSOR"));
         Map<String, Object> view = build(fact, List.of(d46), List.of(), institutionHits);
@@ -202,7 +202,7 @@ class DecisionViewAssemblerTest {
     @Test
     void factWithoutPartiesShowsNoEvidence() {
         Map<String, Object> fact = new HashMap<>();
-        Rule d46 = rule(1, "D-4-6", "门槛上平台", "黄", "办法第十一条", null);
+        Rule d46 = rule(1, "D-4-6", "门槛上平台", true, "办法第十一条", null);
         Map<String, Object> view = build(fact, List.of(d46), List.of());
         assertTrue(((List<?>) view.get("applicableSystems")).isEmpty());
         @SuppressWarnings("unchecked")
@@ -214,7 +214,7 @@ class DecisionViewAssemblerTest {
     void regressionHitsListUntouched() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("platform_type", "NONE");
-        Rule d31 = rule(1, "D-3-1", "集体门槛", "黄", "细则第二条", null);
+        Rule d31 = rule(1, "D-3-1", "集体门槛", true, "细则第二条", null);
         List<RuleHit> hits = List.of(new RuleHit("D-3-1", "集体门槛", "黄", 0));
         build(fact, List.of(d31), hits);
         assertEquals(1, hits.size());
@@ -227,9 +227,9 @@ class DecisionViewAssemblerTest {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_term_months", 300);
         fact.put("lease_area_sqm", 10);
-        Rule red = rule(1, "D-R", "超上限", "红", "第九条",
+        Rule red = rule(1, "D-R", "超上限", false, "第九条",
                 "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]");
-        Rule green = rule(2, "D-G", "面积不足", "红", "第五条",
+        Rule green = rule(2, "D-G", "面积不足", false, "第五条",
                 "[{\"field\":\"lease_area_sqm\",\"op\":\"gt\",\"value\":1000}]");
         List<RuleHit> hits = List.of(new RuleHit("D-R", "超上限", "红", 0));
         AuditVerdict v = new AuditVerdict("RED", "[]", hits, "{}", List.of(), List.of(),
@@ -243,5 +243,7 @@ class DecisionViewAssemblerTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> unhit = (List<Map<String, Object>>) view.get("unhitRules");
         assertEquals(List.of("D-G"), unhit.stream().map(r -> r.get("code")).toList());
+        assertEquals(false, unhit.get(0).get("reviewRequired"));
+        assertFalse(unhit.get(0).containsKey("severity"));
     }
 }

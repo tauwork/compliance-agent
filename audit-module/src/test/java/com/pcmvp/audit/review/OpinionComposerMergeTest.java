@@ -46,7 +46,7 @@ class OpinionComposerMergeTest {
         rule.setId((long) code.hashCode());
         rule.setCode(code);
         rule.setName(name);
-        rule.setSeverity("黄");
+        rule.setReviewRequired(true);
         rule.setTier(tier);
         rule.setMergeKey("lease|PATH_GATE|THRESHOLD|LEASING|");
         rule.setClauseRef(clauseRef);

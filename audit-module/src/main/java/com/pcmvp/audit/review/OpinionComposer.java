@@ -154,8 +154,9 @@ public class OpinionComposer {
                 Rule representative = representative(group, index);
                 RuleHit first = group.get(0);
                 ObjectNode node = arr.addObject();
-                String severity = normalSeverity(representative == null ? first.getSeverity()
-                        : representative.getSeverity());
+                String severity = representative == null
+                        ? normalSeverity(first.getSeverity())
+                        : com.pcmvp.rule.service.HitSeverity.fromReviewRequired(representative.getReviewRequired());
                 node.put("code", representative == null ? first.getCode() : representative.getCode());
                 node.put("name", representative == null ? first.getName() : representative.getName());
                 node.put("severity", severity);
@@ -168,7 +169,7 @@ public class OpinionComposer {
                 }
                 node.put("mergedCount", group.size());
                 fillReason(node, representative, fact, scope);
-                if (com.pcmvp.rule.service.RuleSeverity.YELLOW.equals(severity)) {
+                if (com.pcmvp.rule.service.HitSeverity.YELLOW.equals(severity)) {
                     String hint = groupCheckHint(group, index);
                     if (hint == null || hint.isBlank()) {
                         String name = node.path("name").asText("该规则");
@@ -186,7 +187,7 @@ public class OpinionComposer {
                     ObjectNode source = sourceNodes.addObject();
                     source.put("code", rule.getCode());
                     source.put("name", rule.getName());
-                    source.put("severity", normalSeverity(rule.getSeverity()));
+                    source.put("severity", com.pcmvp.rule.service.HitSeverity.fromReviewRequired(rule.getReviewRequired()));
                     if (rule.getTier() != null) source.put("tier", rule.getTier());
                     if (rule.getCheckHint() != null && !rule.getCheckHint().isBlank()) {
                         source.put("checkHint", rule.getCheckHint());
@@ -226,8 +227,8 @@ public class OpinionComposer {
     }
 
     private static String normalSeverity(String severity) {
-        String normalized = com.pcmvp.rule.service.RuleSeverity.normalize(severity);
-        return normalized == null ? com.pcmvp.rule.service.RuleSeverity.YELLOW : normalized;
+        String normalized = com.pcmvp.rule.service.HitSeverity.normalize(severity);
+        return normalized == null ? com.pcmvp.rule.service.HitSeverity.YELLOW : normalized;
     }
 
     /** 同一 mergeKey 分组内黄灯分支的 checkHint 不得因代表选择而丢失。 */
@@ -257,9 +258,9 @@ public class OpinionComposer {
         boolean candidateCompany = "COMPANY".equalsIgnoreCase(candidate.getTier());
         boolean currentCompany = "COMPANY".equalsIgnoreCase(current.getTier());
         if (candidateCompany != currentCompany) return candidateCompany;
-        int cs = com.pcmvp.rule.service.RuleStrictness.severity(candidate.getSeverity());
-        int bs = com.pcmvp.rule.service.RuleStrictness.severity(current.getSeverity());
-        if (cs != bs) return cs > bs;
+        boolean candidateCertain = !com.pcmvp.rule.service.RuleReviewPolicy.requiresReview(candidate.getReviewRequired());
+        boolean currentCertain = !com.pcmvp.rule.service.RuleReviewPolicy.requiresReview(current.getReviewRequired());
+        if (candidateCertain != currentCertain) return candidateCertain;
         return candidate.getId() != null && current.getId() != null && candidate.getId() < current.getId();
     }
 

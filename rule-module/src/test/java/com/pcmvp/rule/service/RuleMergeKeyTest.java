@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RuleMergeKeyTest {
 
@@ -44,6 +45,19 @@ class RuleMergeKeyTest {
         String b = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"招租方案\",\"content\":\"集体资产概况\"}]";
         assertEquals(RuleMergeKey.conditionDimension(a), RuleMergeKey.conditionDimension(b));
         assertNotEquals(RuleMergeKey.conditionKey(a), RuleMergeKey.conditionKey(b));
+    }
+
+    @Test
+    void reviewRequiredSplitsFamilyAndBranch() {
+        String dsl = "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]";
+        String certain = RuleMergeKey.familyKey("lease", "物业出租", dsl, false);
+        String review = RuleMergeKey.familyKey("lease", "物业出租", dsl, true);
+        assertNotEquals(certain, review);
+        assertTrue(certain.endsWith("REVIEW=0"));
+        assertTrue(review.endsWith("REVIEW=1"));
+        assertNotEquals(RuleMergeKey.branchKey("k", dsl, false), RuleMergeKey.branchKey("k", dsl, true));
+        assertTrue(RuleMergeKey.branchKey("k", dsl, false).endsWith("REVIEW=0"));
+        assertTrue(RuleMergeKey.branchKey("k", dsl, true).endsWith("REVIEW=1"));
     }
 
     @Test
