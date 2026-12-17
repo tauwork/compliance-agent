@@ -114,27 +114,6 @@
       </section>
 
       <section class="block">
-        <h3>政策适用</h3>
-        <div class="fields">
-          <el-form-item label="申报主体类型">
-            <el-select v-model="form.subjectType" clearable placeholder="用于判定政策是否适用" style="width: 100%">
-              <el-option label="行政事业单位" value="GOVERNMENT_UNIT" />
-              <el-option label="集体企业" value="COLLECTIVE_ENTERPRISE" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="所在地域">
-            <el-input v-model="form.jurisdiction" placeholder="如 南山区" />
-          </el-form-item>
-          <el-form-item label="物业范围">
-            <el-select v-model="form.propertyScope" clearable placeholder="用于判定政策是否适用" style="width: 100%">
-              <el-option label="政府物业" value="GOVERNMENT_PROPERTY" />
-              <el-option label="集体物业" value="COLLECTIVE_PROPERTY" />
-            </el-select>
-          </el-form-item>
-        </div>
-      </section>
-
-      <section class="block">
         <h3 class="with-action">甲方信息 <el-button link type="primary" @click="addParty('partiesA')">＋ 添加甲方</el-button></h3>
       <el-table :data="form.partiesA" size="small" empty-text="暂无数据">
         <el-table-column label="甲方类型" min-width="110">
