@@ -51,13 +51,13 @@ public class ParserProfile {
         p.family = "lease";
         p.version = "1";
         p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\\s*", "num", "literal"));
+                "^\\s*([（(](?<num>[一二三四五六七八九十]{1,3})[)）])\\s*", "num", "literal"));
         p.itemRules.add(new MarkerRule(DocumentNode.ITEM,
-                "^\\s*(（(?<num>\\d{1,2})）)\\s*", "num", "literal"));
+                "^\\s*([（(](?<num>\\d{1,2})[)）])\\s*", "num", "literal"));
         p.subItemRules.add(new MarkerRule(DocumentNode.SUBITEM,
                 "^\\s*((?<num>\\d{1,2})[.、](?!\\d))\\s*", "num", "arabic"));
-        p.itemReferenceRegexes.add("(（(?<num>[一二三四五六七八九十]{1,3})）)");
-        p.itemReferenceRegexes.add("(（(?<num>\\d{1,2})）)");
+        p.itemReferenceRegexes.add("([（(](?<num>[一二三四五六七八九十]{1,3})[)）])");
+        p.itemReferenceRegexes.add("([（(](?<num>\\d{1,2})[)）])");
         p.articleReferenceRegexes.add("第([一二三四五六七八九十百零]{1,8})条");
         p.provisoRegexes.add("(但是?|除[^。；;]{0,40}外)");
         return p;

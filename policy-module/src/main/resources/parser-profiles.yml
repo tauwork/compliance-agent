@@ -19,11 +19,11 @@ profiles:
     version: "2"
     itemRules:
       - type: ITEM
-        regex: '^\s*(（(?<num>[一二三四五六七八九十]{1,3})）)\s*'
+        regex: '^\s*([（(](?<num>[一二三四五六七八九十]{1,3})[)）])\s*'
         numGroup: num
         markerStyle: literal
       - type: ITEM
-        regex: '^\s*(（(?<num>\d{1,2})）)\s*'
+        regex: '^\s*([（(](?<num>\d{1,2})[)）])\s*'
         numGroup: num
         markerStyle: literal
     subItemRules:
@@ -32,8 +32,8 @@ profiles:
         numGroup: num
         markerStyle: arabic
     itemReferenceRegexes:
-      - '(（(?<num>[一二三四五六七八九十]{1,3})）)'
-      - '(（(?<num>\d{1,2})）)'
+      - '([（(](?<num>[一二三四五六七八九十]{1,3})[)）])'
+      - '([（(](?<num>\d{1,2})[)）])'
     articleReferenceRegexes:
       - '第([一二三四五六七八九十百零]{1,8})条'
     provisoRegexes:

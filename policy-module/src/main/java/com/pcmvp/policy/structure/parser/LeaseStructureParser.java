@@ -83,6 +83,8 @@ public class LeaseStructureParser {
         int rootSeq = 0;
         int globalSeq = 0;
         Map<String, Integer> subSeq = new LinkedHashMap<>();
+        // 当前打开的编号祖先链（根项 → 子项 → 子子项），用于按编号体例挂接多层列举。
+        List<NodeDraft> stack = new ArrayList<>();
 
         int offset = 0;
         while (offset <= content.length()) {
@@ -93,6 +95,7 @@ public class LeaseStructureParser {
 
             if (line.isBlank()) {
                 current = finish(content, current, drafts);
+                stack.clear();
                 if (nl < 0) break;
                 offset = lineEndExclusive;
                 continue;
@@ -103,11 +106,22 @@ public class LeaseStructureParser {
                 String marker = marker(item, profile);
                 int bodyStart = offset + item.matcher().end();
                 current = finish(content, current, drafts);
-                rootSeq++;
+                NodeDraft parent = isNumericParenMarker(marker) ? numericParenParent(stack) : null;
                 globalSeq++;
-                current = newNode(clause, clauseKey, DocumentNode.ITEM, bodyStart,
-                        lineEndExclusive, marker, seq(item), globalSeq,
-                        "i" + rootSeq, null, null);
+                if (parent != null) {
+                    trimStackTo(stack, parent);
+                    int n = subSeq.merge(parent.nodeKey, 1, Integer::sum);
+                    current = newNode(clause, clauseKey, DocumentNode.SUBITEM, bodyStart,
+                            lineEndExclusive, marker, seq(item), globalSeq,
+                            parent.path + "-" + n, parent.nodeKey, parent.path, parent.level + 1);
+                } else {
+                    stack.clear();
+                    rootSeq++;
+                    current = newNode(clause, clauseKey, DocumentNode.ITEM, bodyStart,
+                            lineEndExclusive, marker, seq(item), globalSeq,
+                            "i" + rootSeq, null, null, 1);
+                }
+                stack.add(current);
                 if (nl < 0) break;
                 offset = lineEndExclusive;
                 continue;
@@ -117,48 +131,43 @@ public class LeaseStructureParser {
             if (sub != null) {
                 String marker = marker(sub, profile);
                 int bodyStart = offset + sub.matcher().end();
-                String parentKey = null;
-                String parentPath = null;
-                if (current != null) {
-                    if (DocumentNode.ITEM.equals(current.nodeType)) {
-                        parentKey = current.nodeKey;
-                        parentPath = current.path;
-                    } else if (DocumentNode.SUBITEM.equals(current.nodeType) && current.parentKey != null) {
-                        parentKey = current.parentKey;
-                        parentPath = current.parentPath;
-                    }
-                }
                 current = finish(content, current, drafts);
+                NodeDraft parent = findRootItem(stack);
                 globalSeq++;
-                if (parentKey != null) {
-                    int n = subSeq.merge(parentKey, 1, Integer::sum);
+                if (parent != null) {
+                    trimStackTo(stack, parent);
+                    int n = subSeq.merge(parent.nodeKey, 1, Integer::sum);
                     current = newNode(clause, clauseKey, DocumentNode.SUBITEM, bodyStart,
                             lineEndExclusive, marker, seq(sub), globalSeq,
-                            parentPath + "-" + n, parentKey, parentPath);
+                            parent.path + "-" + n, parent.nodeKey, parent.path, parent.level + 1);
                 } else {
+                    stack.clear();
                     rootSeq++;
                     current = newNode(clause, clauseKey, DocumentNode.ITEM, bodyStart,
                             lineEndExclusive, marker, seq(sub), globalSeq,
-                            "i" + rootSeq, null, null);
+                            "i" + rootSeq, null, null, 1);
                 }
+                stack.add(current);
                 if (nl < 0) break;
                 offset = lineEndExclusive;
                 continue;
             }
 
             if (current == null) {
+                stack.clear();
                 rootSeq++;
                 globalSeq++;
                 current = newNode(clause, clauseKey, DocumentNode.PARAGRAPH, offset,
-                        lineEndExclusive, "", null, globalSeq, "p" + rootSeq, null, null);
+                        lineEndExclusive, "", null, globalSeq, "p" + rootSeq, null, null, 1);
             } else {
                 String prev = content.substring(current.start, current.end).stripTrailing();
                 if (!prev.isEmpty() && profile.sentenceEndChars().contains(prev.charAt(prev.length() - 1))) {
                     current = finish(content, current, drafts);
+                    stack.clear();
                     rootSeq++;
                     globalSeq++;
                     current = newNode(clause, clauseKey, DocumentNode.PARAGRAPH, offset,
-                            lineEndExclusive, "", null, globalSeq, "p" + rootSeq, null, null);
+                            lineEndExclusive, "", null, globalSeq, "p" + rootSeq, null, null, 1);
                 } else {
                     current.end = lineEndExclusive;
                 }
@@ -327,7 +336,7 @@ public class LeaseStructureParser {
 
     private static NodeDraft newNode(ClauseText clause, String clauseKey, String nodeType,
                                      int start, int end, String marker, Integer markerSeq, int seq,
-                                     String path, String parentKey, String parentPath) {
+                                     String path, String parentKey, String parentPath, int level) {
         NodeDraft d = new NodeDraft();
         d.policyId = clause.policyId();
         d.clauseId = clause.clauseId();
@@ -336,7 +345,7 @@ public class LeaseStructureParser {
         d.nodeKey = clauseKey + "/" + path;
         d.parentKey = parentKey;
         d.nodeType = nodeType;
-        d.level = parentKey == null ? 1 : 2;
+        d.level = level;
         d.marker = marker;
         d.markerSeq = markerSeq;
         d.seq = seq;
@@ -345,6 +354,66 @@ public class LeaseStructureParser {
         d.path = path;
         d.parentPath = parentPath;
         return d;
+    }
+
+    /** 数字括号项（（1）/（2）…）在已有 1. 子目上下文时作为第三层，否则仍是顶层项。 */
+    private static boolean isNumericParenMarker(String marker) {
+        if (marker == null) {
+            return false;
+        }
+        String m = marker.replaceAll("\\s+", "");
+        if (m.length() < 3) {
+            return false;
+        }
+        char first = m.charAt(0);
+        char last = m.charAt(m.length() - 1);
+        if (!((first == '（' || first == '(') && (last == '）' || last == ')'))) {
+            return false;
+        }
+        String inner = m.substring(1, m.length() - 1);
+        return !inner.isEmpty() && inner.chars().allMatch(Character::isDigit);
+    }
+
+    /** 数字括号项的父节点：当前打开的 1. 子目，或其下同级的数字括号子目所共享的 1. 子目。 */
+    private static NodeDraft numericParenParent(List<NodeDraft> stack) {
+        if (stack.isEmpty()) {
+            return null;
+        }
+        NodeDraft top = stack.get(stack.size() - 1);
+        if (isNumDotNode(top)) {
+            return top;
+        }
+        if (DocumentNode.SUBITEM.equals(top.nodeType) && isNumericParenMarker(top.marker)
+                && stack.size() >= 2) {
+            NodeDraft parent = stack.get(stack.size() - 2);
+            return isNumDotNode(parent) ? parent : null;
+        }
+        return null;
+    }
+
+    /** 1. / 2. 子目挂到当前打开的顶层项下；没有顶层项时自身成为顶层项。 */
+    private static NodeDraft findRootItem(List<NodeDraft> stack) {
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            NodeDraft node = stack.get(i);
+            if (DocumentNode.ITEM.equals(node.nodeType) && node.parentKey == null) {
+                return node;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isNumDotNode(NodeDraft node) {
+        return DocumentNode.SUBITEM.equals(node.nodeType) && node.marker != null
+                && node.marker.matches("\\d+[.、]");
+    }
+
+    private static void trimStackTo(List<NodeDraft> stack, NodeDraft parent) {
+        int keep = stack.indexOf(parent);
+        if (keep >= 0) {
+            while (stack.size() > keep + 1) {
+                stack.remove(stack.size() - 1);
+            }
+        }
     }
 
     private static String normalize(String s) {
