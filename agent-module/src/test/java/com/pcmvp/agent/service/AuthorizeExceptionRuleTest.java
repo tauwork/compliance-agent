@@ -203,6 +203,26 @@ class AuthorizeExceptionRuleTest {
     }
 
     @Test
+    void strippedDuplicatesAreDeduped() throws Exception {
+        // 原草稿按 UNLAWFUL/UNVERIFIED 拆成两条互斥规则，剥离 nonpublic_lawfulness 后条件相同，只保留一条
+        List<Clause> allClauses = new ArrayList<>();
+        allClauses.add(gateClause());
+        allClauses.addAll(authorizeClauses());
+        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
+        String unverifiedDsl = "[{\"field\":\"monthly_rent\",\"op\":\"gt\",\"value\":50},"
+                + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"},"
+                + "{\"field\":\"nonpublic_lawfulness\",\"op\":\"eq\",\"value\":\"UNVERIFIED\"}]";
+
+        List<Rule> out = new ArrayList<>();
+        DecomposeService.addAuthorizedRules(out, rewrite(GATE_DSL, allClauses, itemsWithAuthorize(), gaps));
+        DecomposeService.addAuthorizedRules(out, rewrite(unverifiedDsl, allClauses, itemsWithAuthorize(), gaps));
+
+        assertEquals(1, out.size());
+        assertEquals("月租金底价超50万元未公开招租（例外待核查）", out.get(0).getName());
+        assertTrue(gaps.isEmpty());
+    }
+
+    @Test
     void authorizeMatcherCoversDirectAgreementForm() {
         assertTrue(DecomposeService.isAuthorizeExceptionText(
                 "公司对外出租集体资产有以下情形之一的，可以采用直接协议方式。"));

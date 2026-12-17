@@ -56,6 +56,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -1037,7 +1038,7 @@ public class DecomposeService {
                         quote, domain, dsl, allItems, allClauses, refClausesByItem, gaps, checkHint);
                 if (authorized != null) {
                     // 空列表 = 授权例外关联存在但改写失败，gap 已登记（fail-closed）
-                    if (!authorized.isEmpty()) out.addAll(authorized);
+                    addAuthorizedRules(out, authorized);
                     continue;
                 }
             }
@@ -1455,6 +1456,22 @@ public class DecomposeService {
         }
         rule.setCheckHint(hint);
         return List.of(rule);
+    }
+
+    /**
+     * 授权例外改写后按条款项 + 条件 + 处置去重：原草稿按 UNLAWFUL/UNVERIFIED 拆成两条互斥规则，
+     * 剥离 nonpublic_lawfulness 后会退化成完全相同的规则，只保留先到的一条。
+     */
+    static void addAuthorizedRules(List<Rule> out, List<Rule> authorized) {
+        for (Rule r : authorized) {
+            boolean duplicate = out.stream().anyMatch(e ->
+                    Objects.equals(e.getItemId(), r.getItemId())
+                            && Objects.equals(e.getDedupeKey(), r.getDedupeKey())
+                            && Objects.equals(e.getReviewRequired(), r.getReviewRequired()));
+            if (!duplicate) {
+                out.add(r);
+            }
+        }
     }
 
     /** 模型草稿里的人工核查提示：trim + 长度限制（≤ 200 字），空返回 null。 */
