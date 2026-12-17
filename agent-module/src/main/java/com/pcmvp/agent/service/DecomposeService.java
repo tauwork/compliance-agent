@@ -442,6 +442,7 @@ public class DecomposeService {
                         .and(w -> w.ne(Rule::getStatus, "published").or().isNull(Rule::getStatus)))
                 .stream().map(Rule::getId).toList();
         if (!oldDraftIds.isEmpty()) {
+            deleteRuleReviews(oldDraftIds);
             ruleSourceMapper.delete(new LambdaQueryWrapper<RuleSource>()
                     .in(RuleSource::getRuleId, oldDraftIds));
             ruleMapper.deleteBatchIds(oldDraftIds);
@@ -460,6 +461,28 @@ public class DecomposeService {
                     .in(ControlPoint::getObligationId, obligationIds));
         }
         obligationMapper.delete(new LambdaQueryWrapper<Obligation>().in(Obligation::getClauseId, clauseIds));
+    }
+
+    /** 旧草稿被物理删除前同步清理引用它的待审核事项，避免 rule_review 留下悬空规则引用。 */
+    void deleteRuleReviews(List<Long> ruleIds) {
+        if (ruleIds == null || ruleIds.isEmpty()) {
+            return;
+        }
+        String marks = String.join(",", java.util.Collections.nCopies(ruleIds.size(), "?"));
+        Object[] args = new Object[ruleIds.size() * 3];
+        for (int i = 0; i < ruleIds.size(); i++) {
+            Long id = ruleIds.get(i);
+            args[i] = id;
+            args[ruleIds.size() + i] = id;
+            args[2 * ruleIds.size() + i] = id;
+        }
+        int removed = jdbc.update("DELETE FROM rule_review"
+                + " WHERE published_rule_id IN (" + marks + ")"
+                + " OR draft_rule_id IN (" + marks + ")"
+                + " OR other_rule_id IN (" + marks + ")", args);
+        if (removed > 0) {
+            log.info("rule reviews cleaned before deleting draft rules removed={} rules={}", removed, ruleIds);
+        }
     }
 
     // ---------------- 条款引用与业务域 ----------------

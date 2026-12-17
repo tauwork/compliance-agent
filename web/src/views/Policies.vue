@@ -42,7 +42,6 @@
           <el-tag :type="statusType(p.status)" size="small">{{ statusText(p.status) }}</el-tag>
           <el-button v-if="canMove" size="small" @click.stop="openMove(p)">切换类别</el-button>
           <el-button size="small" @click.stop="openChunks(p.id)">管理分片</el-button>
-          <el-button v-if="isAdmin" size="small" type="danger" plain @click.stop="removePolicy(p)">删除</el-button>
         </div>
       </el-card>
     </div>
@@ -396,8 +395,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { createCategory, createLibrary, createPolicy, changePolicyLibrary, deletePolicy, getPolicies, getPolicyTree,
+import { ElMessage } from 'element-plus'
+import { createCategory, createLibrary, createPolicy, changePolicyLibrary, getPolicies, getPolicyTree,
          ingestPolicy, getIngest, saveIngestText, confirmIngest, abandonIngest, getPendingIngests,
          reparseIngest, startIngestOcr, previewPolicyStructure } from '../api'
 import { session } from '../session'
@@ -504,7 +503,6 @@ let pollTimer = null
 const parseTagText = (s) => ({ ready: '可直接确认', needs_review: '需校对', failed: '解析失败', unsupported: '暂不支持', parsing: '解析中', confirmed: '已入库' }[s] || s || '')
 const parseTagType = (s) => s === 'ready' ? 'success' : s === 'failed' ? 'danger' : (s === 'needs_review' || s === 'unsupported') ? 'warning' : 'info'
 
-const isAdmin = computed(() => session.user?.roleCode === 'admin')
 const currentLabel = computed(() => `${categoryName.value || '分类'} / ${libraryName.value || '子库'}`)
 const visibleTree = computed(() => tree.value
   .map(c => ({
@@ -583,32 +581,6 @@ async function doMove() {
     ElMessage.error(e?.response?.data?.message || '切换类别失败')
   } finally {
     moveBusy.value = false
-  }
-}
-async function removePolicy(p) {
-  const expected = (p.title || '').trim()
-  try {
-    await ElMessageBox.prompt(
-      `删除后原文、条款、分片、问答、向量和原文件都会永久删除，且无法恢复。请输入政策标题「${p.title}」确认。`,
-      '删除政策',
-      {
-        confirmButtonText: '永久删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        inputPlaceholder: p.title,
-        inputValidator: v => (v || '').trim() === expected || '标题不匹配，未执行删除'
-      }
-    )
-  } catch {
-    return
-  }
-  try {
-    await deletePolicy(p.id)
-    await loadTree()
-    await loadPolicies()
-    ElMessage.success(`已删除《${p.title}》`)
-  } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '删除失败')
   }
 }
 async function upload() {

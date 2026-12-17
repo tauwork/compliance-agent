@@ -13,7 +13,7 @@
         <el-tag :type="policy.validity === 'expired' ? 'info' : 'success'">{{ policy.validity === 'expired' ? '过期政策' : '有效政策' }}</el-tag>
         <el-date-picker v-model="expireDate" type="date" value-format="YYYY-MM-DD" placeholder="失效日期，空为长期有效"
                         @change="saveExpire" />
-        <el-button v-if="isAdmin" type="danger" plain @click="removePolicy">删除政策</el-button>
+
       </div>
     </div>
 
@@ -169,10 +169,10 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  createQa, deletePolicy, deleteQa, decompose, downloadPolicySource, generateQas, getChunks,
+  createQa, deleteQa, decompose, downloadPolicySource, generateQas, getChunks,
   getClauseItems, getPolicy, getPolicyRules, getPolicySource, getQas, getRuleCoverage, getRuleReviews, getLegalReferences,
   rebuildChunks, saveChunk, updatePolicy
 } from '../api'
@@ -180,7 +180,6 @@ import { session } from '../session'
 import { explainDsl } from '../ruleDsl'
 
 const route = useRoute()
-const router = useRouter()
 const denied = ref(false)
 const policy = ref(null)
 const expireDate = ref(null)
@@ -424,7 +423,6 @@ const busy = ref(false)
 const decomposing = ref(false)
 const qaDlg = ref(false)
 const qaForm = ref({ question: '', answer: '' })
-const isAdmin = computed(() => session.user?.roleCode === 'admin')
 
 const id = () => route.params.id
 
@@ -534,32 +532,6 @@ async function load() {
 async function saveExpire() {
   policy.value = await updatePolicy(id(), { expireDate: expireDate.value, libraryId: policy.value.libraryId })
   ElMessage.success(policy.value.validity === 'expired' ? '已标为过期政策' : '已标为有效政策')
-}
-async function removePolicy() {
-  const title = policy.value?.title || ''
-  const expected = title.trim()
-  try {
-    await ElMessageBox.prompt(
-      `删除后原文、条款、分片、问答、向量和原文件都会永久删除，且无法恢复。请输入政策标题「${title}」确认。`,
-      '删除政策',
-      {
-        confirmButtonText: '永久删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        inputPlaceholder: title,
-        inputValidator: v => (v || '').trim() === expected || '标题不匹配，未执行删除'
-      }
-    )
-  } catch {
-    return
-  }
-  try {
-    await deletePolicy(id())
-    ElMessage.success(`已删除《${title}》`)
-    router.push('/policies')
-  } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '删除失败')
-  }
 }
 async function rebuild() {
   try {

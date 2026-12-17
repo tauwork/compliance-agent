@@ -88,6 +88,19 @@ public class PolicyDeletionService {
                 """, policyId, codePattern);
         List<PolicySourceFile> files = sourceFiles(policy);
 
+        // 先清引用本政策规则/条款的待办，避免规则删除后 rule_review 悬空
+        jdbc.update("""
+                DELETE FROM rule_review rv
+                WHERE rv.policy_id = ?
+                   OR rv.clause_id IN (SELECT c.id FROM clause c WHERE c.policy_id = ?)
+                   OR EXISTS (
+                       SELECT 1 FROM rule r
+                       WHERE r.id IN (rv.published_rule_id, rv.draft_rule_id, rv.other_rule_id)
+                         AND (r.clause_id IN (SELECT c2.id FROM clause c2 WHERE c2.policy_id = ?)
+                              OR r.code LIKE ?)
+                   )
+                """, policyId, policyId, policyId, codePattern);
+
         // 先删规则与审核场景绑定，再删条款；否则 clause 被删后规则会失去定位依据
         jdbc.update("""
                 DELETE FROM review_scenario_rule rsr
