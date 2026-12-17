@@ -1350,36 +1350,47 @@ public class DecomposeService {
     }
 
     /**
-     * 人工核查提示：命中主档时核查承租方是否属于例外情形。
-     * 内容取自例外项原文 + 被引例外条款的条款项原文（逐字，机械拼接，模型零参与）。
+     * 放宽档的人工核查提示。句式与授权例外共用，不写死承租方或租期后果；
+     * 具体情形只取例外项原文和被引条款项原文。
      */
     private String buildCheckHint(ClauseItem relaxItem, List<Clause> refs, List<ClauseItem> allItems) {
-        StringBuilder hint = new StringBuilder("本规则命中时需人工核查：承租方是否属于例外情形（依据：")
-                .append(relaxItem.getItemText() == null ? "" : relaxItem.getItemText().trim());
+        List<String> bases = new ArrayList<>();
+        if (relaxItem.getItemText() != null && !relaxItem.getItemText().isBlank()) {
+            bases.add(relaxItem.getItemText().trim());
+        }
         if (refs != null) {
             for (Clause ref : refs) {
-                String detail = refClauseItemTexts(ref, allItems);
-                if (detail.isBlank()) continue;
-                hint.append("；「").append(ref.getClauseNo()).append("」").append(detail);
+                String cited = citeClause(ref, allItems);
+                if (!cited.isBlank()) bases.add(cited);
             }
         }
-        hint.append("）。符合者租期可在放宽上限内，不构成违规。");
-        return truncate(hint.toString(), 800);
+        return formatExceptionCheckHint(bases);
     }
 
-    /** 被引条款的条款项原文拼接；无条款项时退回条款全文。 */
+    /** 被引条款的条款项原文拼接；无条款项时退回条款全文。项文本已自带句末标点时不再另加分号。 */
     private String refClauseItemTexts(Clause ref, List<ClauseItem> allItems) {
         StringBuilder joined = new StringBuilder();
         for (ClauseItem item : allItems) {
             if (!ref.getId().equals(item.getClauseId())) continue;
             if (item.getItemText() == null || item.getItemText().isBlank()) continue;
-            if (joined.length() > 0) joined.append("；");
+            appendClauseJoin(joined);
             joined.append(item.getItemText().trim());
         }
         if (joined.length() == 0) {
             return truncate(ref.getContent() == null ? "" : ref.getContent().trim(), 400);
         }
         return truncate(joined.toString(), 400);
+    }
+
+    /** 上一段已以：；。结尾时不再插入分号，避免「进行：；党政机关」「使用的；；用于」。 */
+    private static void appendClauseJoin(StringBuilder sb) {
+        if (sb.isEmpty()) return;
+        char tail = sb.charAt(sb.length() - 1);
+        if (tail == '：' || tail == ':' || tail == '；' || tail == ';'
+                || tail == '。' || tail == '.' || tail == '，' || tail == ',') {
+            return;
+        }
+        sb.append('；');
     }
 
     /**
@@ -1529,18 +1540,45 @@ public class DecomposeService {
         return n.contains("可以") && (n.contains("协议方式进行") || n.contains("直接协议方式"));
     }
 
-    /** 例外核查提示：依据 = 授权例外/被引条款的条款项原文（同 D-7-15 拼装方式），结论按授权形态。 */
+    /** 授权例外的人工核查提示。句式通用，放行条件只来自授权条款原文，不写死交易方式或平台。 */
     private String buildAuthorizeCheckHint(List<Clause> sources, List<ClauseItem> allItems) {
-        StringBuilder hint = new StringBuilder("本规则命中时需人工核查：本次非公开招租是否属于例外情形（依据：");
-        boolean first = true;
+        List<String> bases = new ArrayList<>();
         for (Clause ref : sources) {
-            String detail = refClauseItemTexts(ref, allItems);
-            if (detail.isBlank()) continue;
-            if (!first) hint.append("；");
-            hint.append("「").append(ref.getClauseNo()).append("」").append(detail);
-            first = false;
+            String cited = citeClause(ref, allItems);
+            if (!cited.isBlank()) bases.add(cited);
         }
-        hint.append("）。符合者可以不通过公共资源交易平台采用协议方式，不构成违规。");
+        return formatExceptionCheckHint(bases);
+    }
+
+    /** 「条款号」+ 该条款项原文；没有条款号时只保留原文。 */
+    private String citeClause(Clause ref, List<ClauseItem> allItems) {
+        String detail = refClauseItemTexts(ref, allItems);
+        if (detail.isBlank()) return "";
+        String clauseNo = ref.getClauseNo() == null ? "" : ref.getClauseNo().trim();
+        return clauseNo.isEmpty() ? detail : "「" + clauseNo + "」" + detail;
+    }
+
+    /**
+     * 例外核查提示的通用句式：先问是否属于下列情形、符合则不构成违规，再附条款原文。
+     * 不出现具体规则的核查对象或放行后果；黄灯卡片已标明待人工核查，正文不再重复。
+     * 没有任何依据时返回空串，由调用方改用草稿提示或默认提示。
+     */
+    private static String formatExceptionCheckHint(List<String> bases) {
+        StringBuilder hint = new StringBuilder("请核实本次是否属于下列例外情形。符合任一情形的，不构成违规。依据：");
+        boolean any = false;
+        for (String base : bases) {
+            if (base == null || base.isBlank()) continue;
+            if (any) appendClauseJoin(hint);
+            hint.append(base.trim());
+            any = true;
+        }
+        if (!any) return "";
+        char tail = hint.charAt(hint.length() - 1);
+        if (tail == '；' || tail == ';') {
+            hint.setCharAt(hint.length() - 1, '。');
+        } else if (tail != '。' && tail != '.') {
+            hint.append('。');
+        }
         return truncate(hint.toString(), 800);
     }
 

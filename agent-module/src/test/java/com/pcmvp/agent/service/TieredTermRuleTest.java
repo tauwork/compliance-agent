@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -114,10 +115,13 @@ class TieredTermRuleTest {
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120},"
                 + "{\"field\":\"lease_term_months\",\"op\":\"lte\",\"value\":240}]", tierRule.getDsl());
         assertEquals("黄", tierRule.getSeverity());
-        assertTrue(tierRule.getCheckHint().contains("需人工核查"));
-        assertTrue(tierRule.getCheckHint().contains("承租方是否属于例外情形"));
+        assertTrue(tierRule.getCheckHint().startsWith("请核实本次是否属于下列例外情形。符合任一情形的，不构成违规。依据："));
+        assertTrue(tierRule.getCheckHint().contains(RELAX_TEXT));
+        assertTrue(tierRule.getCheckHint().contains("「第六条」"));
         assertTrue(tierRule.getCheckHint().contains("党政机关"));
         assertTrue(tierRule.getCheckHint().contains("公共公益事业"));
+        assertFalse(tierRule.getCheckHint().contains("承租方"));
+        assertFalse(tierRule.getCheckHint().contains("放宽上限"));
         Rule capRule = out.get(1);
         assertEquals("出租期限超过20年", capRule.getName());
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]", capRule.getDsl());

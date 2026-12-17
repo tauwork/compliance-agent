@@ -116,13 +116,16 @@ class AuthorizeExceptionRuleTest {
         assertFalse(rule.getDsl().contains("nonpublic_lawfulness"));
         assertEquals("[{\"field\":\"monthly_rent\",\"op\":\"gt\",\"value\":50},"
                 + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]", rule.getDsl());
-        // 提示语逐字取自本政策授权例外条款项原文
-        assertTrue(rule.getCheckHint().contains("需人工核查"));
-        assertTrue(rule.getCheckHint().contains("「第六条」"));
-        assertTrue(rule.getCheckHint().contains("党政机关"));
-        assertTrue(rule.getCheckHint().contains("公共公益事业"));
-        assertTrue(rule.getCheckHint().contains("公用事业"));
-        assertTrue(rule.getCheckHint().contains("不构成违规"));
+        // 句式不写死交易方式；例外清单逐字取自本政策授权例外条款项原文
+        assertEquals("请核实本次是否属于下列例外情形。符合任一情形的，不构成违规。依据：「第六条」"
+                + "集体企业出租财产有以下情形之一的，可以不通过公共资源交易平台，直接采用协议方式进行："
+                + "党政机关及其派出机构、学校和医院等行政事业单位，社区党委和工作站（居委会）承租使用的；"
+                + "用于公共交通设施、保障性住房、残疾人和养老服务等公共公益事业的；"
+                + "用于输油、输气、通信管道或者输电设备等公用事业的；"
+                + "区政府或者其授权部门同意的其他情形。", rule.getCheckHint());
+        assertFalse(rule.getCheckHint().contains("非公开招租"));
+        assertFalse(rule.getCheckHint().contains("：；"));
+        assertFalse(rule.getCheckHint().contains("；；"));
         // 提示语不得引用其他政策的非公开理由枚举
         assertFalse(rule.getCheckHint().contains("nonpublic"));
         assertTrue(gaps.isEmpty());
