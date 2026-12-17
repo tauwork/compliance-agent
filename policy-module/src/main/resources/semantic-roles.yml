@@ -33,10 +33,11 @@ conditionPhrases:
   - 须同时满足
   - 主要内容包括
 
+# 「包括但不限于」只说明清单没列完，不把已列出的子项判成开放列举。
+# 开放列举只留给该项正文自身就是兜底的写法。
 openListPhrases:
   - 其他情形
   - 其他条款
-  - 包括但不限于
 
 violationPhrases:
   - 不得
@@ -68,13 +69,13 @@ procedurePhrases:
   - 公示
   - 征询
 
+# OPEN_LIST 不继承：引导句的「包括但不限于」不能下传给已列出的子项。
 inheritRoles:
   - PERMISSION
   - VIOLATION
   - OBLIGATION
   - CONDITION
   - PROCEDURE
-  - OPEN_LIST
 
 falseProvisoPhrases:
   - 包括但不限于

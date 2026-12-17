@@ -111,6 +111,14 @@ class RuleCoverageClassifyTest {
     }
 
     @Test
+    void recordedGapReasonDecidesDispositionWithoutRole() {
+        assertEquals("NOT_APPLICABLE", RuleCoverageService.dispositionForReason("permission_not_covered"));
+        assertEquals("MANUAL", RuleCoverageService.dispositionForReason("open_list"));
+        assertEquals("MANUAL", RuleCoverageService.dispositionForReason("missing_fact"));
+        assertEquals("CHECKLIST", RuleCoverageService.dispositionForReason("procedure"));
+    }
+
+    @Test
     void manualDetailKeepsTemplateOnlyForBlankText() {
         assertEquals("未生成可判定规则，需人工核查", service.manualDetail("   "));
     }

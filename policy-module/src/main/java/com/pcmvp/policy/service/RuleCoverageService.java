@@ -187,9 +187,9 @@ public class RuleCoverageService {
             }
             if (gapInfo == null) {
                 gapInfo = gapFor(disposition, item, clauses);
-            } else if (!"NOT_APPLICABLE".equals(disposition) && !"MANUAL".equals(disposition)
-                    && !"GATE".equals(disposition)) {
-                disposition = "CHECKLIST";
+            } else {
+                // 拆解时已经按原文记下缺口，不再用角色把处置改写成核查清单。
+                disposition = dispositionForReason(gapInfo.reasonCode());
             }
             upsertItem(policyId, clause, item, disposition, "gap", gapInfo.reasonCode(), gapInfo.detail(),
                     writeJson(gapInfo.missingFields()), gapInfo.attemptedDsl(), promptVersion);
@@ -240,6 +240,20 @@ public class RuleCoverageService {
         if (ClauseItem.PERMISSION.equals(role)) return "NOT_APPLICABLE";
         if (ClauseItem.PROCEDURE.equals(role)) return "CHECKLIST";
         return "MANUAL";
+    }
+
+    /** 拆解阶段已经给出的缺口原因对应的处置。不读角色。 */
+    static String dispositionForReason(String reason) {
+        if (reason == null) {
+            return "MANUAL";
+        }
+        return switch (reason) {
+            case "intro", "definitional", "permission_not_covered", "optional_item",
+                    "not_applicable", "parent_item" -> "NOT_APPLICABLE";
+            case "procedure", "checklist" -> "CHECKLIST";
+            case "gate" -> "GATE";
+            default -> "MANUAL";
+        };
     }
 
     /** 适用范围类：角色是范围，或原文带「不适用本办法」「参照本办法执行」等范围用语（scopePhrases）。 */

@@ -76,8 +76,102 @@ public class LeaseSemanticAnalyzer {
                 rules.addAll(rulesFor(norm, parentContext(node, byKey, nodes), gaps));
             }
         }
+        attachInheritedPredicates(nodes, byKey, assignments, rules);
         return new SemanticResult(List.copyOf(assignments), List.copyOf(norms),
                 List.copyOf(rules), List.copyOf(gaps));
+    }
+
+    /**
+     * 列举子项自身没有「可以」，但同条引导句写了直接协议或单一来源时，仍绑定对应例外谓词。
+     * 不要求子项先被打成 PERMISSION：引导句里同时出现「应当」时，子项原先会落成未识别或程序。
+     */
+    private void attachInheritedPredicates(List<DocumentNode> nodes, Map<String, DocumentNode> byKey,
+                                           List<RoleAssignment> assignments, List<RuleCandidate> rules) {
+        Map<String, RoleAssignment> byNode = new LinkedHashMap<>();
+        for (RoleAssignment assignment : assignments) {
+            byNode.put(assignment.nodeKey(), assignment);
+        }
+        for (DocumentNode node : nodes) {
+            if (!DocumentNode.ITEM.equals(node.nodeType()) && !DocumentNode.SUBITEM.equals(node.nodeType())) {
+                continue;
+            }
+            boolean already = rules.stream().anyMatch(rule -> node.nodeKey().equals(rule.nodeKey())
+                    && RuleCandidate.PREDICATE.equals(rule.kind()));
+            if (already) {
+                continue;
+            }
+            String trigger = inheritedPredicateTrigger(node, byKey, nodes);
+            if (trigger.isEmpty()) {
+                continue;
+            }
+            String blob = compact(trigger);
+            for (PredicateBinding binding : lexicon.getPredicateBindings()) {
+                if (!matchesBinding(binding, blob)) {
+                    continue;
+                }
+                rules.add(new RuleCandidate(node.nodeKey(), node.nodeKey() + "#ctx", RuleCandidate.PREDICATE,
+                        binding.getCode(), binding.getCode(), null, null, null, binding.getCode()));
+                RoleAssignment current = byNode.get(node.nodeKey());
+                if (current != null && (UNRESOLVED.equals(current.role()) || PROCEDURE.equals(current.role()))) {
+                    byNode.put(node.nodeKey(), new RoleAssignment(
+                            current.policyId(), current.nodeKey(), PERMISSION,
+                            "同条引导句给出合法情形，本项并入例外", true, current.normExpected()));
+                }
+                break;
+            }
+        }
+        assignments.clear();
+        assignments.addAll(byNode.values());
+    }
+
+    /** 父引导句，或同条里靠前、带「以下/下列/包括」的段落，含例外触发词时返回该段原文。 */
+    private String inheritedPredicateTrigger(DocumentNode node, Map<String, DocumentNode> byKey,
+                                             List<DocumentNode> ordered) {
+        String parent = parentContext(node, byKey, ordered);
+        if (matchesAnyBinding(parent)) {
+            return parent;
+        }
+        int index = ordered.indexOf(node);
+        for (int i = index - 1; i >= 0; i--) {
+            DocumentNode prev = ordered.get(i);
+            if (!sameClause(prev, node)) {
+                break;
+            }
+            if (!DocumentNode.PARAGRAPH.equals(prev.nodeType())) {
+                continue;
+            }
+            String text = prev.text() == null ? "" : prev.text();
+            if (isLooseListIntro(text) && matchesAnyBinding(text)) {
+                return text;
+            }
+            return "";
+        }
+        return "";
+    }
+
+    private boolean matchesAnyBinding(String text) {
+        if (text == null || text.isBlank() || lexicon.getPredicateBindings() == null) {
+            return false;
+        }
+        String blob = compact(text);
+        for (PredicateBinding binding : lexicon.getPredicateBindings()) {
+            if (matchesBinding(binding, blob)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 引导句不一定以冒号结尾，例如「有以下情形之一的，可以采用直接协议方式。」 */
+    private boolean isLooseListIntro(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (isIntro(trimmed)) {
+            return true;
+        }
+        return containsAny(compact(trimmed), lexicon.getIntroPhrases());
     }
 
     private String resolve(DocumentNode node, List<DocumentNode> ordered, Map<String, DocumentNode> byKey,

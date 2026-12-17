@@ -62,6 +62,42 @@ class LeaseSemanticAnalyzerTest {
     }
 
     @Test
+    void directAgreementWithoutColonStillBindsFollowingItems() {
+        SemanticResult result = analyzer.analyze(List.of(
+                node(3, "p", null, DocumentNode.PARAGRAPH,
+                        "公司对外出租集体资产有以下情形之一的，可以采用直接协议方式。公司应当报送街道备案。"),
+                node(3, "c1", null, DocumentNode.ITEM, "用于党政机关及其派出机构承租的；")));
+        assertTrue(result.rules().stream().anyMatch(rule -> "c1".equals(rule.nodeKey())
+                && "DIRECT_AGREEMENT_LAWFUL".equals(rule.predicateCode())));
+        RoleAssignment child = result.roles().stream()
+                .filter(role -> "c1".equals(role.nodeKey())).findFirst().orElseThrow();
+        assertEquals(LeaseSemanticAnalyzer.PERMISSION, child.role());
+    }
+
+    @Test
+    void approvalWordInsideSingleSourceCaseJoinsTheException() {
+        SemanticResult result = analyzer.analyze(List.of(
+                node(3, "p", null, DocumentNode.PARAGRAPH,
+                        "有以下情形之一的，可以通过公共资源交易平台直接采用单一来源谈判方式进行："),
+                node(3, "c", "p", DocumentNode.ITEM,
+                        "土地整备单元规划已审批通过的，且由项目实施主体承租的；")));
+        assertTrue(result.rules().stream().anyMatch(rule -> "c".equals(rule.nodeKey())
+                && "SINGLE_SOURCE_LAWFUL".equals(rule.predicateCode())));
+        RoleAssignment child = result.roles().stream()
+                .filter(role -> "c".equals(role.nodeKey())).findFirst().orElseThrow();
+        assertEquals(LeaseSemanticAnalyzer.PERMISSION, child.role());
+    }
+
+    @Test
+    void inclusiveButNotLimitedDoesNotPaintChildrenOpenList() {
+        SemanticResult result = analyzer.analyze(List.of(
+                node(4, "p", null, DocumentNode.PARAGRAPH, "续约审核内容包括但不限于："),
+                node(4, "c", "p", DocumentNode.ITEM, "承租人履约情况；")));
+        assertFalse(LeaseSemanticAnalyzer.OPEN_LIST.equals(result.roles().get(0).role()));
+        assertFalse(LeaseSemanticAnalyzer.OPEN_LIST.equals(result.roles().get(1).role()));
+    }
+
+    @Test
     void inclusiveListIsNotAProviso() {
         SemanticResult result = analyzer.analyze(List.of(node(16, "n", null, DocumentNode.PARAGRAPH,
                 "物业租赁合同的内容应包括但不限于下列条款：")));

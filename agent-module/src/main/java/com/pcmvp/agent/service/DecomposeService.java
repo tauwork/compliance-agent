@@ -80,7 +80,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v11";
+    private static final String RULE_PROMPT_VERSION = "rule-v13";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
@@ -924,20 +924,26 @@ public class DecomposeService {
         sb.append("条款对合同或事项本身提出实质条件、禁止性要求或行为要求的（如「不得超出…」「不得约定…」「不得超过…」「应当经具有…资质的机构评估/审批/同意确定」「应当由双方签字」），");
         sb.append("即使位于「签订XX合同应当满足以下条件」「合同应当符合下列要求」这类引导句下，也不是合同应载明内容，不得用 submitted/stated 表达——");
         sb.append("字段指南有能表达该事实的字段就用该字段，没有就写进 needs。");
-        sb.append("判断方法：把子项放回引导句，只有原文要求的是「文件里必须写出某内容」才用 stated；要求「合同/事项本身必须满足某条件」的不用 stated。\n");
+        sb.append("判断方法：把子项放回引导句。原文要求文件或审核内容里写出某事项时用 stated；要求「合同/事项本身必须满足某条件」的不用 stated。\n");
+        sb.append("引导句是「……内容包括」「……包括但不限于」「主要内容包括」，后面列出具体事项时，这些子项就是应载明内容，必须逐条生成 stated 规则，不要写进 needs。");
+        sb.append("value 取引导句里「包括」二字之前的原文指称，例如「续约审核内容包括但不限于」的 value 是「续约审核内容」，「招租方案应当……主要内容包括」的 value 是「招租方案」；");
+        sb.append("不得把指称改写成原文里没有的「审核材料」「申请表」。content 逐字取子项原文，去掉末尾分号。");
+        sb.append("子项正文是「其他情形」「其他条款」时不生成。引导句自身不单独生成规则。\n");
         sb.append("7. 只规定时限或行为、字段指南里没有能表达该事实的字段的项（如「在…之日起N日内签订/完成/报送」），");
         sb.append("不要用 submitted/stated 近似替代，写进 needs 说明缺少的事实；");
         sb.append("若该句只是引出下列应载明内容的引导段，内容要求按下列子项逐条生成 stated 规则，");
         sb.append("引导段本身含有时限/行为要求且无字段可表达时，按本条写 needs。\n");
         sb.append("除上面「应提交材料 / 应载明内容」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
-        sb.append("同一项不能同时出现在 rules 和 needs；needs 只针对 role=VIOLATION/OBLIGATION/CONDITION 的项。\n");
+        sb.append("同一项不能同时出现在 rules 和 needs。\n");
+        sb.append("引导句只用来引出后面的项。「包括但不限于」「主要内容包括」「审核事项包括」只说明清单没有列完，已列出的子项按各自原文判断，不要因为这几个字整段跳过。\n");
+        sb.append("以冒号结尾、只用来引出下列各项的句子，本身不生成规则；这句里另外写了应当、不得，仍然要为那一项义务或禁止生成规则。\n");
         sb.append("字段指南里有能表达该项的字段时（哪怕只覆盖该项的一部分内容），必须生成规则，不要写进 needs；");
         sb.append("needs 只用于字段指南里完全没有对应字段的项。\n");
         sb.append("neededFact 只写事实本身，不要附带处理建议（如「需人工核查」）。\n");
         sb.append("【关键】规则 DSL 描述的是「违规命中条件」——规则命中即预警。\n");
         sb.append("项的处理分层：\n");
-        sb.append("1. 纯例外/合法情形项（role=PERMISSION 且已绑定 predicate_code）：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
-        sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则：");
+        sb.append("1. 已绑定例外谓词的合法情形项：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
+        sb.append("2. 带可判条件字段的允许选择项：可反向生成「违规命中条件」规则：");
         sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → reviewRequired=true 并填写 checkHint 提示人工核查是否属于政策规定的合法适用情形；");
         sb.append("单一来源谈判（single_source_lawfulness）、直接协议（direct_agreement_lawfulness）的合法例外无法由材料自动确认，只生成这一条需人工复核的规则，不得生成 eq UNLAWFUL 的确定违规规则，也不得引用任何证明材料字段；");
         sb.append("nonpublic_lawfulness 仍按字段指南拆成 eq UNLAWFUL 与 eq UNVERIFIED 两条互斥规则；");
@@ -950,17 +956,18 @@ public class DecomposeService {
         sb.append("条件 = 原则字段条件（如 sublease_clause eq false）+ 例外证明字段条件（如 sublease_support neq COMPLETE，字段见字段指南）+ 但书内容对应的 declaration_material stated 条件；");
         sb.append("必须填写 checkHint 提示人工核验例外情形；不得拆成多条、不得省略任一条件，不得用 lawfulness 派生字段或 neq LAWFUL 合并红黄。\n");
         sb.append("6. 条款项含「如有」等可选表述（如「…（如有）」）的，不作为规则点，不生成规则。\n");
-        sb.append("7. role=DEFINITION/OPEN_LIST/PROCEDURE 不要生成事实规则；role=VIOLATION/OBLIGATION/CONDITION 及上述第 2 类条件性允许选择项才允许生成规则。\n");
+        sb.append("7. 该项正文就是「其他情形」「其他条款」这类兜底，或「本办法所称……是指」这类定义时，不生成规则。除此以外按原文判断，不要按角色名跳过。\n");
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
-        sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n条款项：\n");
+        sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n");
+        appendClauseIntros(sb, clause, batch, allItems);
+        sb.append("条款项：\n");
         for (ClauseItem item : batch) {
             sb.append('[').append(item.getItemKey()).append("] ")
                     .append(clause.getClauseNo());
             if (item.getItemNo() != null && !"0".equals(item.getItemNo()) && !"全文".equals(item.getItemNo())) {
                 sb.append(" ").append(item.getItemNo());
             }
-            sb.append(" role=").append(item.getRole());
             if (item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
                 sb.append(" predicate=").append(item.getPredicateCode());
             }
@@ -1007,9 +1014,9 @@ public class DecomposeService {
                         p.getId(), clause.getClauseNo(), n.path("itemRef").asText(""));
                 continue;
             }
-            String role = item.getRole();
             // 字段维度定案（2026-12-14）：platform_type 拟退役，草稿先做平台谓词归位，
             // 再去重、再做字段比较形态归一；改写后统一走 dslRejectReason 全部护栏（fail-closed）。
+            // 这里按原文形态拦截，不读 clause_item.role。
             JsonNode dsl = normalizeDraftDsl(n.path("dsl"), domain);
             if (containsOptionalPhrase(item.getItemText())) {
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("optional_item",
@@ -1023,33 +1030,32 @@ public class DecomposeService {
                         List.of(), dsl.toString()));
                 continue;
             }
-            if (ClauseItem.PERMISSION.equals(role)
-                    && item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
-                // 已绑定 predicate_code 的纯例外/合法情形项不单独生成命中规则，
-                // 只作为例外谓词分支由引用它的违规规则联动判定。
+            if (containsOpenListPhrase(item.getItemText())) {
+                gaps.put(item.getId(), new RuleCoverageService.GapInfo("open_list",
+                        "该项是「其他情形/其他条款」兜底，无法穷尽，不生成规则",
+                        List.of(), dsl.toString()));
+                continue;
+            }
+            if (containsDefinitionPhrase(item.getItemText())) {
+                gaps.put(item.getId(), new RuleCoverageService.GapInfo("definitional",
+                        "定义性表述，不生成事实规则",
+                        List.of(), dsl.toString()));
+                continue;
+            }
+            if (pureListIntro(item.getItemText())) {
+                gaps.put(item.getId(), new RuleCoverageService.GapInfo("intro",
+                        "列举引导句：引出下面的列举项，本身不构成独立义务，不单独判定",
+                        List.of(), dsl.toString()));
+                continue;
+            }
+            if (item.getPredicateCode() != null && !item.getPredicateCode().isBlank()
+                    && !containsDutyPhrase(item.getItemText())) {
+                // 例外情形不单独生成命中规则，由引用它的违规规则联动判定。
+                // 同一项里另有应当/不得时不在此拦截，留给后面的硬校验。
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("permission_not_covered",
                         "合法情形/例外项：不能生成命中规则，需由谓词或分支要件覆盖",
                         List.of(), dsl.toString()));
                 continue;
-            }
-            if (ClauseItem.DEFINITION.equals(role) || ClauseItem.OPEN_LIST.equals(role)) {
-                gaps.put(item.getId(), new RuleCoverageService.GapInfo(
-                        ClauseItem.DEFINITION.equals(role) ? "definitional" : "open_list",
-                        "该项角色为 " + role + "，不适合生成事实规则",
-                        List.of(), dsl.toString()));
-                continue;
-            }
-            if (ClauseItem.PROCEDURE.equals(role)) {
-                boolean approval = hasField(dsl, "supervisor_approval_no")
-                        || hasField(dsl, "fiscal_filing_no")
-                        || hasField(dsl, "investor_approval_no")
-                        || hasField(dsl, "city_approval_no");
-                if (!approval) {
-                    gaps.put(item.getId(), new RuleCoverageService.GapInfo("procedure",
-                            "程序性条款项：没有对应的审批/备案事实字段，建议转核查清单",
-                            List.of(), dsl.toString()));
-                    continue;
-                }
             }
             item = resolveGroundedItem(p, item, clause, quote, n, allItems,
                     refClausesByItem.getOrDefault(item.getId(), List.of()), gaps);
@@ -1306,14 +1312,12 @@ public class DecomposeService {
     /** 同条款里声明放宽上限的 PERMISSION 例外项：先在本批找，再退回全量条款项。 */
     private ClauseItem relaxPermissionItem(List<ClauseItem> batch, Clause clause, List<ClauseItem> allItems) {
         for (ClauseItem item : batch) {
-            if (ClauseItem.PERMISSION.equals(item.getRole())
-                    && normalizeForMatch(item.getItemText()).contains("不得超过")) {
+            if (isRelaxPermission(item.getItemText())) {
                 return item;
             }
         }
         for (ClauseItem item : allItems) {
-            if (clause.getId().equals(item.getClauseId()) && ClauseItem.PERMISSION.equals(item.getRole())
-                    && normalizeForMatch(item.getItemText()).contains("不得超过")) {
+            if (clause.getId().equals(item.getClauseId()) && isRelaxPermission(item.getItemText())) {
                 return item;
             }
         }
@@ -1723,8 +1727,6 @@ public class DecomposeService {
                 continue;
             }
             String role = item.getRole();
-            boolean normative = ClauseItem.VIOLATION.equals(role) || ClauseItem.OBLIGATION.equals(role)
-                    || ClauseItem.CONDITION.equals(role);
             String fact = cleanFact(n.path("neededFact").asText(""));
             String quote = normalizeForMatch(n.path("evidenceQuote").asText(""));
             String refGround = refClausesByItem.getOrDefault(item.getId(), List.of()).stream()
@@ -1737,11 +1739,6 @@ public class DecomposeService {
             if (drafted.contains(item.getId()) || !grounded) {
                 log.info("llm need dropped policyId={} clause={} item={} role={} grounded={}",
                         p.getId(), clause.getClauseNo(), item.getItemKey(), role, grounded);
-                continue;
-            }
-            if (!normative) {
-                log.info("llm need dropped policyId={} clause={} item={} role={} reason=non-normative",
-                        p.getId(), clause.getClauseNo(), item.getItemKey(), role);
                 continue;
             }
             if (fact.isEmpty() || fact.length() > MAX_FACT_CHARS) {
@@ -2443,6 +2440,104 @@ public class DecomposeService {
             if (!hasCondition(dsl, c.getField(), c.getOp(), c.getValue())) return false;
         }
         return true;
+    }
+
+    /** 本批没带上的同条引导句，附在条款项前面，避免子项脱离「包括但不限于」的上下文。 */
+    private void appendClauseIntros(StringBuilder sb, Clause clause, List<ClauseItem> batch, List<ClauseItem> allItems) {
+        if (clause == null || allItems == null) {
+            return;
+        }
+        Set<Long> inBatch = new HashSet<>();
+        for (ClauseItem item : batch) {
+            if (item.getId() != null) {
+                inBatch.add(item.getId());
+            }
+        }
+        StringBuilder intros = new StringBuilder();
+        for (ClauseItem item : allItems) {
+            if (item.getId() != null && inBatch.contains(item.getId())) {
+                continue;
+            }
+            if (!clause.getId().equals(item.getClauseId()) || item.getItemText() == null) {
+                continue;
+            }
+            if (!isListIntro(item.getItemText())) {
+                continue;
+            }
+            intros.append(item.getItemText().trim()).append('\n');
+        }
+        if (!intros.isEmpty()) {
+            sb.append("同条引导句（子项要连同这句一起判断）：\n").append(intros);
+        }
+    }
+
+    /** 放宽租期上限的例外句：原文同时有「可以」和「不得超过」，不看角色名。 */
+    private static boolean isRelaxPermission(String text) {
+        String compact = normalizeForMatch(text);
+        return compact.contains("可以") && compact.contains("不得超过");
+    }
+
+    private boolean containsOpenListPhrase(String text) {
+        return containsAnyPhrase(text, lexiconRegistry.lexicon().getOpenListPhrases());
+    }
+
+    /** 与分析器一致：定义短语命中且不是「应当包括」这类要件清单。 */
+    private boolean containsDefinitionPhrase(String text) {
+        return containsAnyPhrase(text, lexiconRegistry.lexicon().getDefinitionPhrases())
+                && !containsAnyPhrase(text, lexiconRegistry.lexicon().getConditionPhrases());
+    }
+
+    private boolean containsDutyPhrase(String text) {
+        return containsAnyPhrase(text, lexiconRegistry.lexicon().getViolationPhrases())
+                || containsAnyPhrase(text, lexiconRegistry.lexicon().getObligationPhrases());
+    }
+
+    /** 只引出后续列举、自身没有应当/不得的引导句。 */
+    private boolean pureListIntro(String text) {
+        return endsWithIntroDelim(text)
+                && containsAnyPhrase(text, lexiconRegistry.lexicon().getIntroPhrases())
+                && !containsDutyPhrase(text);
+    }
+
+    private boolean isListIntro(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        return containsAnyPhrase(text, lexiconRegistry.lexicon().getIntroPhrases()) || endsWithIntroDelim(text);
+    }
+
+    private boolean endsWithIntroDelim(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String endChars = lexiconRegistry.lexicon().getIntroEndChars();
+        if (endChars == null || endChars.isEmpty()) {
+            endChars = "：:";
+        }
+        char end = trimmed.charAt(trimmed.length() - 1);
+        for (int i = 0; i < endChars.length(); i++) {
+            if (end == endChars.charAt(i)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsAnyPhrase(String text, List<String> phrases) {
+        if (text == null || text.isBlank() || phrases == null) {
+            return false;
+        }
+        String compact = text.replaceAll("\\s+", "");
+        for (String phrase : phrases) {
+            if (phrase != null && !phrase.isBlank() && compact.contains(phrase)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 条款项含配置的可选事项短语（如「如有」）时，不作为规则点。 */
