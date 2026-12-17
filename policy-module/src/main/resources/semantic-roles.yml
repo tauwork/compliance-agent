@@ -221,7 +221,8 @@ predicateBindings:
 # ---- DSL 伴随要求护栏 ----
 # 条款原文声明了某项伴随要求（groundPhrases 接地词）时，规则里必须带上它；
 # 条款原文没声明就不拦截——护栏按条款声明自动生效/失效，不绑定政策或条款号。
-# namePhrases 匹配规则名（去空白）；groundPhrases 匹配所引条款原文（去空白）。
+# namePhrases 匹配规则名（去空白）；groundPhrases 匹配接地文本（去空白）。
+# groundScope 缺省 clause = 整段条款；item = 只看该项原文和它前面最近的列举引导句。
 dslCompanionRules:
   - namePhrases: ["5年"]
     field: lease_term_months
@@ -245,6 +246,7 @@ dslCompanionRules:
     field: lease_area_sqm
     requireField: property_use
     groundPhrases: ["用途"]
+    groundScope: item
     reason: 按用途类别分档的面积规则需要 property_use 条件，不同用途类别的财产会互相误报
 
 # ---- 文件自身说明类用语（生效/废止/解释权等公文信号） ----

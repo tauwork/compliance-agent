@@ -2,11 +2,17 @@ package com.pcmvp.agent.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Clause;
+import com.pcmvp.policy.domain.ClauseItem;
 import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * BUG-17 回归：伴随要求护栏按条款原文接地，不再跨政策误杀。
@@ -88,6 +94,46 @@ class DslCompanionGuardrailTest {
         String dsl = "[{\"field\":\"monthly_rent\",\"op\":\"gte\",\"value\":50}]";
         assertNull(reject(clause, "月租金底价50万元以上财产未公开招租", dsl),
                 "条款没按用途类别分档，不得拦截");
+    }
+
+    @Test
+    void areaItemIgnoresUseWordInAnotherItem() throws Exception {
+        ClauseItem plan = clauseItem(1L, 1, "物业租赁方案应包括：租赁基本情况（包括权属、用途、业态和抵押等情况）。");
+        ClauseItem intro = clauseItem(2L, 2, "公司财产对外招租符合以下标准之一的，原则上应当通过公共资源交易平台公开招租。");
+        ClauseItem area = clauseItem(3L, 3, "单宗或者一次性招租面积在3000平方米以上的；");
+        String ground = service.companionItemGround(area, List.of(plan, intro, area));
+        assertTrue(ground.contains("3000平方米"));
+        assertTrue(ground.contains("符合以下标准"));
+        assertFalse(ground.contains("权属、用途"));
+        String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]";
+        assertNull(reject(plan.getItemText() + intro.getItemText() + area.getItemText(),
+                "大面积财产未公开招租", dsl, ground),
+                "同一条款其他事项里的「用途」不算这一项声明了用途分档");
+    }
+
+    @Test
+    void useCategoryOnTheItemStillRequiresPropertyUse() throws Exception {
+        ClauseItem intro = clauseItem(1L, 1, "集体企业财产对外招租符合以下标准之一的，原则上应当通过公共资源交易平台公开招租：");
+        ClauseItem area = clauseItem(2L, 2, "商业金融信息类、住宅类用途的财产，单宗或者一次性招租面积在3000平方米以上的；");
+        String ground = service.companionItemGround(area, List.of(intro, area));
+        String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]";
+        assertEquals("按用途类别分档的面积规则需要 property_use 条件，不同用途类别的财产会互相误报",
+                reject(intro.getItemText() + area.getItemText(), "大面积财产未公开招租", dsl, ground));
+    }
+
+    private static ClauseItem clauseItem(long id, int seq, String text) {
+        ClauseItem item = new ClauseItem();
+        item.setId(id);
+        item.setClauseId(80L);
+        item.setSeq(seq);
+        item.setItemText(text);
+        return item;
+    }
+
+    private String reject(String clauseText, String ruleName, String dsl, String itemGround) throws Exception {
+        Clause clause = new Clause();
+        clause.setContent(clauseText);
+        return service.dslRejectReason(om.readTree(dsl), "lease", ruleName, clause, Set.of(), itemGround);
     }
 
     private String reject(String clauseText, String ruleName, String dsl) throws Exception {

@@ -22,8 +22,13 @@ public class DslCompanionRule {
     private List<Condition> whenConditions = new ArrayList<>();
     /** 要求 DSL 必须包含的具体条件。 */
     private List<Condition> requireConditions = new ArrayList<>();
-    /** 接地词：条款原文（去空白）包含任一词才拦截。 */
+    /** 接地词：接地文本（去空白）包含任一词才拦截。 */
     private List<String> groundPhrases = new ArrayList<>();
+    /**
+     * 接地范围。{@code item} = 该项原文加上它前面最近的列举引导句；
+     * 空或其他值 = 整段条款。没有单独条款项时退回整段条款。
+     */
+    private String groundScope;
     /** 拦截文案，通用描述，不带具体条号。 */
     private String reason;
 
@@ -73,6 +78,14 @@ public class DslCompanionRule {
 
     public void setGroundPhrases(List<String> groundPhrases) {
         this.groundPhrases = groundPhrases == null ? new ArrayList<>() : groundPhrases;
+    }
+
+    public String getGroundScope() {
+        return groundScope;
+    }
+
+    public void setGroundScope(String groundScope) {
+        this.groundScope = groundScope;
     }
 
     public String getReason() {

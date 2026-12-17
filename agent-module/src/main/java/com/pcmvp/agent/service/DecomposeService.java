@@ -768,7 +768,7 @@ public class DecomposeService {
     /** OTHER 桶被拒草稿的暂存：等同批列举档出现后确定性改写为补集（2026-12-14 定案，无人工介入）。 */
     private record OtherBucketDraft(String ruleName, boolean reviewRequired, String quote,
                                     Clause clause, ClauseItem item, String domain, JsonNode dsl,
-                                    String checkHint) {
+                                    String checkHint, String itemGround) {
     }
 
     /** 规则草稿批次任务：条款 + 业务域 + 该批条款项。 */
@@ -1067,7 +1067,8 @@ public class DecomposeService {
             RuleCoverageService.GapInfo failed = null;
             for (JsonNode part : parts) {
                 String partName = parts.size() == 1 ? ruleName : tradeMethodRuleName(ruleName, part);
-                String reject = dslRejectReason(part, domain, partName, clause);
+                String itemGround = companionItemGround(item, allItems);
+                String reject = dslRejectReason(part, domain, partName, clause, Set.of(), itemGround);
                 if (reject == null) {
                     List<Rule> tiered = tieredTermRules(p, clause, item, partName, reviewRequired, quote, domain,
                             part, batch, allItems, refClausesByItem, gaps, checkHint);
@@ -1096,7 +1097,7 @@ public class DecomposeService {
                     // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
                     if (isOtherBucketUse(part)) {
                         otherBuckets.add(new OtherBucketDraft(partName, reviewRequired,
-                                quote, clause, item, domain, part, checkHint));
+                                quote, clause, item, domain, part, checkHint, itemGround));
                         continue;
                     }
                     RuleCoverageService.GapInfo gap = coverage.classifyByText(item.getItemText(), allClauses);
@@ -1148,7 +1149,8 @@ public class DecomposeService {
                 continue;
             }
             JsonNode rewritten = rewriteToNotIn(ob.dsl(), sibling);
-            String reason = dslRejectReason(rewritten, ob.domain(), ob.ruleName(), ob.clause());
+            String reason = dslRejectReason(rewritten, ob.domain(), ob.ruleName(), ob.clause(),
+                    Set.of(), ob.itemGround());
             if (reason != null) {
                 log.warn("other bucket rewrite rejected policyId={} clause={} reason={}",
                         p.getId(), ob.clause().getClauseNo(), reason);
@@ -1482,7 +1484,8 @@ public class DecomposeService {
         // 例外关联已建立（checkHint 随草稿携带）：无论是否实际发生剥离，
         // nonpublic_lawfulness 的护栏要求都由人工核查关联满足（机器判定字段或例外人工核查关联，二者其一）
         Set<String> hintCovered = Set.of("nonpublic_lawfulness");
-        String reject = dslRejectReason(stripped != null ? stripped : dsl, domain, newName, clause, hintCovered);
+        String reject = dslRejectReason(stripped != null ? stripped : dsl, domain, newName, clause, hintCovered,
+                companionItemGround(item, allItems));
         if (reject != null) {
             gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.invalidDsl(
                     "公开招租例外关联改写被护栏拦截：" + reject, dsl.toString()));
@@ -2161,15 +2164,16 @@ public class DecomposeService {
      * 模型在无法表达比较时经常退化成 {@code field > 0}，发布后会命中所有单据。
      */
     String dslRejectReason(JsonNode dsl, String scenario, String ruleName, Clause clause) {
-        return dslRejectReason(dsl, scenario, ruleName, clause, Set.of());
+        return dslRejectReason(dsl, scenario, ruleName, clause, Set.of(), null);
     }
 
     /**
      * @param hintCoveredFields 例外关联改写剥离的字段：这些字段的护栏要求由草稿携带的
      *                          人工核查提示（checkHint）满足——机器判定字段或例外人工核查关联，二者其一。
+     * @param itemGround        项级接地文本。groundScope=item 的护栏用它；为空时退回整段条款。
      */
     String dslRejectReason(JsonNode dsl, String scenario, String ruleName, Clause clause,
-                           Set<String> hintCoveredFields) {
+                           Set<String> hintCoveredFields, String itemGround) {
         if (dsl == null || !dsl.isArray() || dsl.isEmpty()) return "条件为空";
         String clauseText = clause == null || clause.getContent() == null ? "" : clause.getContent();
         if (containsAny(clauseText, lexiconRegistry.lexicon().getDefinitionPhrases().toArray(new String[0]))) {
@@ -2254,7 +2258,7 @@ public class DecomposeService {
             if (nameReject != null) return nameReject;
             String groundReject = fieldGroundReject(dsl, clauseText);
             if (groundReject != null) return groundReject;
-            String companionReject = companionRuleReject(ruleName, dsl, clauseText);
+            String companionReject = companionRuleReject(ruleName, dsl, clauseText, itemGround);
             if (companionReject != null) return companionReject;
         }
         String nameMismatch = nameThresholdMismatch(ruleName, dsl);
@@ -2391,12 +2395,11 @@ public class DecomposeService {
 
     /**
      * 伴随要求护栏，声明在 semantic-roles.yml 的 dslCompanionRules。
-     * 只有当所引条款原文确实声明了这项要求（含接地词）时才拦截，
-     * 条款没声明就放行，避免一个政策的判定形状跨政策误杀其它政策的规则。
+     * 只有接地文本确实声明了这项要求（含接地词）时才拦截，没声明就放行。
+     * groundScope=item 时接地文本是该项加引导句；否则是整段条款。没有该项文本时退回整段。
      */
-    private String companionRuleReject(String ruleName, JsonNode dsl, String clauseText) {
+    private String companionRuleReject(String ruleName, JsonNode dsl, String clauseText, String itemGround) {
         String name = normalizeForMatch(ruleName);
-        String ground = normalizeForMatch(clauseText);
         for (DslCompanionRule g : lexiconRegistry.lexicon().getDslCompanionRules()) {
             if (g.getReason() == null || g.getField() == null || g.getGroundPhrases().isEmpty()) continue;
             if (!containsAny(name, g.getNamePhrases().toArray(new String[0]))) continue;
@@ -2405,10 +2408,60 @@ public class DecomposeService {
             if (!g.getRequireConditions().isEmpty()
                     && conditionsAllMet(dsl, g.getRequireConditions())) continue;
             if (!conditionsAllMet(dsl, g.getWhenConditions())) continue;
-            if (!containsAny(ground, g.getGroundPhrases().toArray(new String[0]))) continue;
+            String source = "item".equals(g.getGroundScope()) && itemGround != null && !itemGround.isBlank()
+                    ? itemGround : clauseText;
+            if (!containsAny(normalizeForMatch(source), g.getGroundPhrases().toArray(new String[0]))) continue;
             return g.getReason();
         }
         return null;
+    }
+
+    /**
+     * 项级接地文本：该项原文，加上同一条款里它前面最近的列举引导句。
+     * 更早的事项即使含接地词也不算进这一项。
+     */
+    String companionItemGround(ClauseItem item, List<ClauseItem> allItems) {
+        if (item == null || item.getItemText() == null || item.getItemText().isBlank()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        String intro = governingIntroText(item, allItems);
+        if (!intro.isBlank()) {
+            sb.append(intro.trim()).append('\n');
+        }
+        sb.append(item.getItemText().trim());
+        return sb.toString();
+    }
+
+    /** 同一条款内、位于该项之前、且离它最近的列举引导句。 */
+    private String governingIntroText(ClauseItem item, List<ClauseItem> allItems) {
+        if (item == null || allItems == null || item.getClauseId() == null) {
+            return "";
+        }
+        int itemIndex = allItems.indexOf(item);
+        ClauseItem nearest = null;
+        int nearestIndex = -1;
+        for (int i = 0; i < allItems.size(); i++) {
+            ClauseItem candidate = allItems.get(i);
+            if (candidate == null || candidate == item || candidate.getItemText() == null) continue;
+            if (candidate.getId() != null && candidate.getId().equals(item.getId())) continue;
+            if (!item.getClauseId().equals(candidate.getClauseId())) continue;
+            if (!isBeforeItem(candidate, item, i, itemIndex)) continue;
+            if (!isListIntro(candidate.getItemText())) continue;
+            if (nearest == null || isBeforeItem(nearest, candidate, nearestIndex, i)) {
+                nearest = candidate;
+                nearestIndex = i;
+            }
+        }
+        return nearest == null || nearest.getItemText() == null ? "" : nearest.getItemText();
+    }
+
+    /** a 是否排在 b 前面。两边都有序号时按序号，否则按列表位置。 */
+    private static boolean isBeforeItem(ClauseItem a, ClauseItem b, int indexA, int indexB) {
+        if (a.getSeq() != null && b.getSeq() != null) {
+            return a.getSeq() < b.getSeq();
+        }
+        return indexA >= 0 && indexB >= 0 && indexA < indexB;
     }
 
     /**
