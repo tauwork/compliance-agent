@@ -392,6 +392,7 @@ const looseRules = computed(() => {
 })
 const REASON_LABEL = {
   definitional: '定义性', procedure: '程序性', aggregate: '需聚合', optional_item: '可选事项',
+  direct_procedure: '程序性表述',
   missing_field: '缺字段', invalid_dsl: '条件被拦', evidence_mismatch: '依据不符',
   permission_not_covered: '合法情形', permission_covered: '例外覆盖',
   open_list: '开放列举', duplicate_rule: '重复', checklist: '核查清单',

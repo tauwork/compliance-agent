@@ -85,6 +85,8 @@ public class DecomposeService {
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
             "DIRECT_AGREEMENT", "direct_agreement_lawfulness");
+    /** 程序性「不得直接采用」表述短语：含这些短语的条款项不作为规则点（「直接」无法用字段表达）。 */
+    private static final List<String> DIRECT_PROCEDURE_PHRASES = List.of("不得直接采用");
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -1012,6 +1014,12 @@ public class DecomposeService {
             if (containsOptionalPhrase(item.getItemText())) {
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("optional_item",
                         "含「如有」等可选表述的条款项，不作为规则点",
+                        List.of(), dsl.toString()));
+                continue;
+            }
+            if (containsDirectProcedurePhrase(item.getItemText())) {
+                gaps.put(item.getId(), new RuleCoverageService.GapInfo("direct_procedure",
+                        "含「不得直接采用」等程序性表述的条款项，不作为规则点",
                         List.of(), dsl.toString()));
                 continue;
             }
@@ -2445,6 +2453,16 @@ public class DecomposeService {
         String compact = text.replaceAll("\\s+", "");
         for (String p : phrases) {
             if (p != null && !p.isBlank() && compact.contains(p)) return true;
+        }
+        return false;
+    }
+
+    /** 条款项含「不得直接采用」等程序性表述时，不作为规则点（「直接」无法用字段表达）。 */
+    static boolean containsDirectProcedurePhrase(String text) {
+        if (text == null || text.isBlank()) return false;
+        String compact = text.replaceAll("\\s+", "");
+        for (String p : DIRECT_PROCEDURE_PHRASES) {
+            if (compact.contains(p)) return true;
         }
         return false;
     }
