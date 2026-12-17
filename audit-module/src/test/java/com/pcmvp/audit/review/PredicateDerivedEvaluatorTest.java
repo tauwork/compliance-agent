@@ -17,8 +17,7 @@ import static org.mockito.Mockito.when;
 
 class PredicateDerivedEvaluatorTest {
 
-    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]},"
-            + "{\"branch\":\"QUALIFIED_CIRCUMSTANCE\",\"dsl\":[{\"field\":\"single_source_support\",\"op\":\"eq\",\"value\":\"COMPLETE\"}]}]";
+    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]}]";
 
     @Test
     void appliesFieldMismatchDoesNotProduceDerivedField() {
@@ -40,43 +39,21 @@ class PredicateDerivedEvaluatorTest {
     }
 
     @Test
-    void supportCompleteGivesLawful() {
-        Map<String, Object> fact = new HashMap<>();
-        fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
-        fact.put("bidder_count", 2);
-        fact.put("single_source_support", "COMPLETE");
-        evaluator(singleRow()).evaluate(fact);
-        assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
-    }
-
-    @Test
-    void supportMissingAndQuantityNotMetGivesUnlawful() {
-        Map<String, Object> fact = new HashMap<>();
-        fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
-        fact.put("bidder_count", 2);
-        fact.put("single_source_support", "MISSING");
-        evaluator(singleRow()).evaluate(fact);
-        assertEquals("UNLAWFUL", fact.get("single_source_lawfulness"));
-    }
-
-    @Test
-    void supportAbsentAndQuantityNotMetGivesUnverified() {
+    void quantityNotMetGivesUnverifiedForManualReview() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
         fact.put("bidder_count", 2);
         evaluator(singleRow()).evaluate(fact);
         assertEquals("UNVERIFIED", fact.get("single_source_lawfulness"));
+        assertFalse(fact.containsKey("direct_agreement_lawfulness"));
     }
 
     @Test
-    void allBranchesDefinitelyFalseGivesUnlawful() {
+    void quantityAbsentGivesUnverifiedForManualReview() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
-        fact.put("bidder_count", 2);
-        fact.put("single_source_support", "MISSING");
         evaluator(singleRow()).evaluate(fact);
-        assertEquals("UNLAWFUL", fact.get("single_source_lawfulness"));
-        assertFalse(fact.containsKey("direct_agreement_lawfulness"));
+        assertEquals("UNVERIFIED", fact.get("single_source_lawfulness"));
     }
 
     private static RulePredicate singleRow() {

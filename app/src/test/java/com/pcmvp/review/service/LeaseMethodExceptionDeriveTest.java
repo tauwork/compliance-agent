@@ -20,20 +20,22 @@ import static org.mockito.Mockito.when;
 
 class LeaseMethodExceptionDeriveTest {
 
-    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]},"
-            + "{\"branch\":\"QUALIFIED_CIRCUMSTANCE\",\"dsl\":[{\"field\":\"single_source_support\",\"op\":\"eq\",\"value\":\"COMPLETE\"}]}]";
+    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]}]";
 
     private final DocumentAuditService service = service();
 
     @Test
-    void formSupportCompleteAndSingleSourceGivesLawful() {
+    void legacySupportFormFieldsAreIgnored() {
         BizDocument doc = new BizDocument();
-        doc.setFormJson("{\"leaseTradeMethod\":\"SINGLE_SOURCE_NEGOTIATION\",\"singleSourceSupport\":\"COMPLETE\"}");
+        doc.setFormJson("{\"leaseTradeMethod\":\"SINGLE_SOURCE_NEGOTIATION\","
+                + "\"singleSourceSupport\":\"COMPLETE\",\"directAgreementSupport\":\"MISSING\"}");
         Map<String, Object> fact = new HashMap<>();
         assertTrue(service.mergeLeaseForm(doc, fact));
-        assertEquals("COMPLETE", fact.get("single_source_support"));
+        assertEquals("SINGLE_SOURCE_NEGOTIATION", fact.get("lease_trade_method"));
+        assertFalse(fact.containsKey("single_source_support"));
+        assertFalse(fact.containsKey("direct_agreement_support"));
         service.derive(fact);
-        assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
+        assertEquals("UNVERIFIED", fact.get("single_source_lawfulness"));
     }
 
     @Test
@@ -51,21 +53,10 @@ class LeaseMethodExceptionDeriveTest {
     void llmExtractedDerivedFieldIsOverwrittenByDeterministicEvaluation() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
-        fact.put("bidder_count", 2);
-        fact.put("single_source_support", "COMPLETE");
+        fact.put("bidder_count", 1);
         fact.put("single_source_lawfulness", "UNLAWFUL");
         service.derive(fact);
         assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
-    }
-
-    @Test
-    void invalidSupportValueIsNotWritten() {
-        BizDocument doc = new BizDocument();
-        doc.setFormJson("{\"singleSourceSupport\":\"YES\",\"directAgreementSupport\":\"MISSING\"}");
-        Map<String, Object> fact = new HashMap<>();
-        assertTrue(service.mergeLeaseForm(doc, fact));
-        assertFalse(fact.containsKey("single_source_support"));
-        assertEquals("MISSING", fact.get("direct_agreement_support"));
     }
 
     @SuppressWarnings("unchecked")

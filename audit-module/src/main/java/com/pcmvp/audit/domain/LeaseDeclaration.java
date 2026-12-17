@@ -37,10 +37,6 @@ public class LeaseDeclaration {
     private String leaseMethod;          // PUBLIC / NON_PUBLIC
     /** 交易方式：OPEN_BIDDING/AUCTION/COMPETITIVE_NEGOTIATION/SINGLE_SOURCE_NEGOTIATION/DIRECT_AGREEMENT/OTHER；与 leaseMethod 独立 */
     private String leaseTradeMethod;
-    /** 单一来源谈判合法例外的通用证明材料事实：COMPLETE / MISSING。 */
-    private String singleSourceSupport;
-    /** 直接协议合法例外的通用证明材料事实：COMPLETE / MISSING。 */
-    private String directAgreementSupport;
     private String nonpublicReason;      // R1..R6 / UNSPECIFIED
     private String nonpublicSupport;     // COMPLETE / MISSING
     private String entityType;           // GENERAL / UNHOOKED / INST_ENTERPRISE

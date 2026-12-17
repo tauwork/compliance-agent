@@ -347,7 +347,7 @@ function applyLeaseForm(source) {
 function blankLeaseForm() {
   return {
     tradeType: '物业租赁', applyDate: '', onExchange: '', leaseTradeMethod: '',
-    singleSourceSupport: '', directAgreementSupport: '', subleaseSupport: '', partiesA: [], partiesB: [], partiesC: [],
+    subleaseSupport: '', partiesA: [], partiesB: [], partiesC: [],
     contractNo: '', signType: '', propertyPick: '手动输入', propertyName: '', tenantAddress: '',
     leaseArea: '', ownership: '', guidePrice: '', rentType: '', splitUnitPrice: '', leaseStart: '',
     leaseEnd: '', rentIncrease: '', freePeriod: '', deposit: '', purpose: '', waterFee: '',

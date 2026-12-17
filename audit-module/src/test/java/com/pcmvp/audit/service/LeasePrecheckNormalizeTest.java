@@ -18,8 +18,7 @@ import static org.mockito.Mockito.when;
 
 class LeasePrecheckNormalizeTest {
 
-    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]},"
-            + "{\"branch\":\"QUALIFIED_CIRCUMSTANCE\",\"dsl\":[{\"field\":\"single_source_support\",\"op\":\"eq\",\"value\":\"COMPLETE\"}]}]";
+    private static final String SINGLE_BRANCHES = "[{\"branch\":\"SINGLE_INTENT\",\"dsl\":[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1}]}]";
 
     @Test
     void singleBidderAndSingleSourceNegotiationIsLawful() {
@@ -29,12 +28,20 @@ class LeasePrecheckNormalizeTest {
         LeaseDeclaration d = new LeaseDeclaration();
         d.setLeaseTradeMethod("SINGLE_SOURCE_NEGOTIATION");
         d.setBidderCount(1);
-        d.setSingleSourceSupport("");
-        d.setDirectAgreementSupport("");
         Map<String, Object> fact = service.normalize(d);
-        assertEquals("", fact.get("single_source_support"));
-        assertEquals("", fact.get("direct_agreement_support"));
         assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
+    }
+
+    @Test
+    void singleSourceWithoutSingleBidderIsUnverified() {
+        LeasePrecheckService service = new LeasePrecheckService(
+                null, null, null, null, null, evaluator(),
+                new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
+        LeaseDeclaration d = new LeaseDeclaration();
+        d.setLeaseTradeMethod("SINGLE_SOURCE_NEGOTIATION");
+        d.setBidderCount(2);
+        Map<String, Object> fact = service.normalize(d);
+        assertEquals("UNVERIFIED", fact.get("single_source_lawfulness"));
     }
 
     @Test
@@ -44,8 +51,6 @@ class LeasePrecheckNormalizeTest {
                 new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
         LeaseDeclaration d = new LeaseDeclaration();
         d.setLeaseTradeMethod("");
-        d.setSingleSourceSupport("");
-        d.setDirectAgreementSupport("");
         d.setOriginalLeaseAreaSqm(new java.math.BigDecimal("120.50"));
         d.setOriginalLeaseTermMonths(null);
         d.setHasRentFreeClause(null);
@@ -68,16 +73,12 @@ class LeasePrecheckNormalizeTest {
                 new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
         LeaseDeclaration d = new LeaseDeclaration();
         d.setLeaseTradeMethod("");
-        d.setSingleSourceSupport("");
-        d.setDirectAgreementSupport("");
         d.setSubleaseSupport("COMPLETE");
         Map<String, Object> fact = service.normalize(d);
         assertEquals("COMPLETE", fact.get("sublease_support"));
 
         LeaseDeclaration empty = new LeaseDeclaration();
         empty.setLeaseTradeMethod("");
-        empty.setSingleSourceSupport("");
-        empty.setDirectAgreementSupport("");
         Map<String, Object> emptyFact = service.normalize(empty);
         assertEquals("", emptyFact.get("sublease_support"));
     }

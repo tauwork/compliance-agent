@@ -949,7 +949,6 @@ function dimensionText(dim) {
     lease_area_sqm: '面积', monthly_rent: '月租金', public_notice_days: '公示期限',
     lease_term_months: '租赁期限', platform_type: '发布渠道', change_type: '变更类型',
     lease_method: '招租方式', lease_trade_method: '交易方式',
-    single_source_support: '单一来源例外证明', direct_agreement_support: '直接协议例外证明',
     single_source_lawfulness: '单一来源合法性', direct_agreement_lawfulness: '直接协议合法性',
     sublease_support: '转租分租例外证明',
     tenant_type: '承租对象', contract_type: '合同类型',

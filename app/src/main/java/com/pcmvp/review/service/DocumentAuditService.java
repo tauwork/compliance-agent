@@ -236,14 +236,6 @@ public class DocumentAuditService {
         if (LEASE_TRADE_METHODS.contains(tradeMethod)) {
             fact.put("lease_trade_method", tradeMethod);
         }
-        String singleSourceSupport = text(form.get("singleSourceSupport"));
-        if (EXCEPTION_SUPPORT_VALUES.contains(singleSourceSupport)) {
-            fact.put("single_source_support", singleSourceSupport);
-        }
-        String directAgreementSupport = text(form.get("directAgreementSupport"));
-        if (EXCEPTION_SUPPORT_VALUES.contains(directAgreementSupport)) {
-            fact.put("direct_agreement_support", directAgreementSupport);
-        }
         String subleaseSupport = text(form.get("subleaseSupport"));
         if (EXCEPTION_SUPPORT_VALUES.contains(subleaseSupport)) {
             fact.put("sublease_support", subleaseSupport);
@@ -461,12 +453,10 @@ public class DocumentAuditService {
         if (wanted.contains("single_source_lawfulness")) {
             wanted.add("lease_trade_method");
             wanted.add("bidder_count");
-            wanted.add("single_source_support");
         }
         if (wanted.contains("direct_agreement_lawfulness")) {
             wanted.add("lease_trade_method");
             wanted.add("bidder_count");
-            wanted.add("direct_agreement_support");
         }
         if (wanted.contains("days_to_expiry")) {
             wanted.add("contract_end_date");
@@ -524,8 +514,6 @@ public class DocumentAuditService {
             case "extension_months" -> numberAfter(text, "延续期限", "顺延期限");
             case "lease_method" -> LeaseMethodTextParser.extractLeaseMethod(text);
             case "lease_trade_method" -> LeaseMethodTextParser.extractTradeMethod(text);
-            case "single_source_support" -> support(textAfter(text, "单一来源情形证明材料", "单一来源适用情形证明"));
-            case "direct_agreement_support" -> support(textAfter(text, "直接协议适用情形证明", "协议租赁适用情形证明"));
             case "sublease_support" -> support(textAfter(text, "转租分租例外证明", "转租、分租例外证明", "同意转租证明材料"));
             case "nonpublic_reason" -> mapReason(textAfter(text, "非公开理由", "非公开情形", "出租理由"));
             case "nonpublic_support" -> support(textAfter(text, "证明材料", "说明材料", "证明文件"));

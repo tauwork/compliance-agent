@@ -52,7 +52,7 @@ class TradeMethodBundleSplitTest {
     void singleMethodIsNotSplit() throws Exception {
         String dsl = "[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":1},"
                 + "{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
-                + "{\"field\":\"single_source_lawfulness\",\"op\":\"eq\",\"value\":\"UNLAWFUL\"}]";
+                + "{\"field\":\"single_source_lawfulness\",\"op\":\"eq\",\"value\":\"UNVERIFIED\"}]";
         assertNull(service.splitBundledLowTradeMethods(om.readTree(dsl)));
     }
 }

@@ -130,14 +130,14 @@ public class LeaseDocumentService {
             String system = "你是租赁合同的表单抽取器。只输出一个 JSON 对象，不要 Markdown，不要解释。"
                     + "只填写合同原文能直接确认的值，确认不了的字符串留空、数字留 null、名单留空数组。禁止猜测。";
             String user = "从下面的合同抽取资产租赁单据字段，键名必须使用这些英文键："
-                    + "tradeType, applyDate, onExchange, leaseTradeMethod, singleSourceSupport, directAgreementSupport, subleaseSupport, partiesA, partiesB, partiesC, contractNo, signType, "
+                    + "tradeType, applyDate, onExchange, leaseTradeMethod, subleaseSupport, partiesA, partiesB, partiesC, contractNo, signType, "
                     + "propertyPick, propertyName, tenantAddress, leaseArea, ownership, guidePrice, rentType, "
                     + "splitUnitPrice, leaseStart, leaseEnd, rentIncrease, freePeriod, deposit, purpose, "
                     + "waterFee, electricFee, gasFee, propertyFee, otherFee, remark。"
                     + "tradeType 固定为物业租赁。leaseTradeMethod 只能取 OPEN_BIDDING、AUCTION、"
                     + "COMPETITIVE_NEGOTIATION、SINGLE_SOURCE_NEGOTIATION、DIRECT_AGREEMENT、OTHER 或留空，"
                     + "只填合同文本明确采用的一个交易方式。"
-                    + "singleSourceSupport、directAgreementSupport、subleaseSupport 只能取 COMPLETE、MISSING 或留空。"
+                    + "subleaseSupport 只能取 COMPLETE、MISSING 或留空。"
                     + "propertyPick 只能是选择绑定或手动输入。"
                     + "rentType 只能是正常租金或其他类租金。splitUnitPrice、rentIncrease 只能是是或否。"
                     + "freePeriod 只能是无、十五日、一个月、两个月、三个月、四个月、六个月、八个月、其它。"
@@ -446,8 +446,6 @@ public class LeaseDocumentService {
         form.put("applyDate", "");
         form.put("onExchange", "");
         form.put("leaseTradeMethod", "");
-        form.put("singleSourceSupport", "");
-        form.put("directAgreementSupport", "");
         form.put("subleaseSupport", "");
         form.put("partiesA", List.of());
         form.put("partiesB", List.of());
@@ -484,8 +482,6 @@ public class LeaseDocumentService {
         FIELD_LABELS.put("applyDate", "申请日期");
         FIELD_LABELS.put("onExchange", "是否上交易平台");
         FIELD_LABELS.put("leaseTradeMethod", "交易方式");
-        FIELD_LABELS.put("singleSourceSupport", "单一来源例外证明");
-        FIELD_LABELS.put("directAgreementSupport", "直接协议例外证明");
         FIELD_LABELS.put("subleaseSupport", "转租分租例外证明");
         FIELD_LABELS.put("contractNo", "合同编号");
         FIELD_LABELS.put("signType", "签约类型");
@@ -511,8 +507,6 @@ public class LeaseDocumentService {
         FIELD_RULES.put("applyDate", "判断申请是否发生在签约之前，日期是否齐全");
         FIELD_RULES.put("onExchange", "判断应否进场交易；不进场的，判断是否属于未达规模等免进场情形");
         FIELD_RULES.put("leaseTradeMethod", "判断实际采用的交易方式是否符合规定（与合格意向承租人数量及适用情形匹配）");
-        FIELD_RULES.put("singleSourceSupport", "判断单一来源谈判是否属于合法例外：核对符合条件的意向承租人数量是否仅为1个，或是否已提供单一来源适用情形证明材料");
-        FIELD_RULES.put("directAgreementSupport", "判断直接协议是否属于合法例外：核对是否符合直接协议适用情形并已提供相应证明材料");
         FIELD_RULES.put("subleaseSupport", "判断同意承租人转租、分租是否属于合法例外：核对是否符合允许转租、分租的适用情形并已提供相应证明材料");
         FIELD_RULES.put("contractNo", "判断合同编号是否齐全，能否对应到这份合同");
         FIELD_RULES.put("signType", "判断新签或续签是否履行了对应的审批和决策");

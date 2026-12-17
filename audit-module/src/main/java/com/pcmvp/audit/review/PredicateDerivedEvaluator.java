@@ -16,7 +16,9 @@ import java.util.Map;
 
 /**
  * 例外谓词派生求值器：读取 rule_predicate 中启用的派生谓词行（branches / applies_field / applies_value），
- * 按分支三态求值结果写入派生字段（LAWFUL / UNLAWFUL / UNVERIFIED）。
+ * 按分支三态求值结果写入派生字段（LAWFUL / UNVERIFIED）。
+ * 分支只表达可由事实自动确认的合法情形：任一分支成立 → LAWFUL；否则无法自动确认合法 → UNVERIFIED，
+ * 由黄灯规则提示人工核查政策列举的例外情形（不自动判 UNLAWFUL）。
  * 只实现通用求值器，不认识任何具体政策的情形清单。
  */
 @Component
@@ -25,7 +27,6 @@ public class PredicateDerivedEvaluator {
     private static final Logger log = LoggerFactory.getLogger(PredicateDerivedEvaluator.class);
 
     public static final String LAWFUL = "LAWFUL";
-    public static final String UNLAWFUL = "UNLAWFUL";
     public static final String UNVERIFIED = "UNVERIFIED";
 
     private final RulePredicateMapper predicates;
@@ -93,22 +94,16 @@ public class PredicateDerivedEvaluator {
         if (arr == null || !arr.isArray() || arr.isEmpty()) {
             return null;
         }
-        boolean unknownBranch = false;
         for (JsonNode branch : arr) {
             JsonNode dsl = branch.path("dsl");
             if (!dsl.isArray() || dsl.isEmpty()) {
-                unknownBranch = true;
                 continue;
             }
-            String state = evaluateBranch(dsl, fact);
-            if ("TRUE".equals(state)) {
+            if ("TRUE".equals(evaluateBranch(dsl, fact))) {
                 return LAWFUL;
             }
-            if ("UNKNOWN".equals(state)) {
-                unknownBranch = true;
-            }
         }
-        return unknownBranch ? UNVERIFIED : UNLAWFUL;
+        return UNVERIFIED;
     }
 
     private String evaluateBranch(JsonNode dsl, Map<String, Object> fact) {

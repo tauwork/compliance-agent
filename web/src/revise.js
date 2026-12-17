@@ -14,7 +14,6 @@ export const FIELDS = {
     ['assetName', '租赁资产名称'], ['assetType', '资产类型'],
     ['leaseTermMonths', '租期（月）'], ['monthlyRent', '租金（万元/月）'],
     ['leaseMethod', '招租方式'], ['leaseTradeMethod', '交易方式'],
-    ['singleSourceSupport', '单一来源例外证明'], ['directAgreementSupport', '直接协议例外证明'],
     ['nonpublicReason', '非公开理由'], ['nonpublicSupport', '非公开材料'],
     ['entityType', '单位类型'], ['appraisedRent', '评估租金（万元/月）'], ['depositAmount', '押金（万元）'],
     ['rentArrears', '欠租（万元）'], ['extensionMonths', '延续执行（月）'], ['rentAdjustClause', '约定年度调租'],
@@ -122,7 +121,7 @@ export function showValue(key, value) {
     OPEN_BIDDING: '公开招标', AUCTION: '竞价', COMPETITIVE_NEGOTIATION: '竞争性谈判',
     SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
   }[value] || value
-  if (key === 'singleSourceSupport' || key === 'directAgreementSupport' || key === 'subleaseSupport') return {
+  if (key === 'subleaseSupport') return {
     COMPLETE: '已提供', MISSING: '未提供'
   }[value] || value
   if (key === 'nonpublicReason') return {

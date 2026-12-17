@@ -80,7 +80,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v10";
+    private static final String RULE_PROMPT_VERSION = "rule-v11";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
@@ -935,11 +935,11 @@ public class DecomposeService {
         sb.append("【关键】规则 DSL 描述的是「违规命中条件」——规则命中即预警。\n");
         sb.append("项的处理分层：\n");
         sb.append("1. 纯例外/合法情形项（role=PERMISSION 且已绑定 predicate_code）：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
-        sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则，");
-        sb.append("必须按具体方式拆成 reviewRequired=false / true 两条互斥规则（single_source_lawfulness、direct_agreement_lawfulness、nonpublic_lawfulness 各自独立）：");
-        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNLAWFUL → reviewRequired=false；");
-        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → reviewRequired=true 并填写 checkHint；");
-        sb.append("禁止使用 lawfulness neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条；");
+        sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则：");
+        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → reviewRequired=true 并填写 checkHint 提示人工核查是否属于政策规定的合法适用情形；");
+        sb.append("单一来源谈判（single_source_lawfulness）、直接协议（direct_agreement_lawfulness）的合法例外无法由材料自动确认，只生成这一条需人工复核的规则，不得生成 eq UNLAWFUL 的确定违规规则，也不得引用任何证明材料字段；");
+        sb.append("nonpublic_lawfulness 仍按字段指南拆成 eq UNLAWFUL 与 eq UNVERIFIED 两条互斥规则；");
+        sb.append("禁止使用 lawfulness neq LAWFUL / not_in [LAWFUL] 把不同处置混成一条；");
         sb.append("遵循就高不就低，允许集合内或更高竞争强度的方式不得写入违规命中条件；");
         sb.append("不得生成缺少例外派生字段的「裸判方式」规则。\n");
         sb.append("3. 文件应载明/明确某事项（如方案应当明确交易方式）：统一走 declaration_material 的 submitted/stated，不得用 lease_trade_method 取值 OTHER 判定「未明确」。\n");

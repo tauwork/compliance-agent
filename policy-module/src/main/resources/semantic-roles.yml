@@ -207,7 +207,7 @@ predicateBindings:
     derivedField: direct_agreement_lawfulness
     appliesField: lease_trade_method
     appliesValue: DIRECT_AGREEMENT
-    branches: '[{"branch":"SOLE_BIDDER","dsl":[{"field":"lease_method","op":"eq","value":"PUBLIC"},{"field":"bidder_count","op":"eq","value":1}]},{"branch":"QUALIFIED_CIRCUMSTANCE","dsl":[{"field":"direct_agreement_support","op":"eq","value":"COMPLETE"}]}]'
+    branches: '[{"branch":"SOLE_BIDDER","dsl":[{"field":"lease_method","op":"eq","value":"PUBLIC"},{"field":"bidder_count","op":"eq","value":1}]}]'
   - textContainsAny: [单一来源]
     code: SINGLE_SOURCE_LAWFUL
     name: 单一来源合法情形
@@ -215,7 +215,7 @@ predicateBindings:
     derivedField: single_source_lawfulness
     appliesField: lease_trade_method
     appliesValue: SINGLE_SOURCE_NEGOTIATION
-    branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]},{"branch":"QUALIFIED_CIRCUMSTANCE","dsl":[{"field":"single_source_support","op":"eq","value":"COMPLETE"}]}]'
+    branches: '[{"branch":"SINGLE_INTENT","dsl":[{"field":"bidder_count","op":"eq","value":1}]}]'
 
 # ---- DSL 伴随要求护栏 ----
 # 条款原文声明了某项伴随要求（groundPhrases 接地词）时，规则里必须带上它；
@@ -377,12 +377,12 @@ dslNameRules:
   - namePhrases: ["明确交易方式"]
     field: lease_trade_method
     reason: 方案/文件应当明确交易方式属于应载明事项，使用 declaration_material 的 submitted/stated 表达，不能用 lease_trade_method 枚举判定
-  # 合法性派生字段必须拆红黄：确定违规（UNLAWFUL→红）与无法核验（UNVERIFIED→黄+checkHint）互斥两条
+  # 合法性派生字段不得用 neq/not_in LAWFUL 合并不同处置：按取值拆条，无法自动确认合法用 eq UNVERIFIED 黄灯
   - fieldSuffix: _lawfulness
     forbidValues: ["LAWFUL"]
     arrayContainsValues: ["LAWFUL"]
     forbidOps: ["neq", "not_in"]
-    reason: 合法性派生字段不得用 neq/not_in LAWFUL 把确定违规与无法核验混在一起；请拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint
+    reason: 合法性派生字段不得用 neq/not_in LAWFUL 合并不同处置；请按取值拆条：无法自动确认合法时用 lawfulness eq UNVERIFIED 生成 reviewRequired=true 规则并填写 checkHint（字段取值域含 UNLAWFUL 时再单独生成 eq UNLAWFUL 的确定违规规则）
 
 # ---- 引导句识别（列举引导段，子项从这里继承情态） ----
 introPhrases:

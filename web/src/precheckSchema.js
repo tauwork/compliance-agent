@@ -67,8 +67,6 @@ export const PRECHECK_SCHEMAS = {
             SINGLE_SOURCE_NEGOTIATION: '单一来源谈判', DIRECT_AGREEMENT: '直接协议', OTHER: '其他法定方式'
           }
         },
-        { key: 'singleSourceSupport', label: '单一来源例外证明', options: { COMPLETE: '已提供', MISSING: '未提供' } },
-        { key: 'directAgreementSupport', label: '直接协议例外证明', options: { COMPLETE: '已提供', MISSING: '未提供' } },
         {
           key: 'nonpublicReason', label: '非公开理由',
           options: {

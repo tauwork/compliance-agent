@@ -104,8 +104,6 @@ public class LeasePrecheckService {
         Map<String, Object> f = new HashMap<>();
         f.put("lease_method", d.getLeaseMethod() == null ? "" : d.getLeaseMethod());
         f.put("lease_trade_method", nz(d.getLeaseTradeMethod()));
-        f.put("single_source_support", nz(d.getSingleSourceSupport()));
-        f.put("direct_agreement_support", nz(d.getDirectAgreementSupport()));
         f.put("nonpublic_reason", d.getNonpublicReason() == null ? "" : d.getNonpublicReason());
         f.put("nonpublic_support", d.getNonpublicSupport() == null ? "" : d.getNonpublicSupport());
         f.put("entity_type", d.getEntityType() == null ? "" : d.getEntityType());

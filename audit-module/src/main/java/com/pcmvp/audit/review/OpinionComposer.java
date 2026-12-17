@@ -49,8 +49,6 @@ public class OpinionComposer {
             Map.entry("monthly_rent", "租金（万元/月）"),
             Map.entry("lease_method", "是否公开招租"),
             Map.entry("lease_trade_method", "交易方式"),
-            Map.entry("single_source_support", "单一来源例外证明"),
-            Map.entry("direct_agreement_support", "直接协议例外证明"),
             Map.entry("single_source_lawfulness", "单一来源合法性"),
             Map.entry("direct_agreement_lawfulness", "直接协议合法性"),
             Map.entry("nonpublic_reason", "非公开理由"),
