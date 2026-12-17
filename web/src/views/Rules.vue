@@ -769,11 +769,15 @@ const scopedResolved = computed(() => resolvedReviews.value.filter(item => revie
 const tableBase = computed(() => reviewStatus.value === 'pending' ? scopedReviews.value : scopedResolved.value)
 function reviewOwnRule(item) {
   if (!item) return null
-  const id = item.draftRuleId ?? item.right?.id ?? null
+  const id = item.decisionType === 'coverage'
+    ? (item.otherRuleId ?? item.right?.id ?? item.draftRuleId ?? null)
+    : (item.draftRuleId ?? item.right?.id ?? null)
   return id == null ? null : (rulesById.value.get(id) || null)
 }
 function needsManualMerge(item) {
-  return item?.decisionType === 'new_rule' && item.status === 'pending'
+  if (!item || item.status !== 'pending') return false
+  if (item.decisionType === 'coverage') return !!item.merge?.candidate
+  return item.decisionType === 'new_rule'
     && ['merge_group', 'merge_into'].includes(primaryKind(item))
 }
 const pendingMergeCount = computed(() => tableBase.value.filter(needsManualMerge).length)
@@ -794,9 +798,10 @@ function reviewPassesFilter(item) {
   return true
 }
 function reviewGroupKey(item) {
-  if (!item || item.decisionType !== 'new_rule' || item.status !== 'pending') return null
+  if (!item || item.status !== 'pending') return null
+  if (item.decisionType !== 'new_rule' && item.decisionType !== 'coverage') return null
   const m = item.merge || {}
-  if (m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) {
+  if (item.decisionType === 'new_rule' && m.kind === 'DRAFT_GROUP' && (m.groupSize || 0) > 1) {
     const ids = [...(m.groupRuleIds || [])].sort((a, b) => a - b).join('-')
     return `draft:${m.keeperRuleId ?? '?'}:${ids}`
   }
@@ -1223,7 +1228,7 @@ function reviewActions(type) {
   if (type === 'conflict') return [{ resolution: 'pick_left', label: '采用左边', type: 'primary' }, { resolution: 'pick_right', label: '采用右边', type: '' }]
   if (type === 'update') return [{ resolution: 'keep_published', label: '保留现行', type: '' }, { resolution: 'replace', label: '替换为新标准', type: 'primary' }]
   if (type === 'new_rule') return [{ resolution: 'approve', label: '通过', type: 'primary' }, { resolution: 'reject', label: '驳回', type: 'danger' }]
-  return [{ resolution: 'keep_both', label: '两条都进入预审', type: 'primary' }, { resolution: 'keep_wider', label: '只留更宽的一条', type: '' }]
+  return []
 }
 function familyTitle(plan) {
   const stage = plan?.stage || ''

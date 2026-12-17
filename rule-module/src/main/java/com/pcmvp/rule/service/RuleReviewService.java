@@ -117,6 +117,21 @@ public class RuleReviewService {
             }
             item.put("left", brief(leftId));
             item.put("right", brief(rightId));
+            if ("coverage".equals(row.getDecisionType())) {
+                Rule wider = widerRuleOf(row);
+                Rule narrower = row.getOtherRuleId() == null ? null : rules.selectById(row.getOtherRuleId());
+                if (wider != null && narrower != null && "published".equals(wider.getStatus())) {
+                    item.put("left", brief(wider.getId()));
+                    item.put("right", brief(narrower.getId()));
+                    Map<String, Object> merge = new LinkedHashMap<>();
+                    merge.put("mergeable", true);
+                    merge.put("kind", "PUBLISHED");
+                    merge.put("relation", "LOOSER");
+                    merge.put("candidate", brief(wider.getId()));
+                    merge.put("defaultAction", "merge_into");
+                    item.put("merge", merge);
+                }
+            }
             out.add(item);
         }
         mergeAdvisor.ifAvailable(advisor -> advisor.annotate(out));
@@ -200,7 +215,7 @@ public class RuleReviewService {
             case "conflict" -> resolveConflict(row, resolution);
             case "update" -> resolveUpdate(row, resolution);
             case "new_rule" -> resolveNew(row, resolution, targetRuleId);
-            case "coverage" -> resolveCoverage(row, resolution);
+            case "coverage" -> resolveCoverage(row, resolution, targetRuleId);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的待办");
         }
         row.setStatus("resolved");
@@ -382,14 +397,37 @@ public class RuleReviewService {
         }
     }
 
-    private void resolveCoverage(RuleReview row, String resolution) {
-        if ("keep_both".equals(resolution)) {
-            return;
+    private void resolveCoverage(RuleReview row, String resolution, Long targetRuleId) {
+        if (!"merge_into".equals(resolution)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请将条件更窄的规则并入更宽的已发布规则");
         }
-        if (!"keep_wider".equals(resolution)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择两条都留，或只留更宽的一条");
+        Rule target = mustPublishedTarget(targetRuleId);
+        Rule wider = widerRuleOf(row);
+        if (wider == null || !Objects.equals(wider.getId(), target.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "合并目标与待办不一致，请刷新后重试");
         }
-        retire(must(row.getOtherRuleId()));
+        Rule narrower = must(row.getOtherRuleId());
+        if (Boolean.FALSE.equals(narrower.getEffective()) || narrower.getMergedInto() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "待并入规则已处理，请刷新后重试");
+        }
+        boolean narrowerReview = RuleReviewPolicy.require(narrower.getReviewRequired(), "规则");
+        boolean targetReview = RuleReviewPolicy.require(target.getReviewRequired(), "规则");
+        if (narrowerReview != targetReview) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "命中后处置不同，不能并入");
+        }
+        RuleStrictness.Relation relation = RuleStrictness.compare(narrower.getDsl(), narrowerReview,
+                target.getDsl(), targetReview);
+        if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "待并入规则不比目标规则更窄，不能并入");
+        }
+        absorbSources(narrower, target, relation.name(), row);
+        markMerged(narrower, target.getId());
+        closeRelatedPending(narrower.getId(), "merge_into", row.getId());
+    }
+
+    private Rule widerRuleOf(RuleReview row) {
+        Long widerId = row.getPublishedRuleId() != null ? row.getPublishedRuleId() : row.getDraftRuleId();
+        return widerId == null ? null : rules.selectById(widerId);
     }
 
     private void rememberReject(RuleReview row, Rule loser) {
