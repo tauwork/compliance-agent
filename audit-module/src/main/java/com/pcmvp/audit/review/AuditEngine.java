@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 唯一判定入口。表单空值不触发条件；文本缺字段记无法判定，整单不能记绿。 */
+/** 唯一判定入口。表单空值不触发条件；文本缺字段记黄灯（待人工复核），整单不能记绿。 */
 @Service
 public class AuditEngine {
 
@@ -59,8 +59,8 @@ public class AuditEngine {
                 List<String> missing = eval.missingFields(rule, fact);
                 String labels = missing.stream().map(OpinionComposer::fieldLabel)
                         .reduce((a, b) -> a + "、" + b).orElse("");
-                gaps.add(rule.getCode() + " " + rule.getName() + " 待人工核查"
-                        + (labels.isEmpty() ? "（关键事实无法判断）" : "，缺少：" + labels));
+                gaps.add(rule.getCode() + " " + rule.getName() + "（黄灯 · 需人工复核）"
+                        + (labels.isEmpty() ? "：关键事实待补充" : "，缺少：" + labels));
             }
         }
         List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
@@ -83,8 +83,8 @@ public class AuditEngine {
 
     static String verdict(boolean noRules, List<RuleHit> hits, List<String> gaps) {
         if (noRules) return "UNCONFIGURED";
-        boolean red = hits.stream().anyMatch(h -> "红".equals(h.getSeverity()));
-        boolean yellow = hits.stream().anyMatch(h -> "黄".equals(h.getSeverity()));
+        boolean red = hits.stream().anyMatch(h -> com.pcmvp.rule.service.RuleSeverity.isRed(h.getSeverity()));
+        boolean yellow = hits.stream().anyMatch(h -> com.pcmvp.rule.service.RuleSeverity.isYellow(h.getSeverity()));
         if (red) return "RED";
         if (yellow) return "YELLOW";
         // 存在 UNDETERMINED 的适用规则（gaps）→ 黄灯，等待审核员人工核查

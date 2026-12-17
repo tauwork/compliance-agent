@@ -35,7 +35,11 @@ public class RuleTemplateEngine {
             if (!t.matches(clauseNo, clauseContent, itemNo, itemRole, itemText)) {
                 continue;
             }
-            out.add(new Match(t.resolvedName(itemNo), t.getSeverity(), serialize(t.getDsl())));
+            String severity = com.pcmvp.rule.service.RuleSeverity.normalize(t.getSeverity());
+            if (severity == null) {
+                throw new IllegalStateException("规则模板级别只能是红/黄：" + t.getSeverity());
+            }
+            out.add(new Match(t.resolvedName(itemNo), severity, serialize(t.getDsl())));
         }
         return out;
     }

@@ -179,7 +179,6 @@
             <el-option label="全部级别" value="all" />
             <el-option label="红" value="红" />
             <el-option label="黄" value="黄" />
-            <el-option label="蓝" value="蓝" />
           </el-select>
           <el-select v-model="enabled" style="width: 120px">
             <el-option label="全部启停" value="all" />
@@ -195,6 +194,7 @@
           <el-table-column label="规则" min-width="180">
             <template #default="{ row }">
               <div :title="row.name">{{ row.name }}</div>
+              <div v-if="row.severity === '黄' && row.checkHint" class="merge-hint">核查提示：{{ row.checkHint }}</div>
               <div v-if="mergedChildCodes(row).length" class="merge-hint">已合并 {{ mergedChildCodes(row).join('、') }}</div>
             </template>
           </el-table-column>
@@ -242,6 +242,7 @@
           <template v-if="active.mergedInto"> · 已并入 #{{ active.mergedInto }}</template>
         </div>
         <RuleSourceList :sources="sources" title="出处" />
+        <div v-if="active.severity === '黄' && active.checkHint" class="hint">核查提示：{{ active.checkHint }}</div>
         <el-form label-width="90px">
           <el-form-item label="所属规则集">
             <span>{{ ruleSetName(active.setId) }}</span>
@@ -491,6 +492,9 @@
         </div>
         <RuleSourceList :sources="singleDetailSources" title="待审条款依据" />
         <div v-if="!singleDetailSources.length" class="hint">依据：{{ reviewDlg.item.clauseNo || '—' }}</div>
+        <div v-if="reviewCheckHint(reviewDlg.item)" class="hint" style="margin-top: 8px">
+          核查提示：{{ reviewCheckHint(reviewDlg.item) }}
+        </div>
         <div v-if="reviewDlg.item.merge?.mergeable" class="meta" style="margin-top: 10px">
           <b>合并判断：</b>{{ mergeTagText(reviewDlg.item) }}
           <template v-if="reviewDlg.item.merge?.candidate && reviewDlg.item.merge.relation !== 'DRAFT_GROUP'">
@@ -908,6 +912,10 @@ function reviewSubline(item) {
 }
 function reviewSeverity(item) {
   return item.proposedSeverity || item.right?.severity || item.left?.severity || ''
+}
+function reviewCheckHint(item) {
+  if (!item || reviewSeverity(item) === '红') return ''
+  return item.proposedCheckHint || item.checkHint || item.right?.checkHint || ''
 }
 function reviewDslText(item) {
   const dsl = item.proposedDsl || item.right?.dsl || item.left?.dsl

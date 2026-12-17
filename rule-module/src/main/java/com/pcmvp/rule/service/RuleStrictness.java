@@ -174,9 +174,9 @@ public final class RuleStrictness {
     }
 
     public static int severity(String value) {
-        if ("红".equals(value) || "RED".equalsIgnoreCase(value)) return 3;
-        if ("黄".equals(value) || "YELLOW".equalsIgnoreCase(value)) return 2;
-        if ("蓝".equals(value) || "BLUE".equalsIgnoreCase(value)) return 1;
+        String normalized = RuleSeverity.normalize(value);
+        if (RuleSeverity.RED.equals(normalized)) return 3;
+        if (RuleSeverity.YELLOW.equals(normalized)) return 2;
         return 0;
     }
 

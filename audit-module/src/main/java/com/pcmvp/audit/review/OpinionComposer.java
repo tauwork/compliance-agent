@@ -154,9 +154,11 @@ public class OpinionComposer {
                 Rule representative = representative(group, index);
                 RuleHit first = group.get(0);
                 ObjectNode node = arr.addObject();
+                String severity = normalSeverity(representative == null ? first.getSeverity()
+                        : representative.getSeverity());
                 node.put("code", representative == null ? first.getCode() : representative.getCode());
                 node.put("name", representative == null ? first.getName() : representative.getName());
-                node.put("severity", representative == null ? first.getSeverity() : representative.getSeverity());
+                node.put("severity", severity);
                 node.put("status", "hit");
                 if (entry.getKey().startsWith("M:")) {
                     node.put("mergeKey", entry.getKey().substring(2));
@@ -166,6 +168,16 @@ public class OpinionComposer {
                 }
                 node.put("mergedCount", group.size());
                 fillReason(node, representative, fact, scope);
+                if (com.pcmvp.rule.service.RuleSeverity.YELLOW.equals(severity)) {
+                    String hint = groupCheckHint(group, index);
+                    if (hint == null || hint.isBlank()) {
+                        String name = node.path("name").asText("该规则");
+                        String ref = node.path("clauseRef").asText("");
+                        hint = "命中规则「" + name + "」" + (ref.isBlank() ? "" : "（依据" + ref + "）")
+                                + "，请人工复核后确认是否违规。";
+                    }
+                    node.put("checkHint", hint);
+                }
                 ArrayNode sourceNodes = node.putArray("sources");
                 Set<String> seen = new LinkedHashSet<>();
                 for (RuleHit hit : group) {
@@ -174,8 +186,11 @@ public class OpinionComposer {
                     ObjectNode source = sourceNodes.addObject();
                     source.put("code", rule.getCode());
                     source.put("name", rule.getName());
-                    source.put("severity", rule.getSeverity());
+                    source.put("severity", normalSeverity(rule.getSeverity()));
                     if (rule.getTier() != null) source.put("tier", rule.getTier());
+                    if (rule.getCheckHint() != null && !rule.getCheckHint().isBlank()) {
+                        source.put("checkHint", rule.getCheckHint());
+                    }
                     Citation citation = cite(rule, scope);
                     source.put("clauseRef", citation.label);
                     source.put("quote", citation.quote);
@@ -190,6 +205,8 @@ public class OpinionComposer {
                 node.put("clauseRef", "");
                 node.put("quote", "");
                 node.put("advice", gap);
+                node.put("reason", "MISSING_FACT");
+                node.put("checkHint", gap);
             }
             for (String note : coverage) {
                 ObjectNode node = arr.addObject();
@@ -206,6 +223,23 @@ public class OpinionComposer {
             log.warn("compose opinion failed hits={}", hits.size(), e);
             return "[]";
         }
+    }
+
+    private static String normalSeverity(String severity) {
+        String normalized = com.pcmvp.rule.service.RuleSeverity.normalize(severity);
+        return normalized == null ? com.pcmvp.rule.service.RuleSeverity.YELLOW : normalized;
+    }
+
+    /** 同一 mergeKey 分组内黄灯分支的 checkHint 不得因代表选择而丢失。 */
+    private String groupCheckHint(List<RuleHit> group, Map<String, Rule> index) {
+        for (RuleHit hit : group) {
+            Rule rule = index.get(hit.getCode());
+            if (rule == null) continue;
+            if (rule.getCheckHint() != null && !rule.getCheckHint().isBlank()) {
+                return rule.getCheckHint().trim();
+            }
+        }
+        return null;
     }
 
     /** 同一义务优先展示公司制度，其次展示等级更高的分支。 */
@@ -352,7 +386,7 @@ public class OpinionComposer {
                 case "QUALIFIED" -> "合格";
                 case "NOT_PROVIDED" -> "未提供";
                 case "UNQUALIFIED" -> "不合格";
-                case "UNVERIFIABLE" -> "无法判断";
+                case "UNVERIFIABLE" -> "核验待确认";
                 default -> null;
             };
             if (mapped != null) return mapped;

@@ -160,7 +160,7 @@ rulePatterns:
     value: ""
     kind: FACT
     name: 应报财政部门备案而未备案
-    severity: 黄
+    severity: 红
   - code: sublease-forbidden
     modality: OBLIGATION
     textContains: 不得转租
@@ -169,7 +169,7 @@ rulePatterns:
     value: "false"
     kind: FACT
     name: 合同未约定不得转租
-    severity: 黄
+    severity: 红
   - code: rent-below-appraisal
     modality: PROHIBITION
     textContains: 不得低于评估价
@@ -364,6 +364,12 @@ dslNameRules:
   - namePhrases: ["明确交易方式"]
     field: lease_trade_method
     reason: 方案/文件应当明确交易方式属于应载明事项，使用 declaration_material 的 submitted/stated 表达，不能用 lease_trade_method 枚举判定
+  # 合法性派生字段必须拆红黄：确定违规（UNLAWFUL→红）与无法核验（UNVERIFIED→黄+checkHint）互斥两条
+  - fieldSuffix: _lawfulness
+    forbidValues: ["LAWFUL"]
+    arrayContainsValues: ["LAWFUL"]
+    forbidOps: ["neq", "not_in"]
+    reason: 合法性派生字段不得用 neq/not_in LAWFUL 把确定违规与无法核验混在一起；请拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint
 
 # ---- 引导句识别（列举引导段，子项从这里继承情态） ----
 introPhrases:

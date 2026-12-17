@@ -113,6 +113,7 @@ class TieredTermRuleTest {
         assertEquals("出租期限超过10年（未满20年，例外待核查）", tierRule.getName());
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120},"
                 + "{\"field\":\"lease_term_months\",\"op\":\"lte\",\"value\":240}]", tierRule.getDsl());
+        assertEquals("黄", tierRule.getSeverity());
         assertTrue(tierRule.getCheckHint().contains("需人工核查"));
         assertTrue(tierRule.getCheckHint().contains("承租方是否属于例外情形"));
         assertTrue(tierRule.getCheckHint().contains("党政机关"));
@@ -120,6 +121,7 @@ class TieredTermRuleTest {
         Rule capRule = out.get(1);
         assertEquals("出租期限超过20年", capRule.getName());
         assertEquals("[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]", capRule.getDsl());
+        assertEquals("红", capRule.getSeverity());
         assertNull(capRule.getCheckHint());
         assertTrue(gaps.isEmpty());
     }

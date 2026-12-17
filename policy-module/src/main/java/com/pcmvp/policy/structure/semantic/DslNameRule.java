@@ -15,6 +15,7 @@ import java.util.List;
  *   <li>clausePhrases：所引条款原文包含任一词才检查。</li>
  *   <li>field：DSL 用到该字段才检查。</li>
  *   <li>forbidValues / arrayContainsValues：field 的取值命中其一才检查（数组值用后者）。</li>
+ *   <li>forbidOps / arrayContainsValues 组合：限定上述取值命中的操作符（如只拦 eq=... 与 not_in 包含 ...）。</li>
  *   <li>requireField / requireAnyFields：DSL 缺少要求的字段时拦截。</li>
  * </ol>
  * 没有 requireField/requireAnyFields 时，触发即拦截（用于“该字段不能表达该判定”类护栏）。
@@ -29,10 +30,14 @@ public class DslNameRule {
     private List<String> clausePhrases = new ArrayList<>();
     /** 触发字段：DSL 用到该字段才检查；空 = 不看 DSL 字段。 */
     private String field;
+    /** 触发字段后缀（按字段名通用匹配，如 _lawfulness）；空 = 不用后缀。 */
+    private String fieldSuffix;
     /** field 的标量取值命中其一才检查。 */
     private List<String> forbidValues = new ArrayList<>();
     /** field 的数组取值包含其一才检查。 */
     private List<String> arrayContainsValues = new ArrayList<>();
+    /** forbidValues/arrayContainsValues 只在这些操作符上生效；空 = 全部操作符。 */
+    private List<String> forbidOps = new ArrayList<>();
     /** DSL 必须包含该字段，缺失即拦截。 */
     private String requireField;
     /** DSL 必须包含其中任一字段，全缺即拦截。 */
@@ -72,6 +77,14 @@ public class DslNameRule {
         this.field = field;
     }
 
+    public String getFieldSuffix() {
+        return fieldSuffix;
+    }
+
+    public void setFieldSuffix(String fieldSuffix) {
+        this.fieldSuffix = fieldSuffix;
+    }
+
     public List<String> getForbidValues() {
         return forbidValues;
     }
@@ -86,6 +99,14 @@ public class DslNameRule {
 
     public void setArrayContainsValues(List<String> arrayContainsValues) {
         this.arrayContainsValues = arrayContainsValues == null ? new ArrayList<>() : arrayContainsValues;
+    }
+
+    public List<String> getForbidOps() {
+        return forbidOps;
+    }
+
+    public void setForbidOps(List<String> forbidOps) {
+        this.forbidOps = forbidOps == null ? new ArrayList<>() : forbidOps;
     }
 
     public String getRequireField() {

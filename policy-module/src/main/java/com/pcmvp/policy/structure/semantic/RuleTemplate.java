@@ -131,7 +131,15 @@ public class RuleTemplate {
     }
 
     public void setSeverity(String severity) {
-        this.severity = severity;
+        if (severity == null || severity.isBlank()) {
+            this.severity = severity;
+            return;
+        }
+        String normalized = com.pcmvp.rule.service.RuleSeverity.normalize(severity);
+        if (normalized == null) {
+            throw new IllegalArgumentException("规则模板级别只能是红/黄：" + severity);
+        }
+        this.severity = normalized;
     }
 
     public List<TemplateCondition> getDsl() {

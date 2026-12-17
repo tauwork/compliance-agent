@@ -25,7 +25,7 @@ public class Rule {
 
     private String name;
 
-    private String severity;      // 红/黄/蓝
+    private String severity;      // 红/黄（对外唯一口径）
 
     private String dsl;
 

@@ -143,8 +143,8 @@ const kpis = [
 
 const scenarioText = (s) => ({ asset: '资产处置', guarantee: '对外担保', lease: '资产租赁' }[s] || s)
 const segmentText = (s) => ({ GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[s] || '—')
-const resultType = (r) => r === 'RED' ? 'danger' : r === 'YELLOW' ? 'warning' : 'success'
-const resultText = (r) => ({ RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[r] || '绿')
+const resultType = (r) => r === 'RED' ? 'danger' : (r === 'YELLOW' || r === 'UNDETERMINED') ? 'warning' : r === 'PASS' ? 'success' : 'info'
+const resultText = (r) => ({ RED: '红', YELLOW: '黄灯 · 需人工复核', PASS: '绿', UNDETERMINED: '黄灯 · 需人工复核', UNCONFIGURED: '未配置可执行规则' }[r] || r || '—')
 
 const doVerify = async () => { chain.value = await verifyChain() }
 </script>

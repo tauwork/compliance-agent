@@ -56,6 +56,7 @@ class RulePlacementTest {
         Rule rule = new Rule();
         rule.setScenario("lease");
         rule.setLeaseSegment(segment);
+        rule.setSeverity("红");
         return rule;
     }
 

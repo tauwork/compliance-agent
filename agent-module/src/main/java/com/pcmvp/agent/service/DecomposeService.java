@@ -37,6 +37,7 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.service.RuleService;
+import com.pcmvp.rule.service.RuleSeverity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -76,7 +77,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v7";
+    private static final String RULE_PROMPT_VERSION = "rule-v8";
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -879,11 +880,11 @@ public class DecomposeService {
                 .append("，本批共 ").append(batch.size()).append(" 项。\n");
         sb.append("请仅对可量化判定的项生成规则 DSL 草稿，输出一个 JSON 对象：{\"rules\":[规则],\"needs\":[缺事实说明]}，没有内容时给空数组。\n");
         sb.append("rules 的每项：\n");
-        sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"severity\":\"红|黄|蓝\",");
+        sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"severity\":\"红|黄\",");
         sb.append("\"evidenceQuote\":\"逐字摘自该项原文的依据片段\",");
         sb.append("\"checkHint\":\"黄灯规则命中时给审核员的人工核查提示，仅黄灯规则填写，一句中文\",");
         sb.append("\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq|neq|gt|gte|lt|lte|in|lt_field\",\"value\":值}]}\n");
-        sb.append("灯色口径：红=条件成立即确定违规；黄=条件成立表示存在违规嫌疑、需要审核员人工核查（如材料/报告已提供但无法判断是否合格），黄灯规则必须填写 checkHint 说明人工核查什么；蓝=提示性。\n");
+        sb.append("灯色口径：红=条件成立即确定违规，不得填写 checkHint；黄=条件成立表示存在违规嫌疑或例外/无法核验/关键事实缺失、需要审核员人工复核（如材料/报告已提供但无法判断是否合格、存在未核实例外、UNVERIFIABLE 取值），黄灯规则必须填写 checkHint 说明人工核查什么。\n");
         sb.append("同一项若包含用「且」连接的多个独立禁止/条件要求（如免租期与期限是两个条件），必须分别生成规则并共用同一 itemRef，不得合并或丢弃。\n");
         sb.append("条款原文明确只适用于某种业务情形/阶段/主体，字段指南有对应适用范围字段时，规则 DSL 前部必须把该条件作为前置（例如字段指南中的生命周期/签约类型字段）；具体用哪个字段以字段指南说明为准。\n");
         sb.append("字段间比较方向：lt_field 表示「字段值 < value 指向的字段值」，方向必须对应违规命中条件；要求「本次不得超过原值」时写成「原值字段 lt_field 本次字段」。\n");
@@ -891,7 +892,7 @@ public class DecomposeService {
         appendFieldGuide(sb, domain);
         sb.append("【核验状态枚举拆红黄】若字段指南中某枚举字段声明了「无法判断」取值（unknownValue）或说明包含未提供/不合格/无法判断等核验状态，且条款要求某材料/报告合格或经第三方评估/审批确定的：确定不满足的取值生成红灯规则；无法判断的取值生成黄灯规则并填写 checkHint；不得用 declaration_material 的 submitted/stated 替代；字段和取值域一律以字段指南为准。字段指南没有对应状态字段时才写入 needs。\n");
         sb.append("needs 的每项：{\"itemRef\":\"<itemKey>\",\"neededFact\":\"判定该项所必需、但字段指南里没有的事实，写成一句可用「是/否」回答的话，例如：该文件是否写明了本项要求的内容\",");
-        sb.append("\"severity\":\"红|黄|蓝\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
+        sb.append("\"severity\":\"红|黄\",\"evidenceQuote\":\"逐字摘自该项原文的依据片段\"}\n");
         sb.append("【应提交材料 / 应载明内容类条款的统一表达】\n");
         sb.append("条款要求单位提交、提供、附上、出具某份材料/文件/报告/证明/意见/方案/批文/承诺函，");
         sb.append("或要求合同/文件应当载明、写明、明确、包括某些内容时，不要用其他字段表达，也不要自造字段，");
@@ -923,8 +924,10 @@ public class DecomposeService {
         sb.append("项的处理分层：\n");
         sb.append("1. 纯例外/合法情形项（role=PERMISSION 且已绑定 predicate_code）：仍不单独生成命中规则，只作为例外谓词分支，由引用它的违规规则联动判定。\n");
         sb.append("2. 条件性允许选择项（role=PERMISSION 且带可判条件字段）：可反向生成「违规命中条件」规则，");
-        sb.append("形态为：条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 neq LAWFUL；");
-        sb.append("必须按具体方式拆分规则（不同方式的例外派生字段不同，如单一来源一条、直接协议一条）；");
+        sb.append("必须按具体方式拆成红/黄两条互斥规则（single_source_lawfulness、direct_agreement_lawfulness、nonpublic_lawfulness 各自独立）：");
+        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNLAWFUL → 红灯；");
+        sb.append("条件成立 AND lease_trade_method 采用被排除的低阶方式 AND 对应 lawfulness 派生字段 eq UNVERIFIED → 黄灯并填写 checkHint；");
+        sb.append("禁止使用 lawfulness neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条；");
         sb.append("遵循就高不就低，允许集合内或更高竞争强度的方式不得写入违规命中条件；");
         sb.append("不得生成缺少例外派生字段的「裸判方式」规则。\n");
         sb.append("3. 文件应载明/明确某事项（如方案应当明确交易方式）：统一走 declaration_material 的 submitted/stated，不得用 lease_trade_method 取值 OTHER 判定「未明确」。\n");
@@ -975,7 +978,11 @@ public class DecomposeService {
         for (JsonNode n : arr) {
             String ruleName = n.path("name").asText("规则草稿");
             String quote = n.path("evidenceQuote").asText("");
-            String checkHint = parseCheckHint(n);
+            String severity = normalizeDraftSeverity(n.path("severity").asText("黄"));
+            String checkHint = parseCheckHint(n, severity);
+            if (RuleSeverity.isYellow(severity) && checkHint == null) {
+                checkHint = fallbackCheckHint(ruleName, clause);
+            }
             ClauseItem item = resolveItem(batch, clause, n);
             if (item == null) {
                 log.warn("llm rule item ref not matched policyId={} clause={} itemRef={}",
@@ -1019,7 +1026,6 @@ public class DecomposeService {
             if (item == null) continue;
             String reject = dslRejectReason(dsl, domain, ruleName, clause);
             if (reject == null) {
-                String severity = n.path("severity").asText("黄");
                 List<Rule> tiered = tieredTermRules(p, clause, item, ruleName, severity, quote, domain, dsl,
                         batch, allItems, refClausesByItem, gaps, checkHint);
                 if (tiered != null) {
@@ -1041,7 +1047,7 @@ public class DecomposeService {
                 // OTHER 桶先暂存：其他类档 = 同批列举档的补集，可确定性改写（2026-12-14 定案）；
                 // 改写失败时维持拒绝、落回 gap，行为与直接拒绝一致。
                 if (isOtherBucketUse(dsl)) {
-                    otherBuckets.add(new OtherBucketDraft(ruleName, n.path("severity").asText("黄"),
+                    otherBuckets.add(new OtherBucketDraft(ruleName, severity,
                             quote, clause, item, domain, dsl, checkHint));
                     continue;
                 }
@@ -1056,13 +1062,14 @@ public class DecomposeService {
                 gaps.put(item.getId(), gap);
                 continue;
             }
-            Rule r = buildDraftRule(p, clause, item, ruleName, n.path("severity").asText("黄"),
+            Rule r = buildDraftRule(p, clause, item, ruleName, severity,
                     quote, domain, dsl);
             if (r == null) {
                 gaps.put(item.getId(), RuleCoverageService.GapInfo.systemError("规则条件序列化失败，可重新拆解"));
                 continue;
             }
-            r.setCheckHint(checkHint);
+            r.setSeverity(severity);
+            r.setCheckHint(RuleSeverity.isYellow(severity) ? checkHint : null);
             out.add(r);
         }
         rewriteOtherBuckets(p, out, otherBuckets, gaps);
@@ -1097,7 +1104,8 @@ public class DecomposeService {
             Rule r = buildDraftRule(p, ob.clause(), ob.item(), ob.ruleName(), ob.severity(),
                     ob.quote(), ob.domain(), rewritten);
             if (r == null) continue;
-            r.setCheckHint(ob.checkHint());
+            r.setSeverity(normalizeDraftSeverity(ob.severity()));
+            r.setCheckHint(RuleSeverity.isYellow(r.getSeverity()) ? ob.checkHint() : null);
             out.add(r);
             gaps.remove(ob.item().getId());
             log.info("other bucket rewritten to complement policyId={} clause={} item={} notIn={}",
@@ -1218,16 +1226,24 @@ public class DecomposeService {
                     "租期分档改写被护栏拦截：" + (tierReject != null ? tierReject : capReject), dsl.toString()));
             return List.of();
         }
-        Rule tier = buildDraftRule(p, clause, item, tierName, severity, quote, domain, tierDsl);
-        Rule cap = buildDraftRule(p, clause, item, capName, severity, quote, domain, capDsl);
+        // 主档（未满上限，可能属例外）强制黄灯并带核查提示；上限档（必然超限）强制红灯且不带提示
+        Rule tier = buildDraftRule(p, clause, item, tierName, RuleSeverity.YELLOW, quote, domain, tierDsl);
+        Rule cap = buildDraftRule(p, clause, item, capName, RuleSeverity.RED, quote, domain, capDsl);
         if (tier == null || cap == null) {
             gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError("租期分档规则序列化失败，可重新拆解"));
             return List.of();
         }
-        tier.setCheckHint(buildCheckHint(relax, refClausesByItem.get(relax.getId()), allItems));
-        if (draftHint != null && !draftHint.isBlank()) {
-            cap.setCheckHint(draftHint);
+        String tierHint = buildCheckHint(relax, refClausesByItem.get(relax.getId()), allItems);
+        if ((tierHint == null || tierHint.isBlank()) && draftHint != null && !draftHint.isBlank()) {
+            tierHint = draftHint;
         }
+        if (tierHint == null || tierHint.isBlank()) {
+            tierHint = fallbackCheckHint(tierName, clause);
+        }
+        tier.setSeverity(RuleSeverity.YELLOW);
+        tier.setCheckHint(tierHint);
+        cap.setSeverity(RuleSeverity.RED);
+        cap.setCheckHint(null);
         return List.of(tier, cap);
     }
 
@@ -1410,18 +1426,23 @@ public class DecomposeService {
                     "公开招租例外关联改写被护栏拦截：" + reject, dsl.toString()));
             return List.of();
         }
-        Rule rule = buildDraftRule(p, clause, item, newName, severity, quote, domain,
+        // 例外关联改写结果强制黄灯（命中后需人工核查授权例外）
+        Rule rule = buildDraftRule(p, clause, item, newName, RuleSeverity.YELLOW, quote, domain,
                 stripped != null ? stripped : dsl);
         if (rule == null) {
             gaps.putIfAbsent(item.getId(), RuleCoverageService.GapInfo.systemError(
                     "公开招租例外关联规则序列化失败，可重新拆解"));
             return List.of();
         }
-        rule.setCheckHint(buildAuthorizeCheckHint(sources, allItems));
-        if ((rule.getCheckHint() == null || rule.getCheckHint().isBlank())
-                && draftHint != null && !draftHint.isBlank()) {
-            rule.setCheckHint(draftHint);
+        rule.setSeverity(RuleSeverity.YELLOW);
+        String hint = buildAuthorizeCheckHint(sources, allItems);
+        if ((hint == null || hint.isBlank()) && draftHint != null && !draftHint.isBlank()) {
+            hint = draftHint;
         }
+        if (hint == null || hint.isBlank()) {
+            hint = fallbackCheckHint(newName, clause);
+        }
+        rule.setCheckHint(hint);
         return List.of(rule);
     }
 
@@ -1430,6 +1451,28 @@ public class DecomposeService {
         if (n == null) return null;
         String hint = n.path("checkHint").asText("").trim();
         if (hint.isEmpty()) return null;
+        return hint.length() <= 200 ? hint : hint.substring(0, 200);
+    }
+
+    /** 按级别归一化草稿 checkHint：红灯强制清空；黄灯原样解析（缺失由调用方补默认提示或落 gap）。 */
+    static String parseCheckHint(JsonNode n, String severity) {
+        if (!RuleSeverity.isYellow(severity)) return null;
+        return parseCheckHint(n);
+    }
+
+    /** 草稿级别归一化：只允许红/黄；缺省或非法（含历史蓝）一律按黄灯保守处理。 */
+    static String normalizeDraftSeverity(String raw) {
+        if (raw == null || raw.isBlank()) return RuleSeverity.YELLOW;
+        String normalized = RuleSeverity.normalize(raw);
+        return normalized == null ? RuleSeverity.YELLOW : normalized;
+    }
+
+    /** 黄灯规则缺少模型 checkHint 时的默认人工复核提示（不依赖政策/条款号）。 */
+    static String fallbackCheckHint(String ruleName, Clause clause) {
+        String name = ruleName == null || ruleName.isBlank() ? "该规则" : ruleName;
+        String ref = clause == null || clause.getClauseNo() == null || clause.getClauseNo().isBlank()
+                ? "" : "（依据" + clause.getClauseNo() + "）";
+        String hint = "命中本规则时需人工复核" + ref + "：请核实单据是否实际违反「" + name + "」";
         return hint.length() <= 200 ? hint : hint.substring(0, 200);
     }
 
@@ -1506,7 +1549,7 @@ public class DecomposeService {
                                 String severity, String quote, String domain, JsonNode dsl) {
         Rule r = new Rule();
         r.setName(ruleName);
-        r.setSeverity(severity);
+        r.setSeverity(normalizeDraftSeverity(severity));
         try {
             r.setDsl(om.writeValueAsString(dsl));
         } catch (Exception e) {
@@ -1992,10 +2035,16 @@ public class DecomposeService {
             if (!g.getClausePhrases().isEmpty()
                     && !containsAny(ground, g.getClausePhrases().toArray(new String[0]))) continue;
             if (g.getField() != null && !hasField(dsl, g.getField())) continue;
-            if (!g.getForbidValues().isEmpty() && g.getField() != null
-                    && !scalarValueIn(dsl, g.getField(), g.getForbidValues())) continue;
-            if (!g.getArrayContainsValues().isEmpty() && g.getField() != null
-                    && !arrayValueContains(dsl, g.getField(), g.getArrayContainsValues().toArray(new String[0]))) continue;
+            if (g.getField() == null && g.getFieldSuffix() != null && !g.getFieldSuffix().isBlank()
+                    && !hasFieldSuffix(dsl, g.getFieldSuffix())) continue;
+            if (!g.getForbidValues().isEmpty() || !g.getArrayContainsValues().isEmpty()) {
+                boolean scalarMatch = !g.getForbidValues().isEmpty()
+                        && scalarValueIn(dsl, g.getField(), g.getFieldSuffix(), g.getForbidValues(), g.getForbidOps());
+                boolean arrayMatch = !g.getArrayContainsValues().isEmpty()
+                        && arrayValueContains(dsl, g.getField(), g.getFieldSuffix(), g.getForbidOps(),
+                        g.getArrayContainsValues().toArray(new String[0]));
+                if (!scalarMatch && !arrayMatch) continue;
+            }
             if (g.getRequireField() != null && (hasField(dsl, g.getRequireField())
                     || hintCoveredFields.contains(g.getRequireField()))) continue;
             if (!g.getRequireAnyFields().isEmpty() && (hasAnyField(dsl, g.getRequireAnyFields())
@@ -2007,14 +2056,36 @@ public class DecomposeService {
 
     /** field 的标量取值是否等于列表中任一值。 */
     private static boolean scalarValueIn(JsonNode dsl, String field, List<String> values) {
+        return scalarValueIn(dsl, field, null, values, List.of());
+    }
+
+    /** 标量取值命中：field 精确匹配或 fieldSuffix 后缀匹配；ops 非空时仅检查这些操作符。 */
+    private static boolean scalarValueIn(JsonNode dsl, String field, String fieldSuffix,
+                                         List<String> values, List<String> ops) {
         if (dsl == null || !dsl.isArray()) return false;
         for (JsonNode c : dsl) {
-            if (!field.equals(c.path("field").asText())) continue;
+            if (!fieldMatches(c, field, fieldSuffix)) continue;
+            if (ops != null && !ops.isEmpty() && !ops.contains(c.path("op").asText())) continue;
             JsonNode v = c.path("value");
             if (v.isArray() || v.isContainerNode()) continue;
             for (String value : values) {
                 if (value.equals(v.asText())) return true;
             }
+        }
+        return false;
+    }
+
+    private static boolean fieldMatches(JsonNode condition, String field, String fieldSuffix) {
+        String f = condition.path("field").asText("");
+        if (field != null) return field.equals(f);
+        if (fieldSuffix != null && !fieldSuffix.isBlank()) return f.endsWith(fieldSuffix);
+        return false;
+    }
+
+    private static boolean hasFieldSuffix(JsonNode dsl, String fieldSuffix) {
+        if (dsl == null || !dsl.isArray()) return false;
+        for (JsonNode c : dsl) {
+            if (c.path("field").asText("").endsWith(fieldSuffix)) return true;
         }
         return false;
     }
@@ -2144,9 +2215,15 @@ public class DecomposeService {
     }
 
     private static boolean arrayValueContains(JsonNode dsl, String field, String... values) {
+        return arrayValueContains(dsl, field, null, List.of(), values);
+    }
+
+    private static boolean arrayValueContains(JsonNode dsl, String field, String fieldSuffix,
+                                              List<String> ops, String... values) {
         if (dsl == null || !dsl.isArray()) return false;
         for (JsonNode c : dsl) {
-            if (!field.equals(c.path("field").asText())) continue;
+            if (!fieldMatches(c, field, fieldSuffix)) continue;
+            if (ops != null && !ops.isEmpty() && !ops.contains(c.path("op").asText())) continue;
             JsonNode v = c.path("value");
             if (!v.isArray()) continue;
             for (JsonNode x : v) {
@@ -2253,7 +2330,8 @@ public class DecomposeService {
             s.setEvidenceQuote(truncate(evidenceQuote, 4000));
             s.setEvidenceMatched(normalizeForMatch(c.getContent()).contains(normalizeForMatch(evidenceQuote)));
         }
-        if (r.getCheckHint() != null && !r.getCheckHint().isBlank()) {
+        if (RuleSeverity.isYellow(r.getSeverity())
+                && r.getCheckHint() != null && !r.getCheckHint().isBlank()) {
             s.setCheckHint(truncate(r.getCheckHint(), 2000));
         }
         s.setGenerationMode("deepseek".equals(mode) ? "llm" : "heuristic");

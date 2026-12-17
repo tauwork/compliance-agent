@@ -791,15 +791,14 @@ public class DocumentAuditService {
     private static String label(String result) {
         return switch (result) {
             case "RED" -> "红";
-            case "YELLOW" -> "黄";
+            case "YELLOW", "UNDETERMINED" -> "黄灯 · 需人工复核";
             case "PASS" -> "绿";
-            case "UNDETERMINED" -> "无法判定";
             default -> "未配置可执行规则";
         };
     }
 
     /**
-     * 颜色只计算挂接了条款原文的命中。原文缺失的命中不升成红或黄，也避免在没有其他命中时记成绿。
+     * 对外只保留红 / 黄 / 绿。挂接原文的红命中升红；黄命中、缺原文、gap 与历史 UNDETERMINED 归黄灯。
      * 解释使用规则上已有的条款，不在结论之后再检索知识库。
      */
     static String groundResult(String result, List<Map<String, Object>> hits) {
@@ -825,9 +824,10 @@ public class DocumentAuditService {
         }
         if (red) return "RED";
         if (yellow) return "YELLOW";
-        // 引擎已判 YELLOW（含仅由缺失事实产生的待人工核查/黄灯）：保留黄灯，不降级回无法判定
+        // 引擎已判 YELLOW（含仅由缺失事实产生的待人工核查/黄灯）：保留黄灯
         if ("YELLOW".equals(result)) return "YELLOW";
-        if (loose || gap || "UNDETERMINED".equals(result)) return "UNDETERMINED";
+        // 未挂接原文的命中、gap 与历史 UNDETERMINED 统一按黄灯（需人工复核）外显，不再出现第四种颜色
+        if (loose || gap || "UNDETERMINED".equals(result)) return "YELLOW";
         return "PASS";
     }
 
@@ -848,7 +848,7 @@ public class DocumentAuditService {
             if (cited(hit)) {
                 sb.append(" 原文：").append(hit.get("quote"));
             } else {
-                sb.append(" 没有挂接条款原文，这条不计入红、黄");
+                sb.append(" 没有挂接条款原文，按黄灯待人工复核");
             }
         }
         for (Map<String, Object> hit : hits) {

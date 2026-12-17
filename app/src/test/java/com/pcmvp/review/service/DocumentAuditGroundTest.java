@@ -15,8 +15,9 @@ class DocumentAuditGroundTest {
     }
 
     @Test
-    void missingQuoteDoesNotTurnIntoGreen() {
-        assertEquals("UNDETERMINED", DocumentAuditService.groundResult("RED", List.of(hit("红", ""))));
+    void missingQuoteBecomesYellow() {
+        assertEquals("YELLOW", DocumentAuditService.groundResult("RED", List.of(hit("红", ""))));
+        assertEquals("YELLOW", DocumentAuditService.groundResult("UNDETERMINED", List.of()));
     }
 
     @Test

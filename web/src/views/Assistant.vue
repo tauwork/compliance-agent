@@ -62,9 +62,8 @@
                     <el-tag :type="resultTag(m.result)" size="small">{{ resultText(m.result) }}</el-tag>
                   </div>
                   <div v-if="m.result === 'PASS'" class="pcard-pass">结论为绿。范围内规则都已评完，没有命中。意见单已随申报留痕。</div>
-                  <div v-else-if="m.result === 'YELLOW'" class="plaw">存在黄灯命中或需人工核查事项，请结合下方判定视图逐条确认。</div>
+                  <div v-else-if="m.result === 'YELLOW' || m.result === 'UNDETERMINED'" class="plaw">存在黄灯命中或需人工核查事项，请结合下方判定视图逐条确认。</div>
                   <div v-else-if="m.result === 'UNCONFIGURED'" class="plaw">这个场景没有可执行的已发布规则，不能记绿。</div>
-                  <div v-else-if="m.result === 'UNDETERMINED' && !m.hits.some(h => h.status === 'hit')" class="plaw">有规则缺字段或有待确认的事项，整单不能记绿。</div>
                   <template v-if="m.decisionView">
                     <DecisionView :view="m.decisionView" />
                     <button type="button" class="dv-raw-head" @click="m.rawOpen = !m.rawOpen">
@@ -84,6 +83,7 @@
                       同时依据：{{ h.sources.filter(s => s.code !== h.code).map(s => s.clauseRef || s.code).join('；') }}
                     </div>
                     <div v-if="h.quote" class="plaw">{{ h.quote }}</div>
+                    <div v-if="h.severity !== '红' && h.checkHint" class="plaw">核查内容：{{ h.checkHint }}</div>
                   </div>
                   <div v-if="m.changed" class="prevs">
                     <div class="prevs-h">建议修正</div>
@@ -934,12 +934,12 @@ function applyMaterialRows(r) {
 }
 
 function resultText(result) {
-  return { RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[result] || result
+  return { RED: '红', YELLOW: '黄灯 · 需人工复核', PASS: '绿', UNDETERMINED: '黄灯 · 需人工复核', UNCONFIGURED: '未配置可执行规则' }[result] || result
 }
 
 function resultTag(result) {
   if (result === 'RED') return 'danger'
-  if (result === 'YELLOW') return 'warning'
+  if (result === 'YELLOW' || result === 'UNDETERMINED') return 'warning'
   if (result === 'PASS') return 'success'
   return 'info'
 }

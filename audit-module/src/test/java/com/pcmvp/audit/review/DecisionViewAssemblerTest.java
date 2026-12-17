@@ -89,7 +89,15 @@ class DecisionViewAssemblerTest {
         // id=2 → policyId 2（偶数位规则映射到政策 2）
         assertEquals(Long.valueOf(2L), rows.get(0).get("policyId"));
         assertEquals("细则第二条", rows.get(0).get("clauseRef"));
-        assertTrue(advisories(view).isEmpty());
+        assertEquals("UNVERIFIABLE", rows.get(0).get("reason"));
+        assertTrue(String.valueOf(rows.get(0).get("checkHint")).contains("集体门槛"));
+        List<Map<String, Object>> advs = advisories(view);
+        assertEquals(List.of("D-3-1"), advs.stream().map(r -> r.get("code")).toList());
+        assertEquals("UNVERIFIABLE", advs.get(0).get("reason"));
+        assertTrue(String.valueOf(advs.get(0).get("checkHint")).contains("集体门槛"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> unhit = (List<Map<String, Object>>) view.get("unhitRules");
+        assertEquals(List.of("D-4-1"), unhit.stream().map(r -> r.get("code")).toList());
     }
 
     @Test
@@ -104,7 +112,11 @@ class DecisionViewAssemblerTest {
         assertEquals(1, advs.size());
         assertEquals("D-2-13", advs.get(0).get("code"));
         assertEquals(List.of("appraisal_filing_no"), advs.get(0).get("missing"));
-        assertEquals(DecisionViewAssembler.ADVISORY_DEFAULT_HINT, advs.get(0).get("checkHint"));
+        assertEquals("MISSING_FACT", advs.get(0).get("reason"));
+        String hint = String.valueOf(advs.get(0).get("checkHint"));
+        assertTrue(hint.contains("评估报告备案号"));
+        assertTrue(hint.contains("评估作价"));
+        assertTrue(hint.contains("请核实并补充上述字段后重新判定"));
     }
 
     @Test
@@ -153,6 +165,13 @@ class DecisionViewAssemblerTest {
         assertEquals(Boolean.TRUE, evidence.get(0).get("pass"));
         assertEquals("是否公开招租", evidence.get(1).get("label"));
         assertEquals("NON_PUBLIC（非公开）", evidence.get(1).get("expected"));
+        List<Map<String, Object>> advs = advisories(view);
+        assertEquals(List.of("D-2-3", "D-2-1"), advs.stream().map(a -> a.get("code")).toList());
+        assertEquals("MISSING_FACT", advs.get(0).get("reason"));
+        assertTrue(String.valueOf(advs.get(0).get("checkHint")).contains("租金（万元/月）"));
+        assertEquals("EXCEPTION", advs.get(1).get("reason"));
+        assertEquals("命中后请人工核查例外情形。", advs.get(1).get("checkHint"));
+        assertEquals(Boolean.TRUE, advs.get(1).get("hit"));
         // 事实缺值：未命中行不产生 evidence，也不进命中列表
         Map<String, Object> emptyView = build(new HashMap<>(), List.of(hitRule), List.of());
         assertTrue(hitRules(emptyView).isEmpty());
@@ -201,5 +220,28 @@ class DecisionViewAssemblerTest {
         assertEquals(1, hits.size());
         assertEquals("D-3-1", hits.get(0).getCode());
         assertEquals("黄", hits.get(0).getSeverity());
+    }
+
+    @Test
+    void redHitHasNoHintAndYellowHitKeepsHint() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("lease_term_months", 300);
+        fact.put("lease_area_sqm", 10);
+        Rule red = rule(1, "D-R", "超上限", "红", "第九条",
+                "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":240}]");
+        Rule green = rule(2, "D-G", "面积不足", "红", "第五条",
+                "[{\"field\":\"lease_area_sqm\",\"op\":\"gt\",\"value\":1000}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-R", "超上限", "红", 0));
+        AuditVerdict v = new AuditVerdict("RED", "[]", hits, "{}", List.of(), List.of(),
+                List.of(3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(red, green),
+                Map.of(1L, 3L, 2L, 2L), Map.of(1L, "不该出现在红灯上"));
+        Map<String, Object> hitRow = hitRules(view).get(0);
+        assertEquals("红", hitRow.get("severity"));
+        assertFalse(hitRow.containsKey("checkHint"));
+        assertTrue(advisories(view).isEmpty());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> unhit = (List<Map<String, Object>>) view.get("unhitRules");
+        assertEquals(List.of("D-G"), unhit.stream().map(r -> r.get("code")).toList());
     }
 }

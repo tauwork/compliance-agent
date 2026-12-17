@@ -108,7 +108,8 @@
                 <div>{{ h.advice }}</div>
                 <div>依据：{{ h.clauseRef || '依据未挂接' }}</div>
                 <div v-if="h.quote">原文：{{ h.quote }}</div>
-                <div v-else>没有挂接条款原文，这条不计入红、黄。</div>
+                <div v-else>没有挂接条款原文，按黄灯待人工复核。</div>
+                <div v-if="h.severity !== '红' && h.checkHint">核查内容：{{ h.checkHint }}</div>
               </template>
               <div v-else>{{ h.advice }}</div>
             </div>
@@ -559,11 +560,11 @@ function typeLabel(v) {
   return { precheck: '预审', stock_scan: '存量扫描', manual: '手工登记', document: '单据审核' }[v] || '—'
 }
 function resultLabel(v) {
-  return { PASS: '绿', RED: '红', YELLOW: '黄', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[v] || v || '—'
+  return { PASS: '绿', RED: '红', YELLOW: '黄灯 · 需人工复核', UNDETERMINED: '黄灯 · 需人工复核', UNCONFIGURED: '未配置可执行规则' }[v] || v || '—'
 }
 function resultType(v) {
   if (v === 'RED') return 'danger'
-  if (v === 'YELLOW') return 'warning'
+  if (v === 'YELLOW' || v === 'UNDETERMINED') return 'warning'
   if (v === 'PASS') return 'success'
   return 'info'
 }

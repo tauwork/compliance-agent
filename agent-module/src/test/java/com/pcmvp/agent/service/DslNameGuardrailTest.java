@@ -103,10 +103,21 @@ class DslNameGuardrailTest {
     }
 
     @Test
-    void singleSourceWithLawfulnessPasses() throws Exception {
+    void singleSourceNeqLawfulRejected() throws Exception {
         String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
                 + "{\"field\":\"single_source_lawfulness\",\"op\":\"neq\",\"value\":\"LAWFUL\"}]";
-        assertNull(rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", dsl));
+        assertEquals("合法性派生字段不得用 neq/not_in LAWFUL 把确定违规与无法核验混在一起；请拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint",
+                rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", dsl));
+    }
+
+    @Test
+    void singleSourceSplitRedYellowPasses() throws Exception {
+        String unlawful = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
+                + "{\"field\":\"single_source_lawfulness\",\"op\":\"eq\",\"value\":\"UNLAWFUL\"}]";
+        String unverified = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
+                + "{\"field\":\"single_source_lawfulness\",\"op\":\"eq\",\"value\":\"UNVERIFIED\"}]";
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判违规", unlawful));
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用单一来源谈判无法核验", unverified));
     }
 
     @Test
@@ -119,10 +130,24 @@ class DslNameGuardrailTest {
     }
 
     @Test
-    void directAgreementWithLawfulnessPasses() throws Exception {
+    void directAgreementNeqLawfulRejected() throws Exception {
         String dsl = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"},"
                 + "{\"field\":\"direct_agreement_lawfulness\",\"op\":\"neq\",\"value\":\"LAWFUL\"}]";
-        assertNull(rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", dsl));
+        String notIn = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"},"
+                + "{\"field\":\"direct_agreement_lawfulness\",\"op\":\"not_in\",\"value\":[\"LAWFUL\"]}]";
+        String reason = "合法性派生字段不得用 neq/not_in LAWFUL 把确定违规与无法核验混在一起；请拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint";
+        assertEquals(reason, rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", dsl));
+        assertEquals(reason, rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", notIn));
+    }
+
+    @Test
+    void directAgreementSplitRedYellowPasses() throws Exception {
+        String unlawful = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"},"
+                + "{\"field\":\"direct_agreement_lawfulness\",\"op\":\"eq\",\"value\":\"UNLAWFUL\"}]";
+        String unverified = "[{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"DIRECT_AGREEMENT\"},"
+                + "{\"field\":\"direct_agreement_lawfulness\",\"op\":\"eq\",\"value\":\"UNVERIFIED\"}]";
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用直接协议违规", unlawful));
+        assertNull(rejectOnClause(METHOD_CLAUSE, "采用直接协议无法核验", unverified));
     }
 
     @Test

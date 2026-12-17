@@ -197,6 +197,9 @@ public class FieldGuideRegistry {
                 || isBlank(ex.getEvidenceQuote())) {
             throw new IllegalStateException("场景 " + domain + " 的 exampleRule 缺少 itemRef/name/severity/evidenceQuote");
         }
+        if (com.pcmvp.rule.service.RuleSeverity.normalize(ex.getSeverity()) == null) {
+            throw new IllegalStateException("场景 " + domain + " 的 exampleRule severity 只能是红/黄：" + ex.getSeverity());
+        }
         if (ex.getDsl() == null) {
             return;
         }

@@ -54,11 +54,11 @@ domains:
         values: [COMPLETE, MISSING]
         rejectLabel: 直接协议例外证明
       - name: single_source_lawfulness
-        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件"
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条"
         values: [LAWFUL, UNLAWFUL, UNVERIFIED]
         rejectLabel: 单一来源合法性
       - name: direct_agreement_lawfulness
-        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件"
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条"
         values: [LAWFUL, UNLAWFUL, UNVERIFIED]
         rejectLabel: 直接协议合法性
       - name: nonpublic_reason
@@ -68,7 +68,7 @@ domains:
       - name: nonpublic_support
         guide: "字符串，非公开证明材料，取 COMPLETE 或 MISSING"
       - name: nonpublic_lawfulness
-        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）"
+        guide: "字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条"
         values: [LAWFUL, UNLAWFUL, UNVERIFIED]
         rejectLabel: 非公开合法性
       - name: entity_type
@@ -198,7 +198,7 @@ domains:
     exampleRule:
       itemRef: "<itemKey>"
       name: 规则名
-      severity: 黄
+      severity: 红
       evidenceQuote: 逐字摘自该项原文的依据片段
       dsl:
         - field: 字段名

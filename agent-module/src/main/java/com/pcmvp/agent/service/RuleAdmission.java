@@ -2,6 +2,7 @@ package com.pcmvp.agent.service;
 
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.service.RuleCanonical;
+import com.pcmvp.rule.service.RuleSeverity;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -193,12 +194,13 @@ public final class RuleAdmission {
     }
 
     private static Decision update(String leaseSegment, Rule published, Rule draft, String scope) {
+        String severity = sev(draft);
         return new Decision("update", fingerprint(leaseSegment, "update", String.valueOf(published.getId()),
                 RuleCanonical.of(draft.getDsl())),
                 scope, published, null, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
-                draft.getDsl(), draft.getName(), draft.getSeverity(),
+                draft.getDsl(), draft.getName(), severity,
                 "「" + published.getName() + "」的判断标准有变化",
-                draft.getCheckHint());
+                checkHintOf(draft, severity));
     }
 
     private static Decision conflict(String leaseSegment, Rule left, Rule right, String scope) {
@@ -213,11 +215,21 @@ public final class RuleAdmission {
     }
 
     private static Decision fresh(String leaseSegment, Rule draft, String scope) {
+        String severity = sev(draft);
         return new Decision("new_rule", fingerprint(leaseSegment, "new", String.valueOf(draft.getItemId()),
                 RuleCanonical.of(draft.getDsl())),
                 scope, null, draft, draft.getItemId(), draft.getClauseRef(), draft.getEvidenceQuote(),
-                draft.getDsl(), draft.getName(), draft.getSeverity(),
-                "新规则：" + draft.getName(), null);
+                draft.getDsl(), draft.getName(), severity,
+                "新规则：" + draft.getName(), checkHintOf(draft, severity));
+    }
+
+    /** 黄灯草稿必须携带人工核查提示；草稿侧缺失时给可执行的默认提示，红灯强制清空。 */
+    private static String checkHintOf(Rule draft, String severity) {
+        if (!RuleSeverity.YELLOW.equals(severity)) return null;
+        String hint = draft.getCheckHint();
+        if (hint != null && !hint.isBlank()) return hint.trim();
+        String name = draft.getName() == null || draft.getName().isBlank() ? "该规则" : draft.getName();
+        return "命中本规则时需人工复核：请核实单据是否实际违反「" + name + "」";
     }
 
     private static Decision coverage(String leaseSegment, Rule wider, Rule narrower, String scope) {
@@ -258,7 +270,8 @@ public final class RuleAdmission {
     }
 
     private static String sev(Rule rule) {
-        return rule.getSeverity() == null ? "" : rule.getSeverity();
+        String normalized = RuleSeverity.normalize(rule.getSeverity());
+        return normalized == null ? "" : normalized;
     }
 
 }

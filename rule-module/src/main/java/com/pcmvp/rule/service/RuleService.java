@@ -252,8 +252,36 @@ public class RuleService {
             byRule.computeIfAbsent(source.getRuleId(), key -> new ArrayList<>()).add(source);
         }
         for (Rule rule : list) {
-            rule.setSources(byRule.getOrDefault(rule.getId(), List.of()));
+            List<RuleSource> sources = byRule.getOrDefault(rule.getId(), List.of());
+            rule.setSources(sources);
+            rule.setCheckHint(firstHint(sources));
         }
+    }
+
+    private static String firstHint(List<RuleSource> sources) {
+        for (RuleSource source : sources) {
+            if (source != null && source.getCheckHint() != null && !source.getCheckHint().isBlank()) {
+                return source.getCheckHint();
+            }
+        }
+        return null;
+    }
+
+    private String currentSourceHint(Long ruleId) {
+        if (ruleId == null) return null;
+        List<RuleSource> list = sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, ruleId)
+                .orderByAsc(RuleSource::getId));
+        if (list == null) return null;
+        return firstHint(list);
+    }
+
+    /** 核查提示落 rule_source.check_hint：黄灯写入提示，红灯清空。 */
+    private void syncSourceHint(Long ruleId, String hint) {
+        if (ruleId == null) return;
+        sourceMapper.update(null, new LambdaUpdateWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, ruleId)
+                .set(RuleSource::getCheckHint, hint));
     }
 
     public Rule get(Long id) {
@@ -278,7 +306,14 @@ public class RuleService {
         if (r.getVersion() == null) r.setVersion(1L);
         resolveSegment(r);
         place(r, r.getLeaseSegment());
+        String severity = RuleSeverity.require(r.getSeverity(), "规则");
+        String hint = RuleSeverity.requireHint(severity, r.getCheckHint(), "黄灯规则");
+        r.setSeverity(severity);
+        r.setCheckHint(hint);
         mapper.insert(r);
+        if (hint != null) {
+            syncSourceHint(r.getId(), hint);
+        }
         evalService.invalidate();
         log.info("rule created id={} code={} severity={} status={} segment={}",
                 r.getId(), r.getCode(), r.getSeverity(), r.getStatus(), r.getLeaseSegment());
@@ -310,11 +345,17 @@ public class RuleService {
     public Rule update(Long id, Rule in) {
         Rule r = get(id);
         if (in.getName() != null) r.setName(in.getName());
-        if (in.getSeverity() != null) r.setSeverity(in.getSeverity());
         if (in.getDsl() != null) r.setDsl(in.getDsl());
         if (in.getClauseRef() != null) r.setClauseRef(in.getClauseRef());
+        String rawSeverity = in.getSeverity() != null ? in.getSeverity() : r.getSeverity();
+        String severity = RuleSeverity.require(rawSeverity, "规则");
+        String hint = in.getCheckHint() != null ? in.getCheckHint() : currentSourceHint(r.getId());
+        String normalizedHint = RuleSeverity.requireHint(severity, hint, "黄灯规则");
+        r.setSeverity(severity);
+        r.setCheckHint(normalizedHint);
         r.touch();
         mapper.updateById(r);
+        syncSourceHint(r.getId(), normalizedHint);
         evalService.invalidate();
         log.info("rule updated id={} code={} version={}", r.getId(), r.getCode(), r.getVersion());
         return r;
@@ -357,6 +398,12 @@ public class RuleService {
                 throw SegmentException.required("租赁规则必须指定租赁条线（政府物业 / 集体物业）才能发布");
             }
             requireSegmentMatch(r, r.getSetId() == null ? null : setMapper.selectById(r.getSetId()));
+            String severity = RuleSeverity.require(r.getSeverity(), "规则");
+            String hint = r.getCheckHint() != null ? r.getCheckHint() : currentSourceHint(r.getId());
+            String normalizedHint = RuleSeverity.requireHint(severity, hint, "黄灯规则");
+            r.setSeverity(severity);
+            r.setCheckHint(normalizedHint);
+            syncSourceHint(r.getId(), normalizedHint);
         }
         r.setStatus(target);
         r.touch();

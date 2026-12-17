@@ -1,6 +1,8 @@
 package com.pcmvp.audit.review;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.PolicyMapper;
 import com.pcmvp.rule.domain.Rule;
@@ -8,6 +10,7 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.rule.service.RuleSeverity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -30,6 +33,11 @@ public class DecisionViewAssembler {
     private final PolicyMapper policyMapper;
     private final DroolsEvalService eval;
     private final RuleHitEvidence evidence;
+    private final ObjectMapper om = new ObjectMapper();
+
+    static final String REASON_MISSING_FACT = "MISSING_FACT";
+    static final String REASON_UNVERIFIABLE = "UNVERIFIABLE";
+    static final String REASON_EXCEPTION = "EXCEPTION";
 
     public DecisionViewAssembler(RuleSourceMapper sourceMapper, PolicyMapper policyMapper,
                                  DroolsEvalService eval, RuleHitEvidence evidence) {
@@ -85,46 +93,70 @@ public class DecisionViewAssembler {
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
         List<Map<String, Object>> hitRules = new ArrayList<>();
-        List<Map<String, Object>> advisories = new ArrayList<>();
+        List<Map<String, Object>> missingAdvisories = new ArrayList<>();
+        List<Map<String, Object>> hitAdvisories = new ArrayList<>();
+        List<Map<String, Object>> unhitRules = new ArrayList<>();
         for (Rule r : rules) {
             boolean hit = hitCodes.contains(r.getCode());
             String ownHint = hintOf.get(r.getId());
+            String severity = severityOf(r);
             if (hit) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("code", r.getCode());
                 item.put("policyId", policyOf.get(r.getId()));
                 item.put("name", r.getName());
                 item.put("clauseRef", r.getClauseRef());
-                item.put("severity", r.getSeverity());
+                item.put("severity", severity);
                 item.put("hit", true);
                 item.put("missing", List.of());
                 List<Map<String, Object>> ev = evidence.rowsFor(r, fact);
                 if (!ev.isEmpty()) {
                     item.put("evidence", ev);
                 }
-                if (ownHint != null && !ownHint.isBlank()) {
-                    item.put("checkHint", ownHint);
+                if (RuleSeverity.isYellow(severity)) {
+                    String reason = yellowHitReason(r, ownHint);
+                    String hint = nonBlank(ownHint) ? ownHint.trim() : defaultYellowHitHint(r, reason);
+                    item.put("reason", reason);
+                    item.put("checkHint", hint);
+                    Map<String, Object> adv = baseAdv(r, policyOf, severity);
+                    adv.put("reason", reason);
+                    adv.put("hit", true);
+                    adv.put("missing", List.of());
+                    adv.put("checkHint", hint);
+                    if (!ev.isEmpty()) {
+                        adv.put("evidence", ev);
+                    }
+                    hitAdvisories.add(adv);
                 }
+                // 红灯命中明确违规，不携带 checkHint
                 hitRules.add(item);
                 continue;
             }
             // 表单路径引擎没算缺字段，装配器补算；已执行未命中 missing 为空
-            List<String> missing = eval.missingFields(r, fact);
-            boolean advisory = eval.outcome(r, fact) == DroolsEvalService.Outcome.UNDETERMINED;
-            if (advisory) {
-                String hint = ownHint != null && !ownHint.isBlank()
-                        ? ownHint : ADVISORY_DEFAULT_HINT;
-                Map<String, Object> adv = new LinkedHashMap<>();
-                adv.put("code", r.getCode());
-                adv.put("policyId", policyOf.get(r.getId()));
-                adv.put("name", r.getName());
-                adv.put("clauseRef", r.getClauseRef());
-                adv.put("severity", r.getSeverity());
+            DroolsEvalService.Outcome outcome = eval.outcome(r, fact);
+            if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
+                List<String> missing = eval.missingFields(r, fact);
+                List<String> missingLabels = missing.stream().map(this::missingLabel).toList();
+                String hint = nonBlank(ownHint) ? ownHint.trim() : missingFactHint(r, missingLabels);
+                Map<String, Object> adv = baseAdv(r, policyOf, severity);
+                adv.put("reason", REASON_MISSING_FACT);
                 adv.put("missing", missing);
+                adv.put("missingLabels", missingLabels);
                 adv.put("checkHint", hint);
-                advisories.add(adv);
+                missingAdvisories.add(adv);
+            } else if (outcome == DroolsEvalService.Outcome.NO_MATCH) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("code", r.getCode());
+                row.put("policyId", policyOf.get(r.getId()));
+                row.put("name", r.getName());
+                row.put("clauseRef", r.getClauseRef());
+                row.put("severity", severity);
+                unhitRules.add(row);
             }
         }
+        List<Map<String, Object>> advisories = new ArrayList<>();
+        advisories.addAll(missingAdvisories);
+        advisories.addAll(hitAdvisories);
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> institutionHits = v == null || v.institutionHits() == null
                 ? List.of() : v.institutionHits();
@@ -134,11 +166,88 @@ public class DecisionViewAssembler {
         out.put("applicableSystems", institutionHits);
         out.put("hitRules", hitRules);
         out.put("advisories", advisories);
+        out.put("unhitRules", unhitRules);
         return out;
     }
 
-    /** 黄灯待人工核查通用提示：规则自身带 checkHint 时优先使用自身提示。 */
-    static final String ADVISORY_DEFAULT_HINT = "关键事实未抽取到，无法自动判断，请审核员人工核查";
+    private Map<String, Object> baseAdv(Rule r, Map<Long, Long> policyOf, String severity) {
+        Map<String, Object> adv = new LinkedHashMap<>();
+        adv.put("code", r.getCode());
+        adv.put("policyId", policyOf.get(r.getId()));
+        adv.put("name", r.getName());
+        adv.put("clauseRef", r.getClauseRef());
+        adv.put("severity", severity);
+        return adv;
+    }
+
+    private static String severityOf(Rule r) {
+        String normalized = RuleSeverity.normalize(r.getSeverity());
+        return normalized == null ? RuleSeverity.YELLOW : normalized;
+    }
+
+    private static boolean nonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /** 黄灯命中来源：核验状态待确认（UNVERIFIABLE/UNVERIFIED）或例外待核实（例外/授权/但书分支）。 */
+    private String yellowHitReason(Rule r, String ownHint) {
+        String dsl = r.getDsl() == null ? "" : r.getDsl();
+        if (dsl.contains("UNVERIFIABLE") || dsl.contains("UNVERIFIED")) {
+            return REASON_UNVERIFIABLE;
+        }
+        String text = (r.getName() == null ? "" : r.getName()) + " "
+                + (ownHint == null ? "" : ownHint);
+        if (text.contains("例外") || text.contains("授权") || text.contains("但书") || text.contains("放宽")) {
+            return REASON_EXCEPTION;
+        }
+        if (dsl.contains("_lawfulness")) {
+            return REASON_UNVERIFIABLE;
+        }
+        return REASON_UNVERIFIABLE;
+    }
+
+    private String defaultYellowHitHint(Rule r, String reason) {
+        String name = nonBlank(r.getName()) ? r.getName() : r.getCode();
+        String ref = nonBlank(r.getClauseRef()) ? "（依据" + r.getClauseRef() + "）" : "";
+        if (REASON_EXCEPTION.equals(reason)) {
+            return "命中规则「" + name + "」" + ref + "属例外待核实情形，请人工核实是否属于合法例外。";
+        }
+        return "命中规则「" + name + "」" + ref + "，请人工核实相关核验状态后确认是否违规。";
+    }
+
+    /** 缺失事实的中文字段标签：材料条件用材料名，其余复用 OpinionComposer 字段中文名。 */
+    private String missingLabel(String key) {
+        if (key == null) return "";
+        if (key.startsWith("material_content:")) {
+            String rest = key.substring("material_content:".length());
+            int idx = rest.indexOf(':');
+            String material = idx < 0 ? rest : rest.substring(0, idx);
+            return "材料「" + material + "」应写明的内容";
+        }
+        if (key.startsWith("material:")) {
+            return "材料「" + key.substring("material:".length()) + "」";
+        }
+        return OpinionComposer.fieldLabel(key);
+    }
+
+    private String missingFactHint(Rule r, List<String> missingLabels) {
+        StringBuilder sb = new StringBuilder();
+        if (!missingLabels.isEmpty()) {
+            sb.append("缺少关键事实：").append(String.join("、", missingLabels)).append("。");
+        } else {
+            sb.append("关键事实待补充。");
+        }
+        String name = nonBlank(r.getName()) ? r.getName() : r.getCode();
+        sb.append("针对规则「").append(name).append("」");
+        if (nonBlank(r.getClauseRef())) {
+            sb.append("（依据").append(r.getClauseRef()).append("）");
+        }
+        sb.append("，请核实并补充上述字段后重新判定。");
+        return sb.toString();
+    }
+
+    /** 黄灯待人工核查提示常量（兼容旧引用）：具体提示按缺失字段与规则信息生成。 */
+    static final String ADVISORY_DEFAULT_HINT = "请核实并补充上述字段后重新判定";
 
     /** 在场政策行：{id, name, evidence}，命中企业制度的条目带当事人命中证据。 */
     List<Map<String, Object>> policyRows(List<Long> policyIds, List<Map<String, Object>> institutionHits) {

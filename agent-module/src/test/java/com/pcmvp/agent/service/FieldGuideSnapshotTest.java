@@ -57,11 +57,11 @@ class FieldGuideSnapshotTest {
             - lease_trade_method：字符串，交易方式（承租人选择方式），只能取 OPEN_BIDDING(公开招标)/AUCTION(竞价)/COMPETITIVE_NEGOTIATION(竞争性谈判)/SINGLE_SOURCE_NEGOTIATION(单一来源谈判)/DIRECT_AGREEMENT(直接协议)/OTHER(其他法定方式)；规则条件可用 in/not_in 表达允许的方式集合；事实侧只填本次实际确定采用的一个方式，材料仅罗列可选方式未确定时留空；与 lease_method（是否公开招租）相互独立，不要互相推导；规则口径：竞争强度由高到低 OPEN_BIDDING > AUCTION > COMPETITIVE_NEGOTIATION > SINGLE_SOURCE_NEGOTIATION，DIRECT_AGREEMENT 仅在符合其合法适用情形时允许；就高不就低，条款允许集合内或更高竞争强度的方式不判违规，只有采用条款未允许且竞争性更低的方式（SINGLE_SOURCE_NEGOTIATION / DIRECT_AGREEMENT）才作为违规命中方向；命中条件使用 SINGLE_SOURCE_NEGOTIATION 或 DIRECT_AGREEMENT 时必须同时引用对应的合法性派生字段（single_source_lawfulness / direct_agreement_lawfulness）；“招租方案/交易方案应当明确交易方式”属于材料/文件应载明事项，用 declaration_material 的 submitted/stated 表达，不得用 lease_trade_method eq OTHER 表达
             - single_source_support：字符串，单一来源谈判适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明
             - direct_agreement_support：字符串，直接协议方式适用情形证明材料，取 COMPLETE(已提供且符合相应适用情形) 或 MISSING(未提供或不符合)；与具体条款列举情形无关的通用证明
-            - single_source_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件
-            - direct_agreement_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件
+            - single_source_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断单一来源谈判是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=SINGLE_SOURCE_NEGOTIATION 时必须同时加该字段条件；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条
+            - direct_agreement_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断直接协议是否属于合法例外时优先用它；命中条件涉及 lease_trade_method=DIRECT_AGREEMENT 时必须同时加该字段条件；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条
             - nonpublic_reason：字符串，非公开理由，只能取 R1(公益/国计民生)、R2(同层级)、R3(下属单位)、R4(6个月以内)、R5(涉密)、R6(政府同意)、UNSPECIFIED
             - nonpublic_support：字符串，非公开证明材料，取 COMPLETE 或 MISSING
-            - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）
+            - nonpublic_lawfulness：字符串，派生结论，取 LAWFUL/UNLAWFUL/UNVERIFIED；判断非公开是否合法时优先用它；命中条件用到 lease_method 且规则名含「公开招租/非公开」时，必须同时加 nonpublic_lawfulness 条件（非公开可能属于法定例外，只看招租方式会误报）；必须拆成两条互斥规则：lawfulness eq UNLAWFUL 为红灯，lawfulness eq UNVERIFIED 为黄灯并填写 checkHint，禁止用 neq LAWFUL / not_in [LAWFUL] 把确定违规与无法核验混成一条
             - entity_type：字符串，取 GENERAL(普通行政事业单位)/INST_PUBLIC(非参公事业单位)/UNHOOKED(未脱钩经营实体)/INST_ENTERPRISE(事业单位出资企业)；仅当条款义务是特殊主体的审批/决策要求（规则同时引用 investor_approval_no/supervisor_approval_no/city_approval_no 等审批字段）时才用作主体条件，一般主体范围限定由政策适用范围承载，不要写成 entity_type 条件
             - lease_term_months：数值，本次租赁合同（含续租合同）约定的租赁期限（月）。5 年填 60，10 年填 120
             - extension_months：数值，原合同延续执行期限（月）
@@ -113,7 +113,7 @@ class FieldGuideSnapshotTest {
             - original_lease_term_months：数值，原租赁合同（上一轮租赁合同）约定的出租期限（月，1年填12）；只从原租赁合同/上一轮租赁合同读取，不得取本次租赁合同期限
             - has_rent_free_clause：布尔，本次租赁合同是否约定了免租期（含免租期、装修期免租等变相免租安排）；有约定填 true，明确没有约定填 false，无法判断则省略该字段
             - third_party_assessment_status：字符串枚举，本次租赁事项涉及的由具有相应资质的第三方机构出具评估/鉴证/检测报告（如续租价格评估报告）的核验状态：QUALIFIED(已提供对应报告，且能确认由具有相应资质的第三方机构出具并对本事项作出评估或确定)/NOT_PROVIDED(本次申报未提供对应报告，无论合同正文是否提及已评估)/UNQUALIFIED(已提供但明确不合格：非对应类型报告、出具机构不具备相应资质、或未针对本事项作出评估)/UNVERIFIABLE(已提供报告，但无法判断机构资质或报告是否针对本事项)。续租等需要第三方评估的场景下必须从四态中选择一个输出，拿不准必须填 UNVERIFIABLE，不得省略；只有明确判断才填 QUALIFIED/UNQUALIFIED
-            示例：{"itemRef":"<itemKey>","name":"规则名","severity":"黄","evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
+            示例：{"itemRef":"<itemKey>","name":"规则名","severity":"红","evidenceQuote":"逐字摘自该项原文的依据片段","dsl":[{"field":"字段名","op":"eq","value":"取值"}]}
 
             """;
 

@@ -12,13 +12,14 @@
         </template>
       </span>
     </div>
-    <div class="dv-hits">
-      <div class="dv-hits-h" :class="{ none: !hitRules.length }">
-        命中规则 · {{ hitRules.length }} 条
+
+    <div v-if="redHits.length" class="dv-hits">
+      <div class="dv-hits-h">
+        红灯 · 明确命中 · {{ redHits.length }} 条
       </div>
-      <div v-for="r in hitRules" :key="r.code" class="dv-rule">
+      <div v-for="r in redHits" :key="r.code" class="dv-rule">
         <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
-          <el-tag :type="sevTag(r.severity)" size="small">{{ r.severity }}</el-tag>
+          <el-tag type="danger" size="small">红</el-tag>
           <b>{{ r.code }}</b>
           <span>{{ r.name }}</span>
           <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
@@ -31,7 +32,6 @@
             {{ m.code }} {{ m.name }}（{{ m.severity }}）· 已并入
           </span>
         </div>
-        <div v-if="r.checkHint" class="dv-checkhint">核查提示：{{ r.checkHint }}</div>
         <div v-if="hitOpen === r.code && (r.evidence || []).length" class="dv-ev">
           <div class="dv-ev-h">命中依据（申报单取值满足全部条件即命中）</div>
           <div v-for="(e, j) in r.evidence" :key="j" class="dv-ev-row">
@@ -41,20 +41,45 @@
           </div>
         </div>
       </div>
-      <div v-if="!hitRules.length" class="dv-none">本单没有命中规则</div>
     </div>
-    <div v-if="advisories.length" class="dv-advisories">
-      <div class="dv-adv-h">黄灯 · 待人工核查 · {{ advisories.length }} 条</div>
-      <div v-for="a in advisories" :key="a.code" class="dv-adv-row">
-        <div class="dv-rule-h">
+
+    <div v-if="yellowItems.length" class="dv-advisories">
+      <div class="dv-adv-h">黄灯 · 待人工核查 · {{ yellowItems.length }} 条</div>
+      <div v-for="a in yellowItems" :key="a.code + '-' + (a.reason || '')" class="dv-adv-row">
+        <div class="dv-rule-h" :class="{ clickable: (a.evidence || []).length }" @click="toggleYellow(a)">
           <el-tag type="warning" size="small">黄</el-tag>
+          <span class="dv-reason">{{ reasonLabel(a.reason) }}</span>
           <b>{{ a.code }}</b>
           <span>{{ a.name }}</span>
           <span v-if="a.policyId" class="hint">政策 #{{ a.policyId }}</span>
           <span v-if="a.clauseRef" class="hint">{{ a.clauseRef }}</span>
+          <span v-if="(a.evidence || []).length" class="dv-arrow yel">{{ yellowOpen === yellowKey(a) ? '▾' : '▸' }}</span>
         </div>
-        <div class="dv-adv-hint">核查提示：{{ a.checkHint }}</div>
-        <div v-if="(a.missing || []).length" class="dv-missing">未抽取字段：{{ missingLabels(a.missing) }}</div>
+        <div v-if="a.checkHint" class="dv-adv-hint">核查内容：{{ a.checkHint }}</div>
+        <div v-if="missingText(a)" class="dv-missing">缺失字段：{{ missingText(a) }}</div>
+        <div v-if="yellowOpen === yellowKey(a) && (a.evidence || []).length" class="dv-ev yel">
+          <div class="dv-ev-h">命中依据</div>
+          <div v-for="(e, j) in a.evidence" :key="j" class="dv-ev-row">
+            <span class="dv-ev-check">✓</span>
+            <span>{{ e.label }}：{{ e.actual }}</span>
+            <span class="dv-ev-req">要求 {{ e.opLabel }} {{ e.expected }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="unhitRules.length" class="dv-unhit">
+      <button type="button" class="dv-unhit-h" @click="unhitOpen = !unhitOpen">
+        未命中规则（绿）· {{ unhitRules.length }} 条
+        <span>{{ unhitOpen ? '收起' : '展开' }}</span>
+      </button>
+      <div v-if="unhitOpen">
+        <div v-for="r in unhitRules" :key="r.code" class="dv-unhit-row">
+          <el-tag type="success" size="small" effect="plain">绿</el-tag>
+          <b>{{ r.code }}</b>
+          <span>{{ r.name }}</span>
+          <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
+        </div>
       </div>
     </div>
   </div>
@@ -67,6 +92,8 @@ import { FIELD_LABEL } from '../ruleDsl'
 
 const props = defineProps({ view: { type: Object, default: null } })
 const hitOpen = ref(null)
+const yellowOpen = ref(null)
+const unhitOpen = ref(false)
 const allRules = ref([])
 
 onMounted(async () => {
@@ -98,28 +125,70 @@ function toggleHit(code) {
   hitOpen.value = hitOpen.value === code ? null : code
 }
 
+function yellowKey(a) {
+  return (a.code || '') + '|' + (a.reason || '')
+}
+
+function toggleYellow(a) {
+  if (!(a.evidence || []).length) return
+  const key = yellowKey(a)
+  yellowOpen.value = yellowOpen.value === key ? null : key
+}
+
 const dvRoles = { LESSOR: '出租方', LESSEE: '承租方', THIRD: '第三方' }
+const REASON_LABEL = {
+  EXCEPTION: '例外待核实',
+  UNVERIFIABLE: '核验待确认',
+  MISSING_FACT: '关键事实待补充'
+}
 
 const policyRows = computed(() => props.view?.policies || [])
 const segmentLabel = computed(() =>
   ({ GOVERNMENT: '政府物业租赁', COLLECTIVE: '集体物业租赁' })[props.view?.leaseSegment] || '—')
-// 新装配返回扁平 hitRules；旧审核记录存档只有 points，保留回退读取
-const hitRules = computed(() => {
-  if (Array.isArray(props.view?.hitRules)) return props.view.hitRules
-  return (props.view?.points || []).flatMap(p => p.rules || []).filter(r => r.hit)
-})
-const advisories = computed(() => props.view?.advisories || [])
 
-function missingLabels(fields) {
-  return (fields || []).map(f => FIELD_LABEL[f] || f).join('、')
+function legacyRules() {
+  return (props.view?.points || []).flatMap(p => p.rules || [])
+}
+
+const allHits = computed(() => {
+  if (Array.isArray(props.view?.hitRules)) return props.view.hitRules
+  return legacyRules().filter(r => r.hit)
+})
+
+const redHits = computed(() => allHits.value.filter(r => r.severity === '红'))
+
+const yellowItems = computed(() => {
+  if (Array.isArray(props.view?.advisories)) return props.view.advisories
+  const rules = legacyRules()
+  const missing = rules.filter(r => !r.hit && (r.missing || []).length).map(r => ({
+    ...r,
+    reason: r.reason || 'MISSING_FACT',
+    severity: '黄'
+  }))
+  const yellowHits = allHits.value.filter(r => r.severity !== '红').map(r => ({
+    ...r,
+    reason: r.reason || (String(r.checkHint || '').includes('例外') ? 'EXCEPTION' : 'UNVERIFIABLE'),
+    hit: true
+  }))
+  return [...missing, ...yellowHits]
+})
+
+const unhitRules = computed(() => {
+  if (Array.isArray(props.view?.unhitRules)) return props.view.unhitRules
+  return legacyRules().filter(r => !r.hit && !(r.missing || []).length)
+})
+
+function reasonLabel(reason) {
+  return REASON_LABEL[reason] || '待人工核查'
+}
+
+function missingText(a) {
+  if (Array.isArray(a.missingLabels) && a.missingLabels.length) return a.missingLabels.join('、')
+  return (a.missing || []).map(f => FIELD_LABEL[f] || f).join('、')
 }
 
 function roleLabel(role) {
   return dvRoles[role] || role || '当事人'
-}
-
-function sevTag(sev) {
-  return sev === '红' ? 'danger' : sev === '蓝' ? 'info' : 'warning'
 }
 </script>
 
@@ -131,29 +200,32 @@ function sevTag(sev) {
 .dv-policy:not(:first-child)::before { content: '、'; color: #8b97a8; margin-right: 6px; }
 .dv-evidence { font-size: 12px; color: #1e4e8c; background: #eef4fb; border-radius: 4px; padding: 1px 6px; margin-left: 4px; }
 
-
 .dv-hits { background: #fdf6f5; border: 1px solid #f0d9d5; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .dv-hits-h { font-size: 12.5px; font-weight: 700; color: #b4321f; margin-bottom: 4px; }
-.dv-hits-h.none { color: #1E9E6A; }
 .dv-advisories { background: #fffaf2; border: 1px solid #f3d19e; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .dv-adv-h { font-size: 12.5px; font-weight: 700; color: #b7791f; margin-bottom: 4px; }
 .dv-adv-row { padding: 5px 0; border-top: 1px dashed #f0dfc0; font-size: 13px; }
 .dv-adv-row:first-of-type { border-top: none; }
-.dv-adv-hint { margin-top: 3px; font-size: 12px; color: #8a6d3b; }
-.dv-none { margin-top: 4px; font-size: 12px; color: #5d6f88; }
+.dv-adv-hint { margin-top: 3px; font-size: 12px; color: #8a6d3b; line-height: 1.6; }
+.dv-reason { font-size: 12px; color: #b7791f; background: #fff3df; border-radius: 4px; padding: 0 6px; }
 .dv-rule { padding: 7px 0; border-top: 1px dashed #e1e9f5; font-size: 13px; }
 .dv-rule:first-of-type { border-top: none; }
 .dv-rule-h { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .dv-missing { margin-top: 2px; font-size: 12px; color: #5d6f88; }
 .dv-included { margin-top: 4px; font-size: 12px; color: #8a6d3b; background: #fffaf2; border-left: 3px solid #e6a23c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
 .dv-included-item { margin-left: 6px; }
-.dv-checkhint { margin-top: 4px; font-size: 12px; color: #1e4e8c; background: #eef4fb; border-left: 3px solid #1e4e8c; border-radius: 4px; padding: 4px 8px; line-height: 1.6; }
 .dv-rule-h.clickable { cursor: pointer; }
 .dv-arrow { font-size: 11px; color: #b4321f; }
+.dv-arrow.yel { color: #b7791f; }
 .dv-ev { margin-top: 4px; background: #fff; border: 1px solid #f0d9d5; border-radius: 6px; padding: 6px 10px; }
+.dv-ev.yel { border-color: #f3d19e; }
 .dv-ev-h { font-size: 12px; color: #8a94a6; margin-bottom: 3px; }
 .dv-ev-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; padding: 1px 0; }
 .dv-ev-check { color: #1E9E6A; font-weight: 700; }
 .dv-ev-req { margin-left: auto; font-size: 12px; color: #5d6f88; }
+.dv-unhit { background: #f4fbf7; border: 1px solid #d7efe3; border-radius: 8px; padding: 8px 10px; }
+.dv-unhit-h { width: 100%; display: flex; justify-content: space-between; align-items: center; background: none; border: none; padding: 0; cursor: pointer; font-size: 12.5px; font-weight: 700; color: #1E9E6A; }
+.dv-unhit-h span { font-weight: 500; color: #5d6f88; }
+.dv-unhit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0; border-top: 1px dashed #d7efe3; font-size: 13px; }
 .hint { font-size: 12px; color: #8b97a8; }
 </style>

@@ -37,7 +37,26 @@ public final class RuleMergeKey {
 
     /** 公共与公司共用同一语义键，便于命中聚合；适用对象由 tier/ownerCompanyKey 区分。 */
     public static String familyKey(String scenario, String clauseTitle, String dsl) {
-        return nz(scenario) + "|" + stage(clauseTitle) + "|" + scopeDiscriminator(dsl);
+        return familyKey(scenario, clauseTitle, dsl, null);
+    }
+
+    /** 带级别的语义键：红/黄是不同义务口径，不能并入同一家族（黄灯核查提示不可被红灯吸收）。 */
+    public static String familyKey(String scenario, String clauseTitle, String dsl, String severity) {
+        String base = nz(scenario) + "|" + stage(clauseTitle) + "|" + scopeDiscriminator(dsl);
+        String sev = RuleSeverity.normalize(severity);
+        return sev == null ? base : base + "|" + severityTag(sev);
+    }
+
+    private static String severityTag(String severity) {
+        if (RuleSeverity.RED.equals(severity)) return "SEV=RED";
+        if (RuleSeverity.YELLOW.equals(severity)) return "SEV=YELLOW";
+        return "SEV=UNKNOWN";
+    }
+
+    /** 级别判别：合并键/分支键的身份组成部分。 */
+    public static String severityDiscriminator(String severity) {
+        String sev = RuleSeverity.normalize(severity);
+        return sev == null ? "" : severityTag(sev);
     }
 
     /**
@@ -130,7 +149,14 @@ public final class RuleMergeKey {
 
     /** 供预览去重使用：同一组条件与内容视为同一分支。 */
     public static String branchKey(String mergeKey, String dsl) {
-        return nz(mergeKey) + "#" + conditionKey(dsl);
+        return branchKey(mergeKey, dsl, null);
+    }
+
+    /** 带级别的分支键：同条件不同级别是不同分支，红灯不得吸收黄灯提示。 */
+    public static String branchKey(String mergeKey, String dsl, String severity) {
+        String base = nz(mergeKey) + "#" + conditionKey(dsl);
+        String sev = severityDiscriminator(severity);
+        return sev.isEmpty() ? base : base + "#" + sev;
     }
 
     /** 去重后保留顺序，便于稳定输出。 */

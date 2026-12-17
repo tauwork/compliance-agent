@@ -17,6 +17,14 @@ class AuditEngineVerdictTest {
     }
 
     @Test
+    void redBeatsYellowAndGap() {
+        assertEquals("RED", AuditEngine.verdict(false, List.of(
+                new RuleHit("D-1", "红规则", "红", 0),
+                new RuleHit("D-2", "黄规则", "黄", 0)),
+                List.of("D-3 缺事实")));
+    }
+
+    @Test
     void yellowHitIsYellow() {
         assertEquals("YELLOW", AuditEngine.verdict(false,
                 List.of(new RuleHit("D-2", "黄规则", "黄", 0)), List.of()));

@@ -10,6 +10,7 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.service.RuleMergeKey;
+import com.pcmvp.rule.service.RuleSeverity;
 import com.pcmvp.rule.service.RuleStrictness;
 import com.pcmvp.rule.service.RuleStrictness.Relation;
 import org.slf4j.Logger;
@@ -189,7 +190,7 @@ public class RuleMergeService {
             // 阶段只取条款标题：正文常包含“合同/评估/备案”等词，会把招租门槛误归到别的阶段。
             String stageText = clause.getTitle() == null || clause.getTitle().isBlank()
                     ? (clause.getContent() == null ? "" : clause.getContent()) : clause.getTitle();
-            String family = RuleMergeKey.familyKey(rule.getScenario(), stageText, rule.getDsl());
+            String family = RuleMergeKey.familyKey(rule.getScenario(), stageText, rule.getDsl(), rule.getSeverity());
             List<RuleSource> ruleSources = sources.selectList(new LambdaQueryWrapper<RuleSource>()
                     .eq(RuleSource::getRuleId, rule.getId())
                     .orderByAsc(RuleSource::getId));
@@ -386,7 +387,10 @@ public class RuleMergeService {
                 .eq(RuleSource::getRuleId, rule.getId()));
         if (list.isEmpty()) {
             RuleSource fallback = fallbackSource(rule, rule, "PRIMARY", null);
-            if (fallback != null) sources.insert(fallback);
+            if (fallback != null) {
+                fallback.setCheckHint(resolvedHint(rule, rule.getCheckHint()));
+                sources.insert(fallback);
+            }
             return;
         }
         for (RuleSource source : list) {
@@ -403,11 +407,13 @@ public class RuleMergeService {
         if (list.isEmpty()) {
             RuleSource fallback = fallbackSource(from, to, role, relation);
             if (fallback != null) {
+                fallback.setCheckHint(resolvedHint(to, from.getCheckHint()));
                 sources.insert(fallback);
                 return 1;
             }
             return 0;
         }
+        String targetHint = RuleSeverity.isYellow(to.getSeverity()) ? firstHint(to.getId()) : null;
         int copied = 0;
         for (RuleSource source : list) {
             LambdaQueryWrapper<RuleSource> existsQuery = new LambdaQueryWrapper<RuleSource>()
@@ -425,6 +431,9 @@ public class RuleMergeService {
             copy.setRuleId(to.getId());
             copy.setSourceRole(role);
             copy.setRelation(relation);
+            String candidate = source.getCheckHint() != null && !source.getCheckHint().isBlank()
+                    ? source.getCheckHint() : targetHint;
+            copy.setCheckHint(resolvedHint(to, candidate));
             copy.setCreatedAt(LocalDateTime.now());
             sources.insert(copy);
             copied++;
@@ -453,6 +462,31 @@ public class RuleMergeService {
         return source;
     }
 
+    private String firstHint(Long ruleId) {
+        if (ruleId == null) return null;
+        List<RuleSource> list = sources.selectList(new LambdaQueryWrapper<RuleSource>()
+                .eq(RuleSource::getRuleId, ruleId)
+                .orderByAsc(RuleSource::getId));
+        if (list == null) return null;
+        for (RuleSource source : list) {
+            if (source.getCheckHint() != null && !source.getCheckHint().isBlank()) {
+                return source.getCheckHint();
+            }
+        }
+        return null;
+    }
+
+    /** 合并时黄灯规则的 checkHint 不得丢失：优先来源提示，其次目标已有提示，最后给可执行默认提示；红灯清空。 */
+    private String resolvedHint(Rule to, String candidate) {
+        if (!RuleSeverity.isYellow(to.getSeverity())) return null;
+        String hint = candidate != null && !candidate.isBlank() ? candidate : firstHint(to.getId());
+        if (hint == null || hint.isBlank()) {
+            String name = to.getName() == null || to.getName().isBlank() ? "该规则" : to.getName();
+            hint = "命中本规则时需人工复核：请核实单据是否实际违反「" + name + "」";
+        }
+        return RuleSeverity.normalizeHint(to.getSeverity(), hint);
+    }
+
     private RuleSource copyOf(RuleSource source) {
         RuleSource copy = new RuleSource();
         copy.setPolicyId(source.getPolicyId());
@@ -469,6 +503,7 @@ public class RuleMergeService {
         copy.setQuote(source.getQuote());
         copy.setEvidenceQuote(source.getEvidenceQuote());
         copy.setEvidenceMatched(source.getEvidenceMatched());
+        copy.setCheckHint(source.getCheckHint());
         copy.setSourceFileId(source.getSourceFileId());
         copy.setContentHash(source.getContentHash());
         copy.setGenerationMode(source.getGenerationMode());
@@ -552,8 +587,8 @@ public class RuleMergeService {
     }
 
     private Relation compare(Ctx left, Ctx right) {
-        return RuleStrictness.compare(left.rule().getDsl(), left.rule().getSeverity(),
-                right.rule().getDsl(), right.rule().getSeverity());
+        return RuleStrictness.compare(left.rule().getDsl(), RuleSeverity.normalize(left.rule().getSeverity()),
+                right.rule().getDsl(), RuleSeverity.normalize(right.rule().getSeverity()));
     }
 
     private Map<String, Object> brief(Ctx c) {

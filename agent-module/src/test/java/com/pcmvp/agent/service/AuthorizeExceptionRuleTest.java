@@ -111,6 +111,7 @@ class AuthorizeExceptionRuleTest {
         assertEquals(1, out.size());
         Rule rule = out.get(0);
         assertEquals("月租金底价超50万元未公开招租（例外待核查）", rule.getName());
+        assertEquals("黄", rule.getSeverity());
         // 剥离混用：nonpublic_lawfulness 条件不再出现
         assertFalse(rule.getDsl().contains("nonpublic_lawfulness"));
         assertEquals("[{\"field\":\"monthly_rent\",\"op\":\"gt\",\"value\":50},"

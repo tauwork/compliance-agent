@@ -151,13 +151,16 @@ const changedRows = computed(() => {
 })
 
 function tagOf(result) {
-  return result === 'RED' ? 'danger' : result === 'YELLOW' ? 'warning' : 'success'
+  if (result === 'RED') return 'danger'
+  if (result === 'YELLOW' || result === 'UNDETERMINED') return 'warning'
+  if (result === 'PASS') return 'success'
+  return 'info'
 }
 function segmentText(s) {
   return { GOVERNMENT: '政府物业', COLLECTIVE: '集体物业' }[s] || '—'
 }
 function textOf(result) {
-  return { RED: '红', YELLOW: '黄', PASS: '绿', UNDETERMINED: '无法判定', UNCONFIGURED: '未配置可执行规则' }[result] || result
+  return { RED: '红', YELLOW: '黄灯 · 需人工复核', PASS: '绿', UNDETERMINED: '黄灯 · 需人工复核', UNCONFIGURED: '未配置可执行规则' }[result] || result
 }
 function suggestText(row) {
   const rows = revisionRows(row.scenario, row.form, row.hits).filter(r => r.changed)
