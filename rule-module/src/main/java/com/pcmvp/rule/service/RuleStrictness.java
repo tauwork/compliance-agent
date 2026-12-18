@@ -99,12 +99,19 @@ public final class RuleStrictness {
     }
 
     private static boolean impliesMaterial(Cond stronger, Cond weaker, ContentEquivalence equivalence) {
-        if (!Objects.equals(stronger.value, weaker.value)) return false;
         if (!Objects.equals(stronger.op, weaker.op)) return false;
+        String leftMaterial = stronger.value == null ? "" : String.valueOf(stronger.value).trim();
+        String rightMaterial = weaker.value == null ? "" : String.valueOf(weaker.value).trim();
+        boolean sameMaterial = leftMaterial.equals(rightMaterial);
+        if (!sameMaterial) {
+            if (equivalence == null || leftMaterial.isEmpty() || rightMaterial.isEmpty()) return false;
+            if (!equivalence.materialEquivalent(leftMaterial, rightMaterial)) return false;
+        }
         if ("submitted".equals(stronger.op)) return true;
         if (Objects.equals(stronger.content, weaker.content)) return true;
         if (equivalence == null) return false;
-        String material = stronger.value == null ? "" : String.valueOf(stronger.value).trim();
+        String material = sameMaterial ? leftMaterial
+                : (leftMaterial.compareTo(rightMaterial) <= 0 ? leftMaterial : rightMaterial);
         String left = stronger.content == null ? "" : stronger.content.trim();
         String right = weaker.content == null ? "" : weaker.content.trim();
         if (material.isEmpty() || left.isEmpty() || right.isEmpty()) return false;

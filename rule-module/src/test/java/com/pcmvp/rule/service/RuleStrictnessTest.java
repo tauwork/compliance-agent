@@ -2,6 +2,7 @@ package com.pcmvp.rule.service;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +66,27 @@ class RuleStrictnessTest {
             public boolean equivalent(String material, String leftContent, String rightContent) {
                 return "书面租赁合同".equals(material)
                         && Set.of(leftContent, rightContent).equals(Set.of("资产现状", "财产现状"));
+            }
+        };
+        assertEquals(RuleStrictness.Relation.EQUAL,
+                RuleStrictness.compare(a, false, b, false, resolver));
+    }
+
+    @Test
+    void equivalentMaterialNameIsEqualOnlyWithMaterialEquivalence() {
+        String a = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"修缮责任\"}]";
+        String b = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\",\"content\":\"修缮责任\"}]";
+        assertEquals(RuleStrictness.Relation.INCOMPARABLE,
+                RuleStrictness.compare(a, false, b, false));
+        ContentEquivalence resolver = new ContentEquivalence() {
+            @Override
+            public boolean equivalent(String material, String leftContent, String rightContent) {
+                return Objects.equals(leftContent, rightContent);
+            }
+
+            @Override
+            public boolean materialEquivalent(String leftMaterial, String rightMaterial) {
+                return Set.of(leftMaterial, rightMaterial).equals(Set.of("书面租赁合同", "租赁合同"));
             }
         };
         assertEquals(RuleStrictness.Relation.EQUAL,

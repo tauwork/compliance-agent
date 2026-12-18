@@ -254,6 +254,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
         }
         Set<Long> pendingIds = pending.keySet();
         List<ContentEquivalence.Query> queries = new ArrayList<>();
+        List<ContentEquivalence.MaterialQuery> materialQueries = new ArrayList<>();
         for (List<Rule> group : groups.values()) {
             for (int i = 0; i < group.size(); i++) {
                 Rule left = group.get(i);
@@ -261,10 +262,12 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                     Rule right = group.get(j);
                     if (!pendingIds.contains(left.getId()) && !pendingIds.contains(right.getId())) continue;
                     queries.addAll(ContentEquivalence.between(left.getDsl(), right.getDsl()));
+                    materialQueries.addAll(ContentEquivalence.betweenMaterials(left.getDsl(), right.getDsl()));
                 }
             }
         }
         if (!queries.isEmpty()) contentEquivalence.prefetch(queries);
+        if (!materialQueries.isEmpty()) contentEquivalence.prefetchMaterials(materialQueries);
     }
 
     private static long idOf(Rule rule) {

@@ -8,6 +8,7 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.pcmvp.rule.service.ContentEquivalence;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -214,5 +215,60 @@ class RuleMergeServiceLayerTest {
         assertEquals(true, pub.getEffective());
         assertEquals("PUBLIC", pub.getTier());
         assertNull(pub.getOwnerCompanyKey());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void equivalentMaterialNamesMergeIntoOneBranchAndMarkLoser() {
+        String materialA = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"修缮责任\"}]";
+        String materialB = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\",\"content\":\"修缮责任\"}]";
+        Rule left = rule(1L, "D-1-30", 11L, "PUBLIC", null, materialA);
+        Rule right = rule(2L, "D-3-36", 11L, "PUBLIC", null, materialB);
+        left.setReviewRequired(false);
+        right.setReviewRequired(false);
+        when(rules.selectList(any())).thenReturn(List.of(left, right));
+        when(clauses.selectById(any())).thenAnswer(inv -> clause(11L, 1L, "签订书面租赁合同"));
+        when(policies.selectById(any())).thenAnswer(inv -> policy(1L, null));
+        when(sources.selectList(any())).thenReturn(List.of());
+        when(sources.selectCount(any())).thenReturn(0L);
+        when(sources.insert(any(RuleSource.class))).thenAnswer(inv -> {
+            insertedSources.add(inv.getArgument(0));
+            return 1;
+        });
+        when(rules.updateById(any(Rule.class))).thenAnswer(inv -> {
+            updated.add(inv.getArgument(0));
+            return 1;
+        });
+        service.setContentEquivalence(new ContentEquivalence() {
+            @Override
+            public boolean equivalent(String material, String leftContent, String rightContent) {
+                return java.util.Objects.equals(leftContent, rightContent);
+            }
+
+            @Override
+            public boolean materialEquivalent(String leftMaterial, String rightMaterial) {
+                return Set.of(leftMaterial, rightMaterial).equals(Set.of("书面租赁合同", "租赁合同"));
+            }
+        });
+
+        List<Map<String, Object>> plans = service.preview("lease");
+        assertEquals(1, plans.size());
+        Map<String, Object> plan = plans.get(0);
+        List<Map<String, Object>> branches = list(plan, "publicBranches");
+        assertEquals(1, branches.size());
+        List<Map<String, Object>> rows = list(branches.get(0), "rules");
+        assertEquals(2, rows.size());
+        Map<String, Object> loserRow = rows.stream()
+                .filter(r -> "D-3-36".equals(r.get("code"))).findFirst().orElseThrow();
+        assertEquals("D-1-30", loserRow.get("targetCode"));
+
+        service.apply(new RuleMergeRequest("lease", false, List.of(
+                new RuleMergeRequest.Selection("PUBLIC_BRANCH",
+                        String.valueOf(plan.get("mergeKey")), String.valueOf(branches.get(0).get("branchKey")), null))));
+
+        Rule loser = updated.stream().filter(r -> Long.valueOf(2L).equals(r.getId()))
+                .findFirst().orElseThrow();
+        assertEquals(1L, loser.getMergedInto());
+        assertEquals(false, loser.getEffective());
     }
 }

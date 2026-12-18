@@ -48,6 +48,8 @@ public class MaterialChecklistService {
         }
         LambdaQueryWrapper<Rule> query = new LambdaQueryWrapper<Rule>()
                 .eq(Rule::getEnabled, true)
+                .and(w -> w.eq(Rule::getEffective, true).or().isNull(Rule::getEffective))
+                .isNull(Rule::getMergedInto)
                 .eq(Rule::getScenario, scenario);
         if (includeDrafts) {
             query.in(Rule::getStatus, List.of("published", "draft"));
@@ -70,6 +72,9 @@ public class MaterialChecklistService {
             return List.of();
         }
         for (Rule rule : rules) {
+            if (Boolean.FALSE.equals(rule.getEffective()) || rule.getMergedInto() != null) {
+                continue;
+            }
             if (rule.getDsl() == null || rule.getDsl().isBlank()) {
                 continue;
             }

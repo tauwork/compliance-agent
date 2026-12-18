@@ -97,12 +97,19 @@ public final class RuleMergeKey {
      * 材料只按材料名分维度，content 留在 conditionKey 里，避免把不同内容要求误合并。
      */
     public static String conditionDimension(String dsl) {
+        return conditionDimension(dsl, null);
+    }
+
+    /** 带材料名规范化的条件维度：合并判定可传入等价类代表名，其余场景保持原文。 */
+    public static String conditionDimension(String dsl, java.util.function.UnaryOperator<String> materialCanonical) {
         Set<String> out = new TreeSet<>();
         for (JsonNode c : conditions(dsl)) {
             String field = c.path("field").asText("");
             String op = c.path("op").asText("");
             if ("declaration_material".equals(field)) {
-                out.add("material:" + c.path("value").asText(""));
+                String material = c.path("value").asText("");
+                if (materialCanonical != null) material = materialCanonical.apply(material);
+                out.add("material:" + material);
             } else {
                 out.add(field + "|" + opClass(op));
             }

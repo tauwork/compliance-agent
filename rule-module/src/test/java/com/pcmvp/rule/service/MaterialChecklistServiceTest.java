@@ -100,6 +100,21 @@ class MaterialChecklistServiceTest {
     }
 
     @Test
+    void mergedAndIneffectiveRulesAreExcluded() {
+        Rule ineffective = rule(1, "D-3-36", "published",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\",\"content\":\"修缮责任\"}]");
+        ineffective.setEffective(false);
+        Rule merged = rule(2, "D-3-37", "published",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\",\"content\":\"租赁期限\"}]");
+        merged.setEffective(false);
+        merged.setMergedInto(1L);
+        Rule duplicate = rule(3, "D-3-38", "published",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\",\"content\":\"违约责任\"}]");
+        duplicate.setMergedInto(1L);
+        assertTrue(service.aggregate(List.of(ineffective, merged, duplicate)).isEmpty());
+    }
+
+    @Test
     void blankScenarioReturnsEmpty() {
         assertTrue(service.materialChecklist(" ", false, null).isEmpty());
     }

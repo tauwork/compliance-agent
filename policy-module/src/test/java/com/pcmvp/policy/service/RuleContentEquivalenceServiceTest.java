@@ -99,4 +99,59 @@ class RuleContentEquivalenceServiceTest {
         verify(mapper).insert(captor.capture());
         assertEquals("UNCERTAIN", captor.getValue().getVerdict());
     }
+
+    @Test
+    void identicalMaterialNameIsEquivalentWithoutLlmCall() {
+        assertTrue(service.materialEquivalent("租赁合同", " 租赁合同 "));
+        verify(llm, never()).chat(anyString(), anyString(), anyString());
+        verify(mapper, never()).insert(any(RuleContentEquivalence.class));
+    }
+
+    @Test
+    void cachedMaterialEquivalentVerdictIsReusedWithoutLlmCall() {
+        RuleContentEquivalence row = new RuleContentEquivalence();
+        row.setVerdict("EQUIVALENT");
+        when(mapper.selectOne(any())).thenReturn(row);
+
+        assertTrue(service.materialEquivalent("书面租赁合同", "租赁合同"));
+
+        verify(llm, never()).chat(anyString(), anyString(), anyString());
+        verify(mapper, never()).insert(any(RuleContentEquivalence.class));
+    }
+
+    @Test
+    void materialCacheMissCallsLlmAndPersistsVerdict() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(llm.isConfigured()).thenReturn(true);
+        when(llm.chat(eq("material_equivalence"), anyString(), anyString()))
+                .thenReturn("{\"results\":[{\"id\":1,\"verdict\":\"EQUIVALENT\",\"reason\":\"同一合同\"}]}");
+
+        assertTrue(service.materialEquivalent("书面租赁合同", "租赁合同"));
+
+        ArgumentCaptor<RuleContentEquivalence> captor = ArgumentCaptor.forClass(RuleContentEquivalence.class);
+        verify(mapper).insert(captor.capture());
+        assertEquals("EQUIVALENT", captor.getValue().getVerdict());
+        assertEquals("同一合同", captor.getValue().getRationale());
+        verify(llm, times(1)).chat(eq("material_equivalence"), anyString(), anyString());
+    }
+
+    @Test
+    void prefetchMaterialsJudgesMultiplePairsInOneCall() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(llm.isConfigured()).thenReturn(true);
+        when(llm.chat(eq("material_equivalence"), anyString(), anyString()))
+                .thenReturn("{\"results\":["
+                        + "{\"id\":1,\"verdict\":\"EQUIVALENT\",\"reason\":\"同一合同\"},"
+                        + "{\"id\":2,\"verdict\":\"NOT_EQUIVALENT\",\"reason\":\"不同材料\"}]}");
+
+        service.prefetchMaterials(List.of(
+                new ContentEquivalence.MaterialQuery("书面租赁合同", "租赁合同"),
+                new ContentEquivalence.MaterialQuery("招租方案", "租赁方案")));
+
+        verify(llm, times(1)).chat(eq("material_equivalence"), anyString(), anyString());
+        ArgumentCaptor<RuleContentEquivalence> captor = ArgumentCaptor.forClass(RuleContentEquivalence.class);
+        verify(mapper, times(2)).insert(captor.capture());
+        assertEquals(List.of("EQUIVALENT", "NOT_EQUIVALENT"),
+                captor.getAllValues().stream().map(RuleContentEquivalence::getVerdict).toList());
+    }
 }

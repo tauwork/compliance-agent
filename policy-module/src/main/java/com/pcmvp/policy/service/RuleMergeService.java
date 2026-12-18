@@ -217,8 +217,9 @@ public class RuleMergeService {
                 ? familyKey : leaseSegment + "|" + familyKey;
     }
 
-    private List<Map<String, Object>> buildPlans(List<Ctx> contexts, boolean forApply) {
-        prefetchEquivalence(contexts);
+    private List<Map<String, Object>> buildPlans(List<Ctx> rawContexts, boolean forApply) {
+        prefetchEquivalence(rawContexts);
+        List<Ctx> contexts = canonicalizeMaterials(rawContexts);
         Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
                 Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
         List<Map<String, Object>> plans = new ArrayList<>();
@@ -616,21 +617,82 @@ public class RuleMergeService {
                 right.rule().getDsl(), right.rule().getReviewRequired(), contentEquivalence);
     }
 
-    /** 合并预览/应用前，把所有同义务家族、可能仅 content 不同的规则对批量预取一次等价结论。 */
+    /** 合并预览/应用前，把所有同义务家族、可能仅材料名或 content 不同的规则对批量预取一次等价结论。 */
     private void prefetchEquivalence(List<Ctx> contexts) {
         if (contentEquivalence == null || contexts == null || contexts.size() < 2) return;
         Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
                 Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
         List<ContentEquivalence.Query> queries = new ArrayList<>();
+        List<ContentEquivalence.MaterialQuery> materialQueries = new ArrayList<>();
         for (List<Ctx> group : byFamily.values()) {
             for (int i = 0; i < group.size(); i++) {
                 for (int j = i + 1; j < group.size(); j++) {
-                    queries.addAll(ContentEquivalence.between(
-                            group.get(i).rule().getDsl(), group.get(j).rule().getDsl()));
+                    String leftDsl = group.get(i).rule().getDsl();
+                    String rightDsl = group.get(j).rule().getDsl();
+                    queries.addAll(ContentEquivalence.between(leftDsl, rightDsl));
+                    materialQueries.addAll(ContentEquivalence.betweenMaterials(leftDsl, rightDsl));
                 }
             }
         }
         if (!queries.isEmpty()) contentEquivalence.prefetch(queries);
+        if (!materialQueries.isEmpty()) contentEquivalence.prefetchMaterials(materialQueries);
+    }
+
+    /**
+     * 同一义务家族内把语义等价的材料名归为同一等价类，并用代表名作为条件维度，
+     * 避免「书面租赁合同」与「租赁合同」这类措辞差异把同一分支拆开；
+     * 等价判定只服务合并分组，不改规则 DSL 与命中执行。
+     */
+    private List<Ctx> canonicalizeMaterials(List<Ctx> contexts) {
+        if (contentEquivalence == null || contexts == null || contexts.isEmpty()) return contexts;
+        Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
+                Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
+        Map<String, Map<String, String>> canonicalByFamily = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Ctx>> entry : byFamily.entrySet()) {
+            Set<String> names = new TreeSet<>();
+            for (Ctx c : entry.getValue()) {
+                names.addAll(ContentEquivalence.materialNames(c.rule().getDsl()));
+            }
+            canonicalByFamily.put(entry.getKey(), canonicalMaterials(names));
+        }
+        List<Ctx> out = new ArrayList<>(contexts.size());
+        for (Ctx c : contexts) {
+            Map<String, String> canonical = canonicalByFamily.getOrDefault(c.planKey(), Map.of());
+            String dimension = canonical.isEmpty() ? c.dimension()
+                    : RuleMergeKey.conditionDimension(c.rule().getDsl(),
+                    name -> canonical.getOrDefault(name, name));
+            if (dimension.equals(c.dimension())) {
+                out.add(c);
+            } else {
+                out.add(new Ctx(c.rule(), c.clause(), c.policy(), c.ownerKey(), c.tier(),
+                        c.familyKey(), c.planKey(), dimension, c.conditionKey(), c.sources()));
+            }
+        }
+        return out;
+    }
+
+    /** 按字典序确定性地把等价材料名聚成类，类内最小名为代表名。 */
+    private Map<String, String> canonicalMaterials(Set<String> names) {
+        List<String> sorted = names.stream()
+                .filter(n -> n != null && !n.isBlank())
+                .distinct().sorted().toList();
+        Map<String, String> out = new LinkedHashMap<>();
+        List<String> reps = new ArrayList<>();
+        for (String name : sorted) {
+            String match = null;
+            for (String rep : reps) {
+                if (contentEquivalence.materialEquivalent(name, rep)) {
+                    match = rep;
+                    break;
+                }
+            }
+            if (match == null) {
+                reps.add(name);
+                match = name;
+            }
+            out.put(name, match);
+        }
+        return out;
     }
 
     private Map<String, Object> brief(Ctx c) {

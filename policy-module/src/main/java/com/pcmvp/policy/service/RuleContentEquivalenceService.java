@@ -34,6 +34,7 @@ public class RuleContentEquivalenceService implements ContentEquivalence {
     private static final Logger log = LoggerFactory.getLogger(RuleContentEquivalenceService.class);
 
     static final String PURPOSE = "content_equivalence";
+    static final String MATERIAL_PURPOSE = "material_equivalence";
     private static final String EQUIVALENT = "EQUIVALENT";
     private static final String NOT_EQUIVALENT = "NOT_EQUIVALENT";
     private static final String UNCERTAIN = "UNCERTAIN";
@@ -60,6 +61,46 @@ public class RuleContentEquivalenceService implements ContentEquivalence {
         if (verdict == null) return false;
         persist(pair, verdict);
         return verdict.equivalent();
+    }
+
+    @Override
+    public boolean materialEquivalent(String leftMaterial, String rightMaterial) {
+        String a = trim(leftMaterial);
+        String b = trim(rightMaterial);
+        if (a.equals(b)) return true;
+        MaterialPair pair = normalizedMaterial(a, b);
+        if (pair == null) return false;
+        RuleContentEquivalence cached = find(pair.key());
+        if (cached != null) return EQUIVALENT.equals(cached.getVerdict());
+        if (!llmConfigured()) return false;
+        Verdict verdict = judgeMaterials(List.of(pair)).get(pair.key());
+        if (verdict == null) return false;
+        persistMaterial(pair, verdict);
+        return verdict.equivalent();
+    }
+
+    @Override
+    public void prefetchMaterials(List<MaterialQuery> queries) {
+        if (queries == null || queries.isEmpty()) return;
+        Map<String, MaterialPair> distinct = new LinkedHashMap<>();
+        for (MaterialQuery query : queries) {
+            if (query == null) continue;
+            MaterialPair pair = normalizedMaterial(query.leftMaterial(), query.rightMaterial());
+            if (pair == null) continue;
+            distinct.putIfAbsent(pair.key(), pair);
+        }
+        if (distinct.isEmpty()) return;
+        Set<String> cached = findKeys(distinct.keySet());
+        Map<String, MaterialPair> misses = new LinkedHashMap<>();
+        for (Map.Entry<String, MaterialPair> entry : distinct.entrySet()) {
+            if (!cached.contains(entry.getKey())) misses.put(entry.getKey(), entry.getValue());
+        }
+        if (misses.isEmpty() || !llmConfigured()) return;
+        Map<String, Verdict> verdicts = judgeMaterials(new ArrayList<>(misses.values()));
+        for (Map.Entry<String, MaterialPair> entry : misses.entrySet()) {
+            Verdict verdict = verdicts.get(entry.getKey());
+            if (verdict != null) persistMaterial(entry.getValue(), verdict);
+        }
     }
 
     @Override
@@ -98,6 +139,23 @@ public class RuleContentEquivalenceService implements ContentEquivalence {
         }
         String key = RuleCanonical.fingerprint("ceq", m, a, b);
         return new Pair(key, m, a, b);
+    }
+
+    private MaterialPair normalizedMaterial(String leftMaterial, String rightMaterial) {
+        String a = trim(leftMaterial);
+        String b = trim(rightMaterial);
+        if (a.isEmpty() || b.isEmpty() || a.equals(b)) return null;
+        if (a.compareTo(b) > 0) {
+            String tmp = a;
+            a = b;
+            b = tmp;
+        }
+        String key = RuleCanonical.fingerprint("meq", a, b);
+        return new MaterialPair(key, a, b);
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private RuleContentEquivalence find(String pairKey) {
@@ -159,25 +217,70 @@ public class RuleContentEquivalenceService implements ContentEquivalence {
             user.append("输入：\n").append(om.writeValueAsString(input)).append('\n');
             user.append("只输出一个 JSON 对象：{\"results\":[{\"id\":1,\"verdict\":\"EQUIVALENT|NOT_EQUIVALENT|UNCERTAIN\",\"reason\":\"...\"}]}");
             String raw = llm.chat(PURPOSE, system, user.toString());
-            if (raw == null || raw.isBlank() || raw.startsWith("[LLM_UNAVAILABLE]")) return out;
-            JsonNode root = parseJson(raw);
-            if (root == null) {
-                log.warn("content equivalence: LLM 返回非 JSON，本次按不等价退化");
-                return out;
-            }
-            JsonNode results = root.isArray() ? root : root.path("results");
-            if (!results.isArray()) return out;
-            for (JsonNode item : results) {
-                Pair pair = byId.get(item.path("id").asInt(-1));
-                if (pair == null) continue;
-                String verdict = item.path("verdict").asText("").trim().toUpperCase(Locale.ROOT);
-                if (!EQUIVALENT.equals(verdict) && !NOT_EQUIVALENT.equals(verdict) && !UNCERTAIN.equals(verdict)) {
-                    verdict = UNCERTAIN;
-                }
-                out.put(pair.key(), new Verdict(verdict, item.path("reason").asText("").trim()));
-            }
+            return parseVerdicts(raw, rid -> {
+                Pair pair = byId.get(rid);
+                return pair == null ? null : pair.key();
+            });
         } catch (Exception e) {
             log.warn("content equivalence judge failed: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    /** 一次调用判定多组材料名对；未返回或解析失败的组不落缓存，下次重试。 */
+    private Map<String, Verdict> judgeMaterials(List<MaterialPair> pairs) {
+        Map<String, Verdict> out = new LinkedHashMap<>();
+        if (pairs == null || pairs.isEmpty()) return out;
+        try {
+            ArrayNode input = om.createArrayNode();
+            Map<Integer, MaterialPair> byId = new LinkedHashMap<>();
+            int id = 1;
+            for (MaterialPair pair : pairs) {
+                ObjectNode node = input.addObject();
+                node.put("id", id);
+                node.put("a", pair.left());
+                node.put("b", pair.right());
+                byId.put(id, pair);
+                id++;
+            }
+            String system = "你是规则条件的语义等价判定器。所有判断只依据输入文本，不猜测未提供的信息。"
+                    + "只输出一个 JSON 对象，不输出解释、不输出 Markdown。";
+            StringBuilder user = new StringBuilder();
+            user.append("判断下列每组「申报材料名称」是否指同一份材料：即两项要求提交/载明的材料是否同一材料。\n");
+            user.append("只看材料本身是否相同，允许措辞、修饰词或指称详略不同；主体、标的或用途实质不同判 NOT_EQUIVALENT；")
+                    .append("无法确定判 UNCERTAIN，不要猜。\n");
+            user.append("每组给出不超过 40 字的理由。\n");
+            user.append("输入：\n").append(om.writeValueAsString(input)).append('\n');
+            user.append("只输出一个 JSON 对象：{\"results\":[{\"id\":1,\"verdict\":\"EQUIVALENT|NOT_EQUIVALENT|UNCERTAIN\",\"reason\":\"...\"}]}");
+            String raw = llm.chat(MATERIAL_PURPOSE, system, user.toString());
+            return parseVerdicts(raw, rid -> {
+                MaterialPair pair = byId.get(rid);
+                return pair == null ? null : pair.key();
+            });
+        } catch (Exception e) {
+            log.warn("material equivalence judge failed: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    private Map<String, Verdict> parseVerdicts(String raw, java.util.function.IntFunction<String> keyOf) {
+        Map<String, Verdict> out = new LinkedHashMap<>();
+        if (raw == null || raw.isBlank() || raw.startsWith("[LLM_UNAVAILABLE]")) return out;
+        JsonNode root = parseJson(raw);
+        if (root == null) {
+            log.warn("equivalence: LLM 返回非 JSON，本次按不等价退化");
+            return out;
+        }
+        JsonNode results = root.isArray() ? root : root.path("results");
+        if (!results.isArray()) return out;
+        for (JsonNode item : results) {
+            String key = keyOf.apply(item.path("id").asInt(-1));
+            if (key == null) continue;
+            String verdict = item.path("verdict").asText("").trim().toUpperCase(Locale.ROOT);
+            if (!EQUIVALENT.equals(verdict) && !NOT_EQUIVALENT.equals(verdict) && !UNCERTAIN.equals(verdict)) {
+                verdict = UNCERTAIN;
+            }
+            out.put(key, new Verdict(verdict, item.path("reason").asText("").trim()));
         }
         return out;
     }
@@ -216,16 +319,38 @@ public class RuleContentEquivalenceService implements ContentEquivalence {
         row.setRationale(rationale != null && rationale.length() > MAX_RATIONALE
                 ? rationale.substring(0, MAX_RATIONALE) : rationale);
         row.setCreatedAt(LocalDateTime.now());
+        insertRow(row);
+    }
+
+    /** 材料名等价与内容等价共用缓存表，按 pairKey 前缀（meq / ceq）隔离。 */
+    private void persistMaterial(MaterialPair pair, Verdict verdict) {
+        RuleContentEquivalence row = new RuleContentEquivalence();
+        row.setPairKey(pair.key());
+        row.setMaterialName(pair.left());
+        row.setContentA(pair.left());
+        row.setContentB(pair.right());
+        row.setVerdict(verdict.value());
+        String rationale = verdict.reason();
+        row.setRationale(rationale != null && rationale.length() > MAX_RATIONALE
+                ? rationale.substring(0, MAX_RATIONALE) : rationale);
+        row.setCreatedAt(LocalDateTime.now());
+        insertRow(row);
+    }
+
+    private void insertRow(RuleContentEquivalence row) {
         try {
             mapper.insert(row);
         } catch (DuplicateKeyException e) {
-            log.debug("content equivalence cache already exists key={}", pair.key());
+            log.debug("equivalence cache already exists key={}", row.getPairKey());
         } catch (Exception e) {
-            log.warn("content equivalence cache save failed key={} reason={}", pair.key(), e.getMessage());
+            log.warn("equivalence cache save failed key={} reason={}", row.getPairKey(), e.getMessage());
         }
     }
 
     private record Pair(String key, String material, String left, String right) {
+    }
+
+    private record MaterialPair(String key, String left, String right) {
     }
 
     private record Verdict(String value, String reason) {

@@ -81,7 +81,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v14";
+    private static final String RULE_PROMPT_VERSION = "rule-v15";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
@@ -919,13 +919,15 @@ public class DecomposeService {
         sb.append("或要求合同/文件应当载明、写明、明确、包括某些内容时，不要用其他字段表达，也不要自造字段，");
         sb.append("统一按下面两种形态生成规则：\n");
         sb.append("1. 要求提交该材料：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"<材料名>\"}]。");
-        sb.append("材料名逐字摘自该项原文；原文没有明确名称时照抄原文指称（如「主管部门或财政部门要求的其他材料」），不得概括、不得编造。\n");
+        sb.append("材料名取该项原文中出现的规范材料本体名称：去掉「书面」「正式」等不改变材料本质的修饰词，必须仍是原文中连续出现的文本，");
+        sb.append("同一份材料在各规则中应使用同一名称；原文没有明确名称时照抄原文指称（如「主管部门或财政部门要求的其他材料」），不得脱离原文概括或编造。\n");
         sb.append("2. 要求该材料或合同/文件写明某些内容：dsl 写 [{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"<材料/合同/文件名>\",\"content\":\"<应写明的内容>\"}]。");
-        sb.append("文件名称逐字取自该项原文或同一条款原文（子项只写内容、名称出现在引导段时，取引导段中的原文名称）；");
+        sb.append("文件名称取该项原文或同一条款原文（子项只写内容、名称出现在引导段时，取引导段中的原文名称）中出现的规范文件本体名称，");
+        sb.append("规则同上：去掉非必要修饰词、保持原文连续子串、同一份文件在各规则中名称一致；");
         sb.append("content 逐字取自该项原文；同一材料的各项内容拆成多条规则，一条 content 一条。\n");
         sb.append("3. 提交带有条件时（如「公开招租的，提供底价依据」「属事业单位办公用房的，应附…意见」），");
         sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身。\n");
-        sb.append("4. value 和 content 都必须能在条款原文中逐字找到，找不到的写法会被校验拦截。\n");
+        sb.append("4. value（含去修饰后的规范名称）和 content 都必须能在条款原文中逐字找到，找不到的写法会被校验拦截。\n");
         sb.append("5. 材料类规则禁止使用 must_state；材料名永远写进 value，禁止自造「XX材料是否提交」之类的新字段。\n");
         sb.append("6. submitted/stated 只用于「要求提交某材料」和「要求合同/文件里写出某内容」两类要求。");
         sb.append("条款对合同或事项本身提出实质条件、禁止性要求或行为要求的（如「不得超出…」「不得约定…」「不得超过…」「应当经具有…资质的机构评估/审批/同意确定」「应当由双方签字」），");
