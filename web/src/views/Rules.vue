@@ -86,10 +86,27 @@
               </el-button>
             </template>
           </el-table-column>
-          <el-table-column label="场景" width="100">
+          <el-table-column label="场景" width="190">
+            <template #header>
+              <div class="col-head">
+                <span>场景</span>
+                <el-select v-model="reviewScenario" size="small" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="1" clearable placeholder="全部" class="col-filter">
+                  <el-option v-for="o in reviewScenarioOptions" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+              </div>
+            </template>
             <template #default="{ row }">{{ rowScenario(row) }}</template>
           </el-table-column>
-          <el-table-column label="命中后" width="120">
+          <el-table-column label="命中后" width="190">
+            <template #header>
+              <div class="col-head">
+                <span>命中后</span>
+                <el-select v-model="reviewHit" size="small" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="1" clearable placeholder="全部" class="col-filter">
+                  <el-option label="需人工复核" value="true" />
+                  <el-option label="确定违规" value="false" />
+                </el-select>
+              </div>
+            </template>
             <template #default="{ row }">
               <el-tag v-if="reviewLabel(rowReviewRequired(row))" :type="rowReviewRequired(row) ? 'warning' : 'danger'" size="small">
                 {{ reviewLabel(rowReviewRequired(row)) }}
@@ -105,7 +122,15 @@
               <span v-else class="hint">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="依据" min-width="200">
+          <el-table-column label="依据" min-width="260">
+            <template #header>
+              <div class="col-head">
+                <span>依据</span>
+                <el-select v-model="reviewBasis" size="small" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="1" clearable filterable placeholder="全部文件" class="col-filter">
+                  <el-option v-for="d in reviewBasisOptions" :key="d" :label="d" :value="d" />
+                </el-select>
+              </div>
+            </template>
             <template #default="{ row }">
               <el-popover v-if="rowKeeperSources(row).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
                 <template #reference>
@@ -748,6 +773,10 @@ const resolvedReviews = ref([])
 const reviewType = ref('all')
 const reviewStatus = ref('pending')
 const reviewKeyword = ref('')
+const reviewScenario = ref([])
+const reviewHit = ref([])
+const reviewBasis = ref([])
+const REVIEW_SCENARIO_EMPTY = '__none__'
 const reviewDlg = ref({ visible: false, item: null, group: null })
 const reviewExpanded = ref({})
 const reviewMergeDlg = ref({ visible: false, item: null, groupRuleIds: [], keeperRuleId: null, defaultKeeperId: null, busy: false })
@@ -811,6 +840,27 @@ function publishedCountForSet(set) {
 const scopedReviews = computed(() => pendingReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
 const scopedResolved = computed(() => resolvedReviews.value.filter(item => reviewMatchesSet(item, selectedSet.value)))
 const tableBase = computed(() => reviewStatus.value === 'pending' ? scopedReviews.value : scopedResolved.value)
+const reviewScenarioOptions = computed(() => {
+  const map = new Map()
+  for (const item of tableBase.value) {
+    const raw = reviewMeta(item).scenario || ''
+    const value = raw || REVIEW_SCENARIO_EMPTY
+    if (!map.has(value)) map.set(value, raw ? scenarioName(raw) : '—')
+  }
+  return [...map.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'zh'))
+})
+const reviewBasisOptions = computed(() => {
+  const docs = new Set()
+  for (const item of tableBase.value) {
+    for (const s of sourceList(reviewBasisRule(item))) {
+      const title = policyTitleText(s.policyTitle)
+      if (title) docs.add(title)
+    }
+  }
+  return [...docs].sort((a, b) => a.localeCompare(b, 'zh'))
+})
 function reviewOwnRule(item) {
   if (!item) return null
   const id = item.decisionType === 'coverage'
@@ -898,7 +948,7 @@ function buildGroupRow(key, items) {
     candidate
   }
 }
-const shownRows = computed(() => {
+const unfilteredShownRows = computed(() => {
   const base = tableBase.value
   if (reviewStatus.value !== 'pending') {
     return base.filter(reviewPassesFilter).map(singleRow)
@@ -926,6 +976,7 @@ const shownRows = computed(() => {
   }
   return rows
 })
+const shownRows = computed(() => unfilteredShownRows.value.filter(rowPassesFilter))
 const shownReviewCount = computed(() =>
   shownRows.value.reduce((sum, row) => sum + (row.items?.length || 1), 0))
 const reviewKpis = computed(() => [
@@ -1042,6 +1093,30 @@ function rowReviewRequired(row) {
   if (row.kind === 'GROUP_PUBLISHED') return row.keeperRule?.reviewRequired ?? row.anchor.proposedReviewRequired ?? null
   if (row.kind === 'GROUP_DRAFT') return row.keeperItem.proposedReviewRequired ?? row.keeperRule?.reviewRequired ?? null
   return reviewReviewRequired(row.item)
+}
+function rowPolicyDocs(row) {
+  const docs = new Set()
+  const list = [...rowKeeperSources(row), ...(row.members || []).flatMap(memberSources)]
+  for (const s of list) {
+    const title = policyTitleText(s.policyTitle)
+    if (title) docs.add(title)
+  }
+  return docs
+}
+function rowPassesFilter(row) {
+  if (reviewScenario.value.length) {
+    const raw = reviewMeta(row.anchor).scenario || ''
+    if (!reviewScenario.value.includes(raw || REVIEW_SCENARIO_EMPTY)) return false
+  }
+  if (reviewHit.value.length) {
+    const required = rowReviewRequired(row)
+    if (required == null || !reviewHit.value.includes(String(required))) return false
+  }
+  if (reviewBasis.value.length) {
+    const docs = rowPolicyDocs(row)
+    if (!reviewBasis.value.some(doc => docs.has(doc))) return false
+  }
+  return true
 }
 function rowDslText(row) {
   if (row.kind === 'GROUP_PUBLISHED') {
@@ -2032,6 +2107,9 @@ onMounted(() => {
   background: #fff7e6;
 }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.col-head { display: flex; align-items: center; gap: 6px; }
+.col-head > span { flex: none; }
+.col-filter { flex: 1; min-width: 0; width: auto; }
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .merge-hint { color: #a0aec0; font-size: 12px; line-height: 1.4; margin-top: 2px; }
 .basis-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
