@@ -81,13 +81,18 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v13";
+    private static final String RULE_PROMPT_VERSION = "rule-v14";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
             "DIRECT_AGREEMENT", "direct_agreement_lawfulness");
     /** 程序性「不得直接采用」表述短语：含这些短语的条款项不作为规则点（「直接」无法用字段表达）。 */
     private static final List<String> DIRECT_PROCEDURE_PHRASES = List.of("不得直接采用");
+    /**
+     * 规避公开招租行为短语：字段指南没有「化整为零/分割出租规避」的事实字段，
+     * 含这些短语的条款项不得退化为仅 lease_method 条件，按缺少事实落 gap。
+     */
+    private static final List<String> UNSUPPORTED_CONDUCT_FACT_PHRASES = List.of("化整为零", "规避公开招租", "分割出租");
 
     /**
      * LLM 拆解的 prompt 追溯版本：指南（field-guide.yml）内容哈希自动并入，
@@ -935,6 +940,9 @@ public class DecomposeService {
         sb.append("不要用 submitted/stated 近似替代，写进 needs 说明缺少的事实；");
         sb.append("若该句只是引出下列应载明内容的引导段，内容要求按下列子项逐条生成 stated 规则，");
         sb.append("引导段本身含有时限/行为要求且无字段可表达时，按本条写 needs。\n");
+        sb.append("8. 条款以「化整为零」「分割出租」等方式规避公开招租为核心行为要件，而字段指南没有对应行为事实字段时，");
+        sb.append("不得退化为仅 lease_method 等相近字段条件，写进 needs 说明缺少的事实（如是否以化整为零或分割出租方式规避公开招租）；");
+        sb.append("条款出现「符合前款所述范围」时，规则必须回填前款规定的门槛条件（用途、面积、月租金底价等），不得省略。\n");
         sb.append("除上面「应提交材料 / 应载明内容」的形态外，字段指南里没有能表达某项的字段时，不要硬套含义相近的字段，也不要自造字段名，把该项写进 needs。\n");
         sb.append("同一项不能同时出现在 rules 和 needs。\n");
         sb.append("引导句只用来引出后面的项。「包括但不限于」「主要内容包括」「审核事项包括」只说明清单没有列完，已列出的子项按各自原文判断，不要因为这几个字整段跳过。\n");
@@ -1030,6 +1038,11 @@ public class DecomposeService {
                 gaps.put(item.getId(), new RuleCoverageService.GapInfo("direct_procedure",
                         "含「不得直接采用」等程序性表述的条款项，不作为规则点",
                         List.of(), dsl.toString()));
+                continue;
+            }
+            RuleCoverageService.GapInfo unsupportedConduct = unsupportedConductFactGap(item, dsl);
+            if (unsupportedConduct != null) {
+                gaps.put(item.getId(), unsupportedConduct);
                 continue;
             }
             if (containsOpenListPhrase(item.getItemText())) {
@@ -2644,6 +2657,25 @@ public class DecomposeService {
             if (compact.contains(p)) return true;
         }
         return false;
+    }
+
+    /** 条款项含「化整为零/分割出租/规避公开招租」等行为表述时，字段指南无对应事实字段，落 gap。 */
+    static boolean containsUnsupportedConductFact(String text) {
+        if (text == null || text.isBlank()) return false;
+        String compact = text.replaceAll("\\s+", "");
+        for (String p : UNSUPPORTED_CONDUCT_FACT_PHRASES) {
+            if (compact.contains(p)) return true;
+        }
+        return false;
+    }
+
+    /** 含无字段可表达行为事实的条款项不生成规则，返回 missing_fact gap；否则返回 null。 */
+    static RuleCoverageService.GapInfo unsupportedConductFactGap(ClauseItem item, JsonNode dsl) {
+        if (item == null || !containsUnsupportedConductFact(item.getItemText())) return null;
+        return new RuleCoverageService.GapInfo("missing_fact",
+                "缺少事实：是否以「化整为零」等方式规避公开招租（含分割出租），字段指南无对应事实字段，需人工核查",
+                List.of("是否以化整为零等方式规避公开招租（含分割出租）"),
+                dsl == null ? null : dsl.toString());
     }
 
     private static boolean hasField(JsonNode dsl, String field) {
