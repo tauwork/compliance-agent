@@ -3,15 +3,19 @@ package com.pcmvp.review.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.llm.DeepSeekClient;
+import com.pcmvp.llm.UserContext;
 import com.pcmvp.review.domain.BizDocument;
 import com.pcmvp.review.domain.BizDocumentFile;
 import com.pcmvp.review.mapper.BizDocumentMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -22,6 +26,7 @@ import java.util.regex.Pattern;
 @Service
 public class LeaseDocumentService {
 
+    private static final Logger log = LoggerFactory.getLogger(LeaseDocumentService.class);
     private static final int MAX_CHARS = 16_000;
 
     private final DocumentReviewService documents;
@@ -29,6 +34,17 @@ public class LeaseDocumentService {
     private final AttachmentExtractionService extraction;
     private final DeepSeekClient llm;
     private final ObjectMapper om = new ObjectMapper();
+
+    /** 后台契约生成状态：单据ID → 当前/最近一次任务状态；仅内存态，进程重启后回到 IDLE。 */
+    private final Map<Long, ExtractionStatus> extractionStatus = new ConcurrentHashMap<>();
+
+    /** 每次契约生成任务的编号，用于丢弃过期任务（同一单据重复上传时只保留最后一次结果）。 */
+    private final Map<Long, Long> extractionToken = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong tokenSeq = new java.util.concurrent.atomic.AtomicLong();
+
+    /** 审核契约生成任务状态：RUNNING / DONE / FAILED；没有任务时为 IDLE。 */
+    public record ExtractionStatus(String state, String message) {
+    }
 
     public LeaseDocumentService(DocumentReviewService documents, BizDocumentMapper documentMapper,
                                 AttachmentExtractionService extraction, DeepSeekClient llm) {
@@ -38,14 +54,15 @@ public class LeaseDocumentService {
         this.llm = llm;
     }
 
+    /** 查询最近一次审核契约生成任务的状态。 */
+    public ExtractionStatus extractionStatus(long id) {
+        ExtractionStatus status = extractionStatus.get(id);
+        return status == null ? new ExtractionStatus("IDLE", "") : status;
+    }
+
+    /** 同步解析合同附件并回填表单，立即返回最新单据详情；审核契约放到后台线程异步生成。 */
     public Map<String, Object> extract(long id) {
-        BizDocument doc = documentMapper.selectById(id);
-        if (doc == null) {
-            throw new IllegalArgumentException("单据不存在");
-        }
-        if (!"lease".equals(doc.getScenario()) && !"process".equals(doc.getStage())) {
-            throw new IllegalArgumentException("只有资产租赁单据可以从合同回填");
-        }
+        requireLeaseDocument(id);
         BizDocumentFile file = latestContract(id);
         if (file == null) {
             throw new IllegalArgumentException("请先上传合同附件");
@@ -67,10 +84,42 @@ public class LeaseDocumentService {
             note = note + "（" + String.join("；", notes) + "）";
         }
         documents.saveForm(id, form, null, note);
-        return rewriteContract(id);
+        BizDocument saved = documentMapper.selectById(id);
+        int versionNo = saved.getFormVersion() == null ? 0 : saved.getFormVersion();
+        startContract(id, saved.getStage(), text, form, versionNo);
+        return documents.detail(id);
     }
 
-    /** 用最新版本的表单生成审核契约，并写回该版本。 */
+    private void startContract(long id, String stage, String text, Map<String, Object> form, int versionNo) {
+        long token = tokenSeq.incrementAndGet();
+        extractionToken.put(id, token);
+        extractionStatus.put(id, new ExtractionStatus("RUNNING", "正在生成审核契约…"));
+        Long userId = UserContext.get();
+        Thread.ofVirtual().start(() -> runContract(id, stage, text, form, versionNo, token, userId));
+    }
+
+    private void runContract(long id, String stage, String text, Map<String, Object> form,
+                             int versionNo, long token, Long userId) {
+        try {
+            if (userId != null) UserContext.set(userId);
+            Map<String, Object> contract = withProcessOverrides(buildContract(text, form, versionNo), stage);
+            if (!Long.valueOf(token).equals(extractionToken.get(id))) {
+                return;
+            }
+            documents.replaceLatestContract(id, writeContract(contract));
+            extractionStatus.put(id, new ExtractionStatus("DONE", "已生成审核契约"));
+        } catch (Exception e) {
+            String message = e.getMessage() == null || e.getMessage().isBlank() ? "审核契约生成失败" : e.getMessage();
+            log.warn("lease contract generate failed documentId={} reason={}", id, message, e);
+            if (Long.valueOf(token).equals(extractionToken.get(id))) {
+                extractionStatus.put(id, new ExtractionStatus("FAILED", message));
+            }
+        } finally {
+            UserContext.clear();
+        }
+    }
+
+    /** 用最新版本的表单重写审核契约并写回该版本。保存路径只用规则装配，不调用大模型。 */
     public Map<String, Object> rewriteContract(long id) {
         BizDocument doc = documentMapper.selectById(id);
         if (doc == null) {
@@ -81,13 +130,27 @@ public class LeaseDocumentService {
         }
         Map<String, Object> form = readForm(doc.getFormJson());
         int versionNo = doc.getFormVersion() == null ? 0 : doc.getFormVersion();
-        Map<String, Object> contract = buildContract(contractText(id), form, versionNo);
-        if ("process".equals(doc.getStage())) {
+        Map<String, Object> contract = finishContract(contractByRules(contractText(id), form), form, versionNo);
+        return documents.replaceLatestContract(id, writeContract(withProcessOverrides(contract, doc.getStage())));
+    }
+
+    private Map<String, Object> withProcessOverrides(Map<String, Object> contract, String stage) {
+        if ("process".equals(stage)) {
             contract.put("documentType", "临时单据");
             contract.put("purpose", "供下一步大模型判断是否符合审核规则");
         }
-        String json = writeContract(contract);
-        return documents.replaceLatestContract(id, json);
+        return contract;
+    }
+
+    private BizDocument requireLeaseDocument(long id) {
+        BizDocument doc = documentMapper.selectById(id);
+        if (doc == null) {
+            throw new IllegalArgumentException("单据不存在");
+        }
+        if (!"lease".equals(doc.getScenario()) && !"process".equals(doc.getStage())) {
+            throw new IllegalArgumentException("只有资产租赁单据可以从合同回填");
+        }
+        return doc;
     }
 
     private BizDocumentFile latestContract(long id) {
@@ -213,7 +276,10 @@ public class LeaseDocumentService {
 
     private Map<String, Object> buildContract(String text, Map<String, Object> form, int versionNo) {
         Map<String, Object> llmContract = llmConfigured() ? contractByLlm(text, form, versionNo) : null;
-        Map<String, Object> contract = llmContract != null ? llmContract : contractByRules(text, form);
+        return finishContract(llmContract != null ? llmContract : contractByRules(text, form), form, versionNo);
+    }
+
+    private Map<String, Object> finishContract(Map<String, Object> contract, Map<String, Object> form, int versionNo) {
         contract.put("documentType", "资产租赁");
         contract.put("purpose", "供下一步大模型判断是否符合租赁规则");
         contract.put("versionNo", versionNo);

@@ -191,7 +191,7 @@ import LeaseDocumentForm from './LeaseDocumentForm.vue'
 import DecisionView from '../components/DecisionView.vue'
 import {
   addReviewRecord, auditReviewDocument, createDocumentCategory, createReviewDocument, deleteDocumentCategory,
-  deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getRecordDecisionView, getReviewDocument, getReviewDocuments,
+  deleteReviewDocument, deleteReviewFile, downloadReviewFile, extractLeaseDocument, getDocumentTree, getLeaseExtractStatus, getRecordDecisionView, getReviewDocument, getReviewDocuments,
   renameDocumentCategory, updateReviewDocument, uploadReviewFile, auditReviewDocumentStream
 } from '../api'
 
@@ -369,18 +369,41 @@ async function saveText() {
 async function upload({ file }) {
   await uploadSlot(null, file)
 }
+async function waitExtraction(id) {
+  const deadline = Date.now() + 180000
+  while (Date.now() < deadline) {
+    const status = await getLeaseExtractStatus(id)
+    if (status.state !== 'RUNNING') return status
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  return { state: 'FAILED', message: '合同附件抽取超时，请稍后重新打开查看' }
+}
 async function uploadSlot(slot, file) {
+  const id = detail.value.id
   const body = new FormData()
   body.append('file', file)
   if (slot) body.append('slot', slot)
   try {
-    await uploadReviewFile(detail.value.id, body)
-    detail.value = await getReviewDocument(detail.value.id)
+    await uploadReviewFile(id, body)
     if (slot === 'contract') {
       extracting.value = true
-      detail.value = await extractLeaseDocument(detail.value.id)
-      showLatest()
-      ElMessage.success('已从合同回填表单并生成审核契约')
+      const extracted = await extractLeaseDocument(id)
+      if (detail.value.id === id) {
+        detail.value = extracted
+        showLatest()
+      }
+      const status = await waitExtraction(id)
+      if (detail.value.id === id) {
+        detail.value = await getReviewDocument(id)
+        showLatest()
+        if (status.state === 'DONE') {
+          ElMessage.success('已从合同附件回填表单并生成审核契约')
+        } else {
+          ElMessage.error(status.message || '审核契约生成失败')
+        }
+      }
+    } else {
+      detail.value = await getReviewDocument(id)
     }
     await load()
   } catch (e) {

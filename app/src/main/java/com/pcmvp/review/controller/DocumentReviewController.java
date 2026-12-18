@@ -162,6 +162,11 @@ public class DocumentReviewController {
         return leaseForms.extract(id);
     }
 
+    @GetMapping("/documents/{id}/extract/status")
+    public Object extractLeaseStatus(@PathVariable long id) {
+        return leaseForms.extractionStatus(id);
+    }
+
     @PostMapping("/documents/{id}/contract")
     public Object rewriteContract(@PathVariable long id) {
         return leaseForms.rewriteContract(id);

@@ -228,6 +228,7 @@ export const createReviewDocument = (body) => http.post('/review/documents', bod
 export const updateReviewDocument = (id, body) => http.put(`/review/documents/${id}`, body).then(r => r.data)
 export const deleteReviewDocument = (id) => http.delete(`/review/documents/${id}`)
 export const extractLeaseDocument = (id) => http.post(`/review/documents/${id}/extract`).then(r => r.data)
+export const getLeaseExtractStatus = (id) => http.get(`/review/documents/${id}/extract/status`).then(r => r.data)
 export const uploadReviewFile = (id, form) => http.post(`/review/documents/${id}/files`, form).then(r => r.data)
 export const downloadReviewFile = (id, fileId) => http.get(`/review/documents/${id}/files/${fileId}`, { responseType: 'blob' }).then(r => r.data)
 export const deleteReviewFile = (id, fileId) => http.delete(`/review/documents/${id}/files/${fileId}`)
