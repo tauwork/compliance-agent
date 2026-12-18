@@ -59,17 +59,19 @@ public class AuditEngine {
         List<Rule> rules = decision.rules();
         List<Rule> runnable = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
+        // 有材料要求（存在 submitted 规则）的材料：未提交时只亮材料缺失规则，同材料的内容子规则不亮
+        Set<String> guardedMaterials = eval.submittedMaterials(rules);
         // 三值判定统一用于表单预审与单据审核：MATCH 才进命中；UNDETERMINED 计入待人工核查（黄灯），
         // NO_MATCH（含条件明确不成立）不产生黄灯；抽取不到关键事实不静默放过也不记通过。
         for (Rule rule : rules) {
-            DroolsEvalService.Outcome outcome = eval.outcome(rule, fact);
+            DroolsEvalService.Outcome outcome = eval.outcome(rule, fact, guardedMaterials);
             if (outcome == DroolsEvalService.Outcome.MATCH) {
                 runnable.add(rule);
             } else if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
                 gaps.add(gapText(rule, eval.missingFields(rule, fact)));
             }
         }
-        List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
+        List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable, guardedMaterials);
         String result = verdict(rules.isEmpty(), hits, gaps);
         String hitsJson = composer.render(hits, fact, scope, gaps, coverage);
         return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage,
@@ -87,12 +89,13 @@ public class AuditEngine {
         Map<String, List<String>> missingByExecCode = new LinkedHashMap<>();
         List<SuppressedOverlay> anomalies = new ArrayList<>();
         Set<String> anomalyKeys = new LinkedHashSet<>();
+        Set<String> guardedMaterials = eval.submittedMaterials(decision.rules());
 
         for (OverlayUnit unit : units) {
             Rule exec = unit.executionRule();
             if (exec == null) continue;
             String code = exec.getCode();
-            DroolsEvalService.Outcome outcome = eval.outcome(exec, fact);
+            DroolsEvalService.Outcome outcome = eval.outcome(exec, fact, guardedMaterials);
             outcomeByExecCode.put(code, outcome);
             if (outcome == DroolsEvalService.Outcome.MATCH) {
                 matchedUnitCodes.add(code);
@@ -109,7 +112,7 @@ public class AuditEngine {
                 if (sameRule(exec, baseline)) {
                     baselineHit = outcome == DroolsEvalService.Outcome.MATCH;
                 } else {
-                    baselineHit = eval.outcome(baseline, fact) == DroolsEvalService.Outcome.MATCH;
+                    baselineHit = eval.outcome(baseline, fact, guardedMaterials) == DroolsEvalService.Outcome.MATCH;
                 }
                 baselineHitByExecCode.put(code, baselineHit);
             }

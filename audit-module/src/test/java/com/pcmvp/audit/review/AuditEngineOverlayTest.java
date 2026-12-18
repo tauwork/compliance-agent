@@ -136,6 +136,67 @@ class AuditEngineOverlayTest {
         return fact;
     }
 
+    private AuditEngine guardingEngine(List<Rule> rules) {
+        RuleMapper ruleMapper = mock(RuleMapper.class);
+        when(ruleMapper.selectList(any())).thenReturn(rules);
+        when(ruleMapper.selectList(isNull())).thenReturn(rules);
+        DroolsEvalService eval = new DroolsEvalService(ruleMapper, mock(RuleVersionMapper.class));
+        OpinionComposer composer = new OpinionComposer(ruleMapper, mock(ClauseMapper.class),
+                mock(PolicyMapper.class));
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ReviewScopeResolver> scopes = mock(ObjectProvider.class);
+        when(scopes.getIfAvailable()).thenReturn(null);
+        LeaseRuleScope scope = mock(LeaseRuleScope.class);
+        when(scope.apply(anyList(), any(), any())).thenAnswer(inv -> {
+            List<Rule> kept = inv.getArgument(0);
+            return new LeaseRuleScope.Decision(kept, List.of(1L), List.of(), List.of());
+        });
+        return new AuditEngine(eval, composer, scopes, scope);
+    }
+
+    @Test
+    void materialMissingLightsOnlyMissingRuleNotItsContentChildren() {
+        Rule submitted = rule(310L, "D-1-4", 11L, "PUBLIC", null,
+                "[{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"招租方案\"}]", false);
+        Rule stated = rule(311L, "D-3-6", 11L, "PUBLIC", null,
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"招租方案\","
+                        + "\"content\":\"交易条件\"}]", false);
+        Rule statedOnlyMaterial = rule(312L, "D-3-27", 11L, "PUBLIC", null,
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"交易方案\","
+                        + "\"content\":\"交易方式\"}]", false);
+        AuditEngine engine = guardingEngine(List.of(submitted, stated, statedOnlyMaterial));
+
+        AuditVerdict document = engine.judgeText("lease", new LinkedHashMap<>(), ReviewScope.legacy("lease"),
+                List.of(), "COLLECTIVE");
+        assertEquals(List.of("D-1-4", "D-3-27"),
+                document.hits().stream().map(RuleHit::getCode).toList());
+        AuditVerdict form = engine.judgeForm("lease", new LinkedHashMap<>(), "COLLECTIVE");
+        assertEquals(List.of("D-1-4", "D-3-27"),
+                form.hits().stream().map(RuleHit::getCode).toList());
+    }
+
+    @Test
+    void materialSubmittedLightsOnlyUnmetContentRule() {
+        Rule submitted = rule(310L, "D-1-4", 11L, "PUBLIC", null,
+                "[{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"招租方案\"}]", false);
+        Rule stated = rule(311L, "D-3-6", 11L, "PUBLIC", null,
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"招租方案\","
+                        + "\"content\":\"交易条件\"}]", false);
+        AuditEngine engine = guardingEngine(List.of(submitted, stated));
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("material:招租方案", true);
+        fact.put("material_content:招租方案:交易条件", false);
+
+        AuditVerdict unmet = engine.judgeText("lease", fact, ReviewScope.legacy("lease"),
+                List.of(), "COLLECTIVE");
+        assertEquals(List.of("D-3-6"), unmet.hits().stream().map(RuleHit::getCode).toList());
+
+        fact.put("material_content:招租方案:交易条件", true);
+        AuditVerdict met = engine.judgeText("lease", fact, ReviewScope.legacy("lease"),
+                List.of(), "COLLECTIVE");
+        assertTrue(met.hits().isEmpty());
+    }
+
     @Test
     void stricterCompanyRuleProducesSingleHitAtSixThousandSqm() throws Exception {
         Rule publicRule = rule(100L, "D-1-2", 11L, "PUBLIC", null, AREA_5000_GE, true);

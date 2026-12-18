@@ -223,6 +223,26 @@ class DecisionViewAssemblerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void suppressedContentRuleFallsIntoUnhitNotAdvisory() {
+        Map<String, Object> fact = new HashMap<>();
+        Rule submitted = rule(1, "D-1-4", "应编制招租方案", false, "第七条",
+                "[{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"招租方案\"}]");
+        Rule stated = rule(2, "D-3-6", "招租方案应载明交易条件", false, "第七条",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"招租方案\","
+                        + "\"content\":\"交易条件\"}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-1-4", "应编制招租方案", "红", 0));
+        AuditVerdict v = new AuditVerdict("RED", "[]", hits, "{}", List.of(), List.of(),
+                List.of(2L, 3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(submitted, stated),
+                Map.of(1L, 2L, 2L, 3L), Map.of());
+        assertEquals(List.of("D-1-4"), hitRules(view).stream().map(r -> r.get("code")).toList());
+        assertTrue(advisories(view).stream().noneMatch(a -> "D-3-6".equals(a.get("code"))));
+        List<Map<String, Object>> unhit = (List<Map<String, Object>>) view.get("unhitRules");
+        assertEquals(List.of("D-3-6"), unhit.stream().map(r -> r.get("code")).toList());
+    }
+
+    @Test
     void redHitHasNoHintAndYellowHitKeepsHint() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_term_months", 300);

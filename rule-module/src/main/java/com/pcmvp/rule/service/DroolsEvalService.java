@@ -78,6 +78,44 @@ public class DroolsEvalService {
         }
     }
 
+    /**
+     * 从适用规则集合中提取“有材料要求”的材料名：DSL 中存在 declaration_material + submitted 条件。
+     * 用于建立门控：这些材料未提交/缺少材料事实时，只亮材料缺失规则，同材料的 stated 内容子规则不再命中。
+     * 纯结构识别，不识别政策号、条款号，也不内置材料名清单。
+     */
+    public Set<String> submittedMaterials(Collection<Rule> rules) {
+        Set<String> out = new LinkedHashSet<>();
+        if (rules == null || rules.isEmpty()) {
+            return out;
+        }
+        Map<Long, List<RuleVersion>> versions = loadVersions(new ArrayList<>(rules));
+        for (Rule r : rules) {
+            if (r == null || r.getDsl() == null || r.getDsl().isBlank()) {
+                continue;
+            }
+            List<Map<String, Object>> conds;
+            try {
+                String dsl = RuleVersionSelector.effectiveDsl(r.getDsl(),
+                        versions.getOrDefault(r.getId(), List.of()), LocalDateTime.now());
+                conds = om.readValue(dsl, new TypeReference<List<Map<String, Object>>>() {});
+            } catch (Exception e) {
+                log.warn("submitted materials parse failed code={}", r.getCode(), e);
+                continue;
+            }
+            for (Map<String, Object> c : conds) {
+                if (!"declaration_material".equals(String.valueOf(c.get("field")))
+                        || !"submitted".equals(String.valueOf(c.get("op")))) {
+                    continue;
+                }
+                String name = c.get("value") == null ? "" : String.valueOf(c.get("value")).trim();
+                if (!name.isBlank()) {
+                    out.add(name);
+                }
+            }
+        }
+        return out;
+    }
+
     /** 对一批事实执行全部已发布规则（全场景，遗留兼容） */
     public List<RuleHit> eval(List<Map<String, Object>> facts) {
         return eval(facts, null);
@@ -121,6 +159,11 @@ public class DroolsEvalService {
     }
 
     public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules) {
+        return evalRules(facts, rules, Set.of());
+    }
+
+    public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules,
+                                   Set<String> guardedMaterials) {
         long start = System.currentTimeMillis();
         List<RuleHit> hits = new ArrayList<>();
         if (facts == null || facts.isEmpty() || rules == null || rules.isEmpty()) {
@@ -139,7 +182,7 @@ public class DroolsEvalService {
                 throw new IllegalStateException("规则 " + r.getCode() + " DSL解析失败: " + e.getMessage());
             }
             for (int i = 0; i < facts.size(); i++) {
-                if (match(conds, facts.get(i))) {
+                if (match(conds, facts.get(i), guardedMaterials)) {
                     hits.add(new RuleHit(r.getCode(), r.getName(),
                             HitSeverity.fromReviewRequired(r.getReviewRequired()), i));
                 }
@@ -185,10 +228,10 @@ public class DroolsEvalService {
                     String content = c.get("content") == null ? "" : String.valueOf(c.get("content")).trim();
                     actual = fact.get("material_content:" + name + ":" + content);
                 }
-                pass = matchMaterial(c, fact, op, value);
+                pass = matchMaterial(c, fact, op, value, Set.of());
             } else {
                 actual = fact.get(field);
-                pass = matchOne(c, fact);
+                pass = matchOne(c, fact, Set.of());
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("field", field);
@@ -233,6 +276,10 @@ public class DroolsEvalService {
      * submitted/stated 材料条件沿用布尔语义，不改为三值。
      */
     public Outcome outcome(Rule rule, Map<String, Object> fact) {
+        return outcome(rule, fact, Set.of());
+    }
+
+    public Outcome outcome(Rule rule, Map<String, Object> fact, Set<String> guardedMaterials) {
         if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) {
             return Outcome.NO_MATCH;
         }
@@ -246,16 +293,21 @@ public class DroolsEvalService {
             log.warn("rule outcome dsl parse failed code={}", rule.getCode(), e);
             return Outcome.UNDETERMINED;
         }
-        return outcome(conds, fact);
+        return outcome(conds, fact, guardedMaterials);
     }
 
     Outcome outcome(List<Map<String, Object>> conds, Map<String, Object> fact) {
+        return outcome(conds, fact, Set.of());
+    }
+
+    Outcome outcome(List<Map<String, Object>> conds, Map<String, Object> fact,
+                    Set<String> guardedMaterials) {
         if (conds == null || conds.isEmpty()) {
             return Outcome.NO_MATCH;
         }
         boolean unknown = false;
         for (Map<String, Object> c : conds) {
-            Boolean truth = conditionTruth(c, fact);
+            Boolean truth = conditionTruth(c, fact, guardedMaterials);
             if (Boolean.FALSE.equals(truth)) {
                 return Outcome.NO_MATCH;
             }
@@ -266,10 +318,11 @@ public class DroolsEvalService {
         return unknown ? Outcome.UNDETERMINED : Outcome.MATCH;
     }
 
-    private static Boolean conditionTruth(Map<String, Object> c, Map<String, Object> fact) {
+    private static Boolean conditionTruth(Map<String, Object> c, Map<String, Object> fact,
+                                          Set<String> guardedMaterials) {
         String op = String.valueOf(c.get("op"));
         if ("submitted".equals(op) || "stated".equals(op)) {
-            return matchMaterial(c, fact, op, c.get("value"));
+            return matchMaterial(c, fact, op, c.get("value"), guardedMaterials);
         }
         if ("lt_field".equals(op)) {
             if (fact == null) return null;
@@ -284,8 +337,13 @@ public class DroolsEvalService {
 
     /** 全部条件AND；任一字段为null则该条件不命中 */
     boolean match(List<Map<String, Object>> conds, Map<String, Object> fact) {
+        return match(conds, fact, Set.of());
+    }
+
+    boolean match(List<Map<String, Object>> conds, Map<String, Object> fact,
+                  Set<String> guardedMaterials) {
         for (Map<String, Object> c : conds) {
-            if (!matchOne(c, fact)) {
+            if (!matchOne(c, fact, guardedMaterials)) {
                 return false;
             }
         }
@@ -331,12 +389,13 @@ public class DroolsEvalService {
         return fact == null || !fact.containsKey(field) || fact.get(field) == null;
     }
 
-    private boolean matchOne(Map<String, Object> c, Map<String, Object> fact) {
+    private boolean matchOne(Map<String, Object> c, Map<String, Object> fact,
+                             Set<String> guardedMaterials) {
         String field = String.valueOf(c.get("field"));
         String op = String.valueOf(c.get("op"));
         Object value = c.get("value");
         if ("submitted".equals(op) || "stated".equals(op)) {
-            return matchMaterial(c, fact, op, value);
+            return matchMaterial(c, fact, op, value, guardedMaterials);
         }
         Object v = fact.get(field);
         if (v == null) {
@@ -368,9 +427,12 @@ public class DroolsEvalService {
     /**
      * 材料核对原语：submitted=申报未附该材料（行缺失或未确认为已提交）即命中；
      * stated=材料未写明 content（含整行缺失）即命中。规则数据残缺（value/content 为空）不判定。
+     * 门控：当材料名属于 guardedMaterials（本次适用规则集中存在该材料的 submitted 要求规则）
+     * 且材料事实不为已提交时，stated 不再命中——由材料缺失规则单独亮灯，避免子项全部跟着亮；
+     * 仅有 stated 规则、没有 submitted 要求的材料不受影响。
      */
     private static boolean matchMaterial(Map<String, Object> c, Map<String, Object> fact,
-                                         String op, Object value) {
+                                         String op, Object value, Set<String> guardedMaterials) {
         String name = value == null ? "" : String.valueOf(value).trim();
         if (name.isBlank()) {
             return false;
@@ -380,6 +442,10 @@ public class DroolsEvalService {
         }
         String content = c.get("content") == null ? "" : String.valueOf(c.get("content")).trim();
         if (content.isBlank()) {
+            return false;
+        }
+        if (guardedMaterials != null && guardedMaterials.contains(name)
+                && !Boolean.TRUE.equals(fact.get("material:" + name))) {
             return false;
         }
         return !Boolean.TRUE.equals(fact.get("material_content:" + name + ":" + content));
