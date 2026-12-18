@@ -265,6 +265,9 @@ public class RuleMergeService {
     private Map<String, Object> companyPlan(String owner, List<Ctx> companyRules, List<Ctx> publicRules) {
         Map<String, List<Ctx>> publicByDimension = publicRules.stream().collect(Collectors.groupingBy(
                 Ctx::dimension, LinkedHashMap::new, Collectors.toList()));
+        List<Ctx> companyWinners = winners(companyRules);
+        Set<Long> companyWinnerIds = companyWinners.stream()
+                .map(c -> c.rule().getId()).collect(Collectors.toSet());
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Ctx company : companyRules) {
             List<Ctx> baselines = publicByDimension.getOrDefault(company.dimension(), List.of());
@@ -274,6 +277,18 @@ public class RuleMergeService {
             row.put("rule", brief(company));
             row.put("baseline", winners.stream().map(this::brief).toList());
             row.put("relation", winners.isEmpty() ? "NO_BASELINE" : relation.name());
+            // 同层合并关系：公司规则只在同 owner 池内比较，与公共基线的关系仅做治理展示。
+            boolean companyWinner = companyWinnerIds.contains(company.rule().getId());
+            row.put("companyWinner", companyWinner);
+            if (companyWinner) {
+                row.put("companyRelation", "EQUAL");
+            } else {
+                Ctx target = bestWinnerFor(company, companyWinners);
+                row.put("companyRelation", compare(company, target).name());
+                row.put("targetCode", target.rule().getCode());
+                row.put("targetId", target.rule().getId());
+                row.put("targetName", target.rule().getName());
+            }
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -323,38 +338,38 @@ public class RuleMergeService {
                 changed += copySources(loser.rule(), target.rule(), "INCLUDED", relation.name());
             }
         }
-        // 公司：与公共基线比较；宽的下沉，严/相同的保留
+        // 公司：只允许同公司同层合并；与公共基线的关系只做治理展示，不产生跨层 mergedInto。
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> companyBranches = (List<Map<String, Object>>) plan.get("companyBranches");
         for (Map<String, Object> companyPlan : companyBranches) {
             String owner = String.valueOf(companyPlan.get("ownerCompanyKey"));
+            List<Ctx> companyPool = byCode.values().stream()
+                    .filter(c -> RuleMergeKey.COMPANY.equals(c.tier()) && Objects.equals(owner, c.ownerKey()))
+                    .sorted(Comparator.comparingLong(c -> id(c)))
+                    .toList();
+            List<Ctx> companyWinners = winners(companyPool);
+            Set<Long> winnerIds = companyWinners.stream().map(c -> c.rule().getId()).collect(Collectors.toSet());
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> rows = (List<Map<String, Object>>) companyPlan.get("rules");
             for (Map<String, Object> row : rows) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> ruleMap = (Map<String, Object>) row.get("rule");
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> baselines = (List<Map<String, Object>>) row.get("baseline");
                 Ctx company = byCode.get(String.valueOf(ruleMap.get("code")));
                 if (company == null || !selectedCompanyRules.contains(company.rule().getId())) continue;
-                List<Ctx> baselineCtx = baselines.stream().map(m -> byCode.get(String.valueOf(m.get("code"))))
-                        .filter(Objects::nonNull).toList();
-                Relation relation = relationToBaselines(company, baselineCtx);
-                if (relation == Relation.LOOSER && !baselineCtx.isEmpty()) {
-                    Ctx target = bestWinnerFor(company, baselineCtx);
-                    setFamily(company.rule(), (String) plan.get("mergeKey"), company.rule().getBranchNo() == null ? 1 : company.rule().getBranchNo(),
-                            RuleMergeKey.COMPANY, owner, false, target.rule().getId());
-                    changed += update(company.rule());
-                    changed += copySources(company.rule(), target.rule(), "INCLUDED", "LOOSER");
-                } else {
-                    setFamily(company.rule(), (String) plan.get("mergeKey"), company.rule().getBranchNo() == null ? 1 : company.rule().getBranchNo(),
+                if (winnerIds.contains(company.rule().getId())) {
+                    setFamily(company.rule(), (String) plan.get("mergeKey"),
+                            company.rule().getBranchNo() == null ? 1 : company.rule().getBranchNo(),
                             RuleMergeKey.COMPANY, owner, true, null);
                     changed += update(company.rule());
                     markPrimary(company.rule());
-                    for (Ctx baseline : baselineCtx) {
-                        changed += copySources(baseline.rule(), company.rule(), "INCLUDED",
-                                relation == Relation.STRICTER ? "STRICTER" : relation.name());
-                    }
+                } else {
+                    Ctx target = bestWinnerFor(company, companyWinners);
+                    Relation relation = compare(company, target);
+                    setFamily(company.rule(), (String) plan.get("mergeKey"),
+                            company.rule().getBranchNo() == null ? 1 : company.rule().getBranchNo(),
+                            RuleMergeKey.COMPANY, owner, false, target.rule().getId());
+                    changed += update(company.rule());
+                    changed += copySources(company.rule(), target.rule(), "INCLUDED", relation.name());
                 }
             }
         }

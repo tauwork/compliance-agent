@@ -47,6 +47,8 @@ export const toggleRule = (id) => http.put(`/rules/${id}/toggle`).then(r => r.da
 // 规则合并：预览只读；apply 需人工确认后显式调用
 export const getMergePreview = (scenario) => http.get('/rules/merge-preview', { params: { scenario } }).then(r => r.data)
 export const applyRuleMerge = (payload) => http.post('/rules/merge-apply', payload).then(r => r.data)
+export const getRuleLayerRelation = (ruleId) =>
+  http.get('/rule-merge/layer-relation', { params: { ruleId } }).then(r => r.data)
 
 // 政策
 export const getPolicyTree = () => http.get('/policies/tree').then(r => r.data)

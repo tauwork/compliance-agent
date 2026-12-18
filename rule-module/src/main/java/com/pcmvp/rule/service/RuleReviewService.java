@@ -9,6 +9,7 @@ import com.pcmvp.rule.mapper.RuleReviewMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,8 @@ public class RuleReviewService {
     private final RuleSourceMapper sources;
     private final DroolsEvalService eval;
     private final ObjectProvider<ReviewMergeAdvisor> mergeAdvisor;
+    @Autowired(required = false)
+    private RuleTierResolver tierResolver;
 
     public RuleReviewService(RuleReviewMapper reviews, RuleMapper rules,
                              RuleSourceMapper sources, DroolsEvalService eval,
@@ -41,6 +44,11 @@ public class RuleReviewService {
         this.sources = sources;
         this.eval = eval;
         this.mergeAdvisor = mergeAdvisor;
+    }
+
+    /** 测试/非 Spring 场景可显式注入层级解析器；生产由 Spring 注入。 */
+    void setTierResolver(RuleTierResolver tierResolver) {
+        this.tierResolver = tierResolver;
     }
 
     /** 已解决指纹：条线已并入指纹公式，另一条线的已驳回/已合并不会压掉本条线同指纹的新规则。 */
@@ -120,7 +128,8 @@ public class RuleReviewService {
             if ("coverage".equals(row.getDecisionType())) {
                 Rule wider = widerRuleOf(row);
                 Rule narrower = row.getOtherRuleId() == null ? null : rules.selectById(row.getOtherRuleId());
-                if (wider != null && narrower != null && "published".equals(wider.getStatus())) {
+                if (wider != null && narrower != null && "published".equals(wider.getStatus())
+                        && sameLayer(wider, narrower)) {
                     item.put("left", brief(wider.getId()));
                     item.put("right", brief(narrower.getId()));
                     Map<String, Object> merge = new LinkedHashMap<>();
@@ -277,6 +286,7 @@ public class RuleReviewService {
             retire(draft);
         } else if ("merge_into".equals(resolution)) {
             Rule target = mustPublishedTarget(targetRuleId);
+            requireSameLayer(draft, target);
             boolean draftReview = RuleReviewPolicy.require(draft.getReviewRequired(), "规则");
             boolean targetReview = RuleReviewPolicy.require(target.getReviewRequired(), "规则");
             if (draftReview != targetReview) {
@@ -294,6 +304,7 @@ public class RuleReviewService {
             closeRelatedPending(draft.getId(), "merge_into", row.getId());
         } else if ("replace_published".equals(resolution)) {
             Rule target = mustPublishedTarget(targetRuleId);
+            requireSameLayer(draft, target);
             Boolean raw = draft.getReviewRequired() != null
                     ? draft.getReviewRequired() : row.getProposedReviewRequired();
             boolean reviewRequired = RuleReviewPolicy.require(raw, "规则");
@@ -349,6 +360,7 @@ public class RuleReviewService {
                     .eq(RuleReview::getDraftRuleId, id)
                     .orderByAsc(RuleReview::getId)
                     .last("LIMIT 1"));
+            requireSameLayer(draft, keeper);
             boolean draftReview = RuleReviewPolicy.require(draft.getReviewRequired(), "规则");
             boolean keeperReview = RuleReviewPolicy.require(keeper.getReviewRequired(), "规则");
             if (draftReview != keeperReview) {
@@ -407,6 +419,7 @@ public class RuleReviewService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "合并目标与待办不一致，请刷新后重试");
         }
         Rule narrower = must(row.getOtherRuleId());
+        requireSameLayer(narrower, target);
         if (Boolean.FALSE.equals(narrower.getEffective()) || narrower.getMergedInto() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "待并入规则已处理，请刷新后重试");
         }
@@ -458,6 +471,7 @@ public class RuleReviewService {
                 : (rule.getCheckHint() != null ? rule.getCheckHint() : currentSourceHint(rule.getId()));
         String hint = RuleReviewPolicy.requireHint(reviewRequired, rawHint, "规则");
         rule.setReviewRequired(reviewRequired);
+        RuleLayerSupport.inherit(rule, tierResolver);
         rule.setStatus("published");
         rule.setEnabled(true);
         rule.touch();
@@ -495,6 +509,43 @@ public class RuleReviewService {
         }
         rule.touch();
         rules.updateById(rule);
+    }
+
+    private void requireSameLayer(Rule left, Rule right) {
+        if (!sameLayer(left, right)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "跨层规则不能合并：公共规则只能并公共规则，公司规则只能并同一公司制度");
+        }
+    }
+
+    /** 公共只并公共，公司只并同公司；归属缺失的公司规则不参与跨主体合并。 */
+    private boolean sameLayer(Rule left, Rule right) {
+        Layer a = layer(left);
+        Layer b = layer(right);
+        if (!Objects.equals(a.tier(), b.tier())) return false;
+        if (RuleMergeKey.PUBLIC.equals(a.tier())) return true;
+        return a.owner() != null && Objects.equals(a.owner(), b.owner());
+    }
+
+    private Layer layer(Rule rule) {
+        if (rule == null) return new Layer(RuleMergeKey.PUBLIC, null);
+        String owner = trim(rule.getOwnerCompanyKey());
+        if (owner == null && tierResolver != null) {
+            owner = trim(tierResolver.ownerCompanyKey(rule));
+        }
+        String tier = trim(rule.getTier());
+        if (tier == null) tier = RuleMergeKey.tier(owner);
+        tier = tier.toUpperCase(java.util.Locale.ROOT);
+        if (RuleMergeKey.PUBLIC.equals(tier)) owner = null;
+        return new Layer(tier, owner);
+    }
+
+    private static String trim(String value) {
+        if (value == null || value.isBlank()) return null;
+        return value.trim();
+    }
+
+    private record Layer(String tier, String owner) {
     }
 
     private Rule mustPublishedTarget(Long targetRuleId) {

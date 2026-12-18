@@ -1,7 +1,7 @@
 <template>
   <div v-if="sources.length" class="rule-source">
     <div v-if="title" class="source-title">{{ title }}</div>
-    <div v-for="s in sources" :key="s.id ?? `${s.policyId}-${s.clauseId}-${s.clauseNo}`" class="source-row">
+    <div v-for="(s, i) in sources" :key="s.id ?? `${s.policyId}-${s.clauseId}-${s.clauseNo}-${i}`" class="source-row">
       <div>
         <b>{{ policyTitleText(s.policyTitle) || ('政策 #' + s.policyId) }}</b>
         <el-tag size="small" effect="plain" style="margin-left:6px" :title="roleHint(s.sourceRole)">
@@ -21,17 +21,53 @@
         </div>
         {{ s.evidenceQuote }}
       </blockquote>
-      <blockquote v-if="s.quote"><span class="src-label">条款原文</span>{{ s.quote }}</blockquote>
+      <blockquote v-if="s.quote">
+        <span class="src-label">条款原文</span>
+        <template v-if="collapsible(s)">
+          <template v-if="isExpanded(s, i)">
+            <span>{{ quotePart(s, 'before') }}</span><mark class="clause-item-mark">{{ quotePart(s, 'item') }}</mark><span>{{ quotePart(s, 'after') }}</span>
+          </template>
+          <template v-else>{{ quotePart(s, 'item') }}</template>
+          <button type="button" class="quote-toggle" @click="toggle(s, i)">{{ isExpanded(s, i) ? '收起' : '展开整条' }}</button>
+        </template>
+        <template v-else>{{ s.quote }}</template>
+      </blockquote>
     </div>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { ref, watch } from 'vue'
+
+const props = defineProps({
   sources: { type: Array, default: () => [] },
   title: { type: String, default: '' }
 })
 
+const expanded = ref({})
+watch(() => props.sources, () => { expanded.value = {} })
+
+function sourceKey(s, i) {
+  return s.id ?? `${s.policyId ?? ''}-${s.clauseId ?? ''}-${i}`
+}
+function collapsible(s) {
+  if (!s?.quote || !s?.itemText) return false
+  if (s.itemStart == null || s.itemEnd == null) return false
+  if (s.itemStart < 0 || s.itemEnd > s.quote.length || s.itemStart >= s.itemEnd) return false
+  return s.itemEnd - s.itemStart !== s.quote.length
+}
+function quotePart(s, part) {
+  if (part === 'before') return s.quote.slice(0, s.itemStart)
+  if (part === 'item') return s.quote.slice(s.itemStart, s.itemEnd)
+  return s.quote.slice(s.itemEnd)
+}
+function isExpanded(s, i) {
+  return !!expanded.value[sourceKey(s, i)]
+}
+function toggle(s, i) {
+  const key = sourceKey(s, i)
+  expanded.value = { ...expanded.value, [key]: !expanded.value[key] }
+}
 function policyTitleText(title) {
   const raw = String(title || '').trim()
   if (!raw) return ''
@@ -57,5 +93,8 @@ function roleHint(role) {
 .evidence-quote { border-left-color: #e6a23c !important; background: #fffaf2 !important; }
 .evidence-head { font-size: 12px; color: #8a6d3b; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
 .src-label { display: block; font-size: 12px; color: #8a94a6; margin-bottom: 2px; }
+.clause-item-mark { background: #fff0c2; color: inherit; padding: 0 2px; border-radius: 2px; }
+.quote-toggle { display: block; margin-top: 4px; padding: 0; border: none; background: none; color: #2f6fd0; font-size: 12px; cursor: pointer; }
+.quote-toggle:hover { text-decoration: underline; }
 .hint { color: #7b8aa0; font-size: 12px; line-height: 1.5; }
 </style>

@@ -1,13 +1,18 @@
 package com.pcmvp.policy.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pcmvp.policy.domain.Clause;
+import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.ClauseMapper;
+import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.policy.overlay.RuleOverlayPlanner;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.service.ReviewMergeAdvisor;
 import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleStrictness;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -34,6 +39,8 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
 
     private final RuleMapper rules;
     private final ClauseMapper clauses;
+    @Autowired(required = false)
+    private PolicyMapper policies;
 
     public RuleReviewMergeAdvisor(RuleMapper rules, ClauseMapper clauses) {
         this.rules = rules;
@@ -56,6 +63,20 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 clauseById.put(clause.getId(), clause);
             }
         }
+        Map<Long, Policy> policyById = new HashMap<>();
+        if (policies != null) {
+            Set<Long> policyIds = new HashSet<>();
+            for (Clause clause : clauseById.values()) {
+                if (clause.getPolicyId() != null) policyIds.add(clause.getPolicyId());
+            }
+            if (!policyIds.isEmpty()) {
+                List<Policy> rows = policies.selectList(new LambdaQueryWrapper<Policy>()
+                        .in(Policy::getId, policyIds));
+                if (rows != null) {
+                    for (Policy policy : rows) policyById.put(policy.getId(), policy);
+                }
+            }
+        }
         List<Rule> published = allRules.stream().filter(RuleReviewMergeAdvisor::isEffectivePublished).toList();
         Map<Long, DraftSig> sigCache = new HashMap<>();
         for (Map<String, Object> item : items) {
@@ -63,7 +84,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             Long draftId = longValue(item.get("draftRuleId"));
             Rule draft = draftId == null ? null : ruleById.get(draftId);
             if (draft == null) continue;
-            DraftSig sig = sigCache.computeIfAbsent(draftId, id -> draftSig(draft, clauseById));
+            DraftSig sig = sigCache.computeIfAbsent(draftId, id -> draftSig(draft, clauseById, policyById));
             if (sig == null) continue;
 
             // 同批待审核草稿里同一义务家族的规则（用于展示同一义务分支数量）
@@ -76,7 +97,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 Rule otherRule = otherId == null ? null : ruleById.get(otherId);
                 if (otherRule == null || !"draft".equals(otherRule.getStatus())) continue;
                 DraftSig otherSig = sigCache.computeIfAbsent(otherId,
-                        id -> draftSig(otherRule, clauseById));
+                        id -> draftSig(otherRule, clauseById, policyById));
                 if (otherSig == null || !otherSig.sameFamily(sig)) continue;
                 familyDrafts.add(otherRule);
                 if (Objects.equals(otherRule.getId(), draft.getId())) {
@@ -119,7 +140,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             RuleStrictness.Relation bestRelation = null;
             int bestScore = -1;
             for (Rule pub : published) {
-                DraftSig pubSig = draftSig(pub, clauseById);
+                DraftSig pubSig = draftSig(pub, clauseById, policyById);
                 if (pubSig == null || !pubSig.sameFamily(sig)) continue;
                 RuleStrictness.Relation relation = RuleStrictness.compare(
                         draft.getDsl(), draft.getReviewRequired(), pub.getDsl(), pub.getReviewRequired());
@@ -200,25 +221,47 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
         return rule.getId() == null ? Long.MAX_VALUE : rule.getId();
     }
 
-    private DraftSig draftSig(Rule rule, Map<Long, Clause> clauseById) {
+    private DraftSig draftSig(Rule rule, Map<Long, Clause> clauseById, Map<Long, Policy> policyById) {
         if (rule == null || rule.getDsl() == null || rule.getDsl().isBlank()) return null;
         Boolean reviewRequired = rule.getReviewRequired();
         if (reviewRequired == null) return null;
         Clause clause = rule.getClauseId() == null ? null : clauseById.get(rule.getClauseId());
-        String stageText = "";
-        if (clause != null) {
-            stageText = clause.getTitle() == null || clause.getTitle().isBlank()
-                    ? (clause.getContent() == null ? "" : clause.getContent()) : clause.getTitle();
-        }
+        Policy policy = clause == null || clause.getPolicyId() == null
+                ? null : policyById.get(clause.getPolicyId());
+        String stageText = clause == null ? "" : clauseStageText(clause);
         String dimension = RuleMergeKey.conditionDimension(rule.getDsl());
         if (dimension.isBlank()) return null;
+        RuleOverlayPlanner.Layer layer = RuleOverlayPlanner.layerOf(rule, policy);
         return new DraftSig(
                 nz(rule.getScenario()),
                 nz(rule.getLeaseSegment()),
                 RuleMergeKey.stage(stageText),
                 RuleMergeKey.scopeDiscriminator(rule.getDsl()),
                 dimension,
-                reviewRequired);
+                reviewRequired,
+                layer.tier(),
+                layer.ownerCompanyKey());
+    }
+
+    /** 条款标题由首句截断而来时，改用未截断首句，避免截断丢失「合同」等阶段关键词。 */
+    private static String clauseStageText(Clause clause) {
+        String title = clause.getTitle() == null ? "" : clause.getTitle().trim();
+        if (title.isBlank()) {
+            return clause.getContent() == null ? "" : clause.getContent();
+        }
+        String full = fullTitle(clause.getContent());
+        if (full != null && full.length() > title.length() && full.startsWith(title)) {
+            return full;
+        }
+        return title;
+    }
+
+    private static String fullTitle(String content) {
+        if (content == null || content.isBlank()) return null;
+        String first = content.lines().findFirst().orElse("").trim();
+        int cut = first.indexOf('。');
+        if (cut > 0) first = first.substring(0, cut);
+        return first.isBlank() ? null : first;
     }
 
     private static Map<String, Object> brief(Rule rule) {
@@ -250,7 +293,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
     }
 
     private record DraftSig(String scenario, String segment, String stage, String scope, String dimension,
-                            Boolean reviewRequired) {
+                            Boolean reviewRequired, String tier, String ownerCompanyKey) {
         boolean sameFamily(DraftSig other) {
             if (other == null) return false;
             if (!Objects.equals(scenario, other.scenario)) return false;
@@ -258,7 +301,15 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             if (!Objects.equals(stage, other.stage)) return false;
             if (!Objects.equals(scope, other.scope)) return false;
             if (!Objects.equals(reviewRequired, other.reviewRequired)) return false;
+            if (!sameLayer(other)) return false;
             return true;
+        }
+
+        boolean sameLayer(DraftSig other) {
+            if (!Objects.equals(tier, other.tier)) return false;
+            if (RuleMergeKey.PUBLIC.equals(tier)) return true;
+            return ownerCompanyKey != null && !ownerCompanyKey.isBlank()
+                    && Objects.equals(ownerCompanyKey, other.ownerCompanyKey);
         }
     }
 }

@@ -68,6 +68,44 @@ class LeaseRuleScopeTest {
         assertEquals(List.of(municipal), decision.rules());
         assertEquals(List.of(5L), decision.policyIds());
         assertTrue(decision.institutionHits().isEmpty());
+        assertTrue(decision.overlayUnits().isEmpty(), "非租赁/无场景规则不启用分层叠加");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void leaseScenarioProducesOverlayUnits() {
+        Clause clause = clause(100L, 5L);
+        clause.setTitle("集体资产对外招租");
+        when(clauses.selectList(any(Wrapper.class))).thenReturn(List.of(clause));
+        stubPolicies(List.of(policy(5L, null, null)));
+        Rule publicRule = leaseRule(100L, "COLLECTIVE");
+        publicRule.setId(1L);
+        publicRule.setCode("D-1-2");
+        publicRule.setName("大额非公开招租");
+        publicRule.setTier("PUBLIC");
+        publicRule.setDsl("[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":5000},"
+                + "{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]");
+        publicRule.setReviewRequired(true);
+
+        LeaseRuleScope.Decision decision = scope.apply(List.of(publicRule), Map.of(), "COLLECTIVE");
+
+        assertEquals(List.of(publicRule), decision.rules());
+        assertEquals(1, decision.overlayUnits().size());
+        assertEquals("D-1-2", decision.overlayUnits().get(0).executionRule().getCode());
+        assertEquals("PUBLIC", decision.overlayUnits().get(0).tier());
+    }
+
+    @Test
+    void nonLeaseScenarioKeepsRulesAndHasNoOverlayUnits() {
+        stubClauses(Map.of(100L, 5L));
+        stubPolicies(List.of(policy(5L, null, null)));
+        Rule asset = rule(100L);
+        asset.setId(9L);
+        asset.setCode("A-1");
+        asset.setScenario("asset");
+        LeaseRuleScope.Decision decision = scope.apply(List.of(asset), Map.of(), null);
+        assertEquals(List.of(asset), decision.rules());
+        assertTrue(decision.overlayUnits().isEmpty());
     }
 
     @Test

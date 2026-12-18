@@ -11,9 +11,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 企业租赁制度在场匹配：当事人名称按通用解析提取核心字号，
- * 与各企业制度政策的 owner_company_key 做双向包含匹配（处理“众冠股份”vs“众冠”）。
- * <p>甲/乙/丙任意一方命中 → 该制度在场；多制度命中取并集。
+ * 企业租赁制度在场匹配：仅按合同出租方/签约主体（角色 LESSOR）匹配。
+ * 当事人名称按通用解析提取核心字号，与各企业制度政策的 owner_company_key 做双向包含匹配
+ * （处理“众冠股份”vs“众冠”）。承租方/第三方不触达企业制度。
+ * <p>多制度命中取并集；缺失角色时 fail-closed，不做字号匹配。
  * 扩展点：未来出租方关联关系传导在此加一步“当事人→关联企业→关联企业的制度”，签名不变。
  */
 @Component
@@ -61,6 +62,10 @@ public class InstitutionScopeResolver {
                 continue;
             }
             for (int i = 0; i < partyNames.size(); i++) {
+                String role = roleAt(partyRoles, i);
+                if (!"LESSOR".equalsIgnoreCase(role)) {
+                    continue;
+                }
                 String party = partyNames.get(i);
                 String partyKey = normalize(CompanyNameParser.core(party));
                 if (partyKey == null) {
@@ -71,7 +76,7 @@ public class InstitutionScopeResolver {
                         policyIds.add(policy.getId());
                     }
                     hits.add(new Hit(policy.getId(), policy.getTitle(), policy.getOwnerCompany(),
-                            policy.getOwnerCompanyKey(), party, roleAt(partyRoles, i)));
+                            policy.getOwnerCompanyKey(), party, role));
                     break;
                 }
             }
@@ -79,7 +84,7 @@ public class InstitutionScopeResolver {
         return new Result(List.copyOf(policyIds), List.copyOf(hits));
     }
 
-    /** 一方命中即整条政策在场，同一政策对同一当事人只记一条证据。 */
+    /** 角色与当事人名称按位置平行；缺失/越界视为无角色，fail-closed。 */
     private static String roleAt(List<String> roles, int index) {
         if (roles == null || index >= roles.size()) {
             return "";

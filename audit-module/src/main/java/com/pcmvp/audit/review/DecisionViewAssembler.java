@@ -5,12 +5,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.policy.overlay.OverlayUnit;
+import com.pcmvp.policy.overlay.SuppressedOverlay;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
 import com.pcmvp.rule.service.HitSeverity;
+import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleReviewPolicy;
 import org.springframework.stereotype.Service;
 
@@ -91,6 +94,10 @@ public class DecisionViewAssembler {
 
     Map<String, Object> build(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
                               List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf) {
+        OverlayResult overlay = v == null ? null : v.overlay();
+        if (overlay != null && overlay.units() != null && !overlay.units().isEmpty()) {
+            return buildOverlay(fact, v, hits, rules, policyOf, hintOf, overlay);
+        }
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
         List<Map<String, Object>> hitRules = new ArrayList<>();
@@ -168,6 +175,187 @@ public class DecisionViewAssembler {
         out.put("hitRules", hitRules);
         out.put("advisories", advisories);
         out.put("unhitRules", unhitRules);
+        return out;
+    }
+
+    /** 租赁分层叠加：按执行单元装配，被压制的公司规则不单独亮灯，只进 overlays / overlayAnomalies。 */
+    private Map<String, Object> buildOverlay(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
+                                             List<Rule> rules, Map<Long, Long> policyOf,
+                                             Map<Long, String> hintOf, OverlayResult overlay) {
+        List<Map<String, Object>> hitRules = new ArrayList<>();
+        List<Map<String, Object>> missingAdvisories = new ArrayList<>();
+        List<Map<String, Object>> hitAdvisories = new ArrayList<>();
+        List<Map<String, Object>> unhitRules = new ArrayList<>();
+        Set<String> hitCodes = hits == null ? Set.of()
+                : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
+        for (OverlayUnit unit : overlay.units()) {
+            Rule exec = unit.executionRule();
+            if (exec == null) continue;
+            String code = exec.getCode();
+            String ownHint = exec.getId() == null ? null : hintOf.get(exec.getId());
+            String baselineHint = unit.baselineRule() == null ? null
+                    : hintOf.get(unit.baselineRule().getId());
+            if (!nonBlank(baselineHint) && unit.baselineRule() != null) {
+                baselineHint = unit.baselineRule().getCheckHint();
+            }
+            String severity = severityOf(exec);
+            DroolsEvalService.Outcome outcome = overlay.outcomeByExecCode().get(code);
+            if (outcome == null) {
+                outcome = hitCodes.contains(code) ? DroolsEvalService.Outcome.MATCH : eval.outcome(exec, fact);
+            }
+            if (outcome == DroolsEvalService.Outcome.MATCH) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("code", code);
+                item.put("policyId", policyOf.get(exec.getId()));
+                item.put("name", exec.getName());
+                item.put("clauseRef", exec.getClauseRef());
+                item.put("severity", severity);
+                item.put("hit", true);
+                item.put("missing", List.of());
+                List<Map<String, Object>> ev = evidence.rowsFor(exec, fact);
+                if (!ev.isEmpty()) item.put("evidence", ev);
+                putOverlayFields(item, unit, policyOf, overlay);
+                if (HitSeverity.isYellow(severity)) {
+                    String reason = yellowHitReason(exec, ownHint);
+                    String hint = nonBlank(ownHint) ? ownHint.trim()
+                            : (nonBlank(baselineHint) ? baselineHint.trim() : defaultYellowHitHint(exec, reason));
+                    item.put("reason", reason);
+                    item.put("checkHint", hint);
+                    Map<String, Object> adv = baseAdv(exec, policyOf, severity);
+                    adv.put("reason", reason);
+                    adv.put("hit", true);
+                    adv.put("missing", List.of());
+                    adv.put("checkHint", hint);
+                    if (!ev.isEmpty()) adv.put("evidence", ev);
+                    putOverlayFields(adv, unit, policyOf, overlay);
+                    hitAdvisories.add(adv);
+                }
+                hitRules.add(item);
+                continue;
+            }
+            if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
+                List<String> missing = overlay.missingByExecCode().get(code);
+                if (missing == null) missing = eval.missingFields(exec, fact);
+                List<String> missingLabels = missing.stream().map(this::missingLabel).toList();
+                String hint = nonBlank(ownHint) ? ownHint.trim() : missingFactHint(exec, missingLabels);
+                Map<String, Object> adv = baseAdv(exec, policyOf, severity);
+                adv.put("reason", REASON_MISSING_FACT);
+                adv.put("missing", missing);
+                adv.put("missingLabels", missingLabels);
+                adv.put("checkHint", hint);
+                putOverlayFields(adv, unit, policyOf, overlay);
+                missingAdvisories.add(adv);
+            } else {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("code", code);
+                row.put("policyId", policyOf.get(exec.getId()));
+                row.put("name", exec.getName());
+                row.put("clauseRef", exec.getClauseRef());
+                row.put("reviewRequired", RuleReviewPolicy.requiresReview(exec.getReviewRequired()));
+                putOverlayFields(row, unit, policyOf, overlay);
+                unhitRules.add(row);
+            }
+        }
+        List<Map<String, Object>> advisories = new ArrayList<>();
+        advisories.addAll(missingAdvisories);
+        advisories.addAll(hitAdvisories);
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<Map<String, Object>> institutionHits = v == null || v.institutionHits() == null
+                ? List.of() : v.institutionHits();
+        out.put("policies", policyRows(v == null || v.policyIds() == null ? List.of() : v.policyIds(),
+                institutionHits));
+        out.put("applicableSystems", institutionHits);
+        out.put("hitRules", hitRules);
+        out.put("advisories", advisories);
+        out.put("unhitRules", unhitRules);
+        out.put("overlayAnomalies", overlayAnomalies(overlay, policyOf));
+        return out;
+    }
+
+    private void putOverlayFields(Map<String, Object> row, OverlayUnit unit,
+                                  Map<Long, Long> policyOf, OverlayResult overlay) {
+        Rule exec = unit.executionRule();
+        String tier = unit.tier() != null && !unit.tier().isBlank() ? unit.tier()
+                : RuleMergeKey.tier(exec == null ? null : exec.getOwnerCompanyKey());
+        row.put("tier", tier);
+        String owner = unit.ownerCompanyKey();
+        if ((owner == null || owner.isBlank()) && exec != null) owner = exec.getOwnerCompanyKey();
+        row.put("ownerCompanyKey", nonBlank(owner) ? owner.trim() : null);
+        row.put("obligationKey", unit.obligationKey());
+        row.put("branchKey", unit.branchKey());
+        row.put("baseline", baselineRow(unit.baselineRule(), policyOf));
+        row.put("baselineRelation", unit.baselineRelation());
+        String execCode = exec == null ? null : exec.getCode();
+        row.put("baselineHit", execCode == null ? false
+                : overlay.baselineHitByExecCode().getOrDefault(execCode, false));
+        row.put("overlays", overlayRows(unit.suppressedOverlays()));
+    }
+
+    private Map<String, Object> baselineRow(Rule baseline, Map<Long, Long> policyOf) {
+        if (baseline == null) return null;
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", baseline.getId());
+        row.put("code", baseline.getCode());
+        row.put("name", baseline.getName());
+        row.put("policyId", policyOf.get(baseline.getId()));
+        String tier = baseline.getTier() != null && !baseline.getTier().isBlank()
+                ? baseline.getTier() : RuleMergeKey.tier(baseline.getOwnerCompanyKey());
+        row.put("tier", tier);
+        row.put("clauseRef", baseline.getClauseRef());
+        row.put("severity", severityOf(baseline));
+        return row;
+    }
+
+    private List<Map<String, Object>> overlayRows(List<SuppressedOverlay> overlays) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (overlays == null) return out;
+        for (SuppressedOverlay suppressed : overlays) {
+            if (suppressed == null || suppressed.rule() == null) continue;
+            Rule rule = suppressed.rule();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("code", rule.getCode());
+            row.put("name", rule.getName());
+            String owner = nonBlank(suppressed.ownerCompanyKey()) ? suppressed.ownerCompanyKey().trim()
+                    : rule.getOwnerCompanyKey();
+            row.put("ownerCompanyKey", owner);
+            row.put("relation", suppressed.relation());
+            row.put("anomaly", suppressed.anomaly());
+            out.add(row);
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> overlayAnomalies(OverlayResult overlay, Map<Long, Long> policyOf) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Set<String> seen = new java.util.LinkedHashSet<>();
+        for (OverlayUnit unit : overlay.units()) {
+            for (SuppressedOverlay suppressed : unit.suppressedOverlays()) {
+                if (suppressed == null || suppressed.rule() == null) continue;
+                Rule rule = suppressed.rule();
+                String key = rule.getId() != null ? "id:" + rule.getId() : "code:" + rule.getCode();
+                if (!seen.add(key)) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("code", rule.getCode());
+                row.put("name", rule.getName());
+                String owner = nonBlank(suppressed.ownerCompanyKey()) ? suppressed.ownerCompanyKey().trim()
+                        : rule.getOwnerCompanyKey();
+                row.put("ownerCompanyKey", owner);
+                row.put("relation", suppressed.relation());
+                row.put("anomaly", suppressed.anomaly());
+                Rule baseline = unit.baselineRule();
+                if (baseline != null) {
+                    Map<String, Object> b = new LinkedHashMap<>();
+                    b.put("id", baseline.getId());
+                    b.put("code", baseline.getCode());
+                    b.put("name", baseline.getName());
+                    b.put("policyId", policyOf.get(baseline.getId()));
+                    row.put("baseline", b);
+                } else {
+                    row.put("baseline", null);
+                }
+                out.add(row);
+            }
+        }
         return out;
     }
 

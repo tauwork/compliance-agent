@@ -13,11 +13,17 @@
       </span>
     </div>
 
+    <div v-if="overlayAnomalies.length" class="dv-overlay-anomalies">
+      <el-tag v-for="o in overlayAnomalies" :key="ruleKey(o)" type="warning" size="small">
+        {{ overlayText(o) }}
+      </el-tag>
+    </div>
+
     <div v-if="redHits.length" class="dv-hits">
       <div class="dv-hits-h">
         红灯 · 明确命中 · {{ redHits.length }} 条
       </div>
-      <div v-for="r in redHits" :key="r.code" class="dv-rule">
+      <div v-for="r in redHits" :key="ruleKey(r)" class="dv-rule">
         <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
           <el-tag type="danger" size="small">红</el-tag>
           <b>{{ r.code }}</b>
@@ -25,6 +31,12 @@
           <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
           <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
           <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
+        </div>
+        <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
+        <div v-if="r.overlays?.length" class="dv-overlay-tags">
+          <el-tag v-for="o in r.overlays" :key="ruleKey(o)" type="warning" size="small">
+            {{ overlayText(o) }}
+          </el-tag>
         </div>
         <div v-if="includedRules(r.code).length" class="dv-included">
           包含规则：
@@ -45,7 +57,7 @@
 
     <div v-if="yellowItems.length" class="dv-advisories">
       <div class="dv-adv-h">黄灯 · 待人工核查 · {{ yellowItems.length }} 条</div>
-      <div v-for="a in yellowItems" :key="a.code + '-' + (a.reason || '')" class="dv-adv-row">
+      <div v-for="a in yellowItems" :key="ruleKey(a) + '-' + (a.reason || '')" class="dv-adv-row">
         <div class="dv-rule-h" :class="{ clickable: (a.evidence || []).length }" @click="toggleYellow(a)">
           <el-tag type="warning" size="small">黄</el-tag>
           <span class="dv-reason">{{ reasonLabel(a.reason) }}</span>
@@ -54,6 +66,12 @@
           <span v-if="a.policyId" class="hint">政策 #{{ a.policyId }}</span>
           <span v-if="a.clauseRef" class="hint">{{ a.clauseRef }}</span>
           <span v-if="(a.evidence || []).length" class="dv-arrow yel">{{ yellowOpen === yellowKey(a) ? '▾' : '▸' }}</span>
+        </div>
+        <div v-if="showBaseline(a)" class="dv-baseline">{{ baselineText(a) }}</div>
+        <div v-if="a.overlays?.length" class="dv-overlay-tags">
+          <el-tag v-for="o in a.overlays" :key="ruleKey(o)" type="warning" size="small">
+            {{ overlayText(o) }}
+          </el-tag>
         </div>
         <div v-if="a.checkHint" class="dv-adv-hint">核查内容：{{ a.checkHint }}</div>
         <div v-if="missingText(a)" class="dv-missing">缺失字段：{{ missingText(a) }}</div>
@@ -74,11 +92,17 @@
         <span>{{ unhitOpen ? '收起' : '展开' }}</span>
       </button>
       <div v-if="unhitOpen">
-        <div v-for="r in unhitRules" :key="r.code" class="dv-unhit-row">
+        <div v-for="r in unhitRules" :key="ruleKey(r)" class="dv-unhit-row">
           <el-tag type="success" size="small" effect="plain">绿</el-tag>
           <b>{{ r.code }}</b>
           <span>{{ r.name }}</span>
           <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
+          <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
+          <div v-if="r.overlays?.length" class="dv-overlay-tags">
+            <el-tag v-for="o in r.overlays" :key="ruleKey(o)" type="warning" size="small">
+              {{ overlayText(o) }}
+            </el-tag>
+          </div>
         </div>
       </div>
     </div>
@@ -126,7 +150,39 @@ function toggleHit(code) {
 }
 
 function yellowKey(a) {
-  return (a.code || '') + '|' + (a.reason || '')
+  return (a.code || '') + '|' + (a.obligationKey || '') + '|' + (a.reason || '')
+}
+
+function ruleKey(rule) {
+  return (rule?.code || '') + '|' + (rule?.obligationKey || '')
+}
+
+const overlayAnomalies = computed(() => props.view?.overlayAnomalies || [])
+
+const RELATION_LABEL = {
+  STRICTER: '更严',
+  EQUAL: '同标准',
+  LOOSER: '宽于底线',
+  NO_BASELINE: '无公共基线'
+}
+
+function relationLabel(relation) {
+  return RELATION_LABEL[relation] || relation || ''
+}
+
+function showBaseline(r) {
+  return r?.tier === 'COMPANY' && (r.baseline || r.baselineRelation)
+}
+
+function baselineText(r) {
+  if (!r?.baseline) return '公共基线：无公共基线'
+  const rel = relationLabel(r.baselineRelation || r.baseline.relation)
+  const hit = r.baselineHit ? '已命中' : '未触发'
+  return `公共基线：${r.baseline.code || ''} ${r.baseline.name || ''}（${rel}，本次${hit}）`
+}
+
+function overlayText(o) {
+  return `公司制度 ${o?.code || ''} 宽于公共底线，本次按公共基线执行`
 }
 
 function toggleYellow(a) {
@@ -227,5 +283,8 @@ function roleLabel(role) {
 .dv-unhit-h { width: 100%; display: flex; justify-content: space-between; align-items: center; background: none; border: none; padding: 0; cursor: pointer; font-size: 12.5px; font-weight: 700; color: #1E9E6A; }
 .dv-unhit-h span { font-weight: 500; color: #5d6f88; }
 .dv-unhit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0; border-top: 1px dashed #d7efe3; font-size: 13px; }
+.dv-baseline { width: 100%; margin-top: 2px; font-size: 12px; color: #8a6d3b; line-height: 1.5; }
+.dv-overlay-tags { width: 100%; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.dv-overlay-anomalies { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .hint { font-size: 12px; color: #8b97a8; }
 </style>

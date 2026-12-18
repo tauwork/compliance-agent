@@ -6,15 +6,18 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
 import com.pcmvp.rule.domain.RuleSource;
+import com.pcmvp.rule.mapper.ClauseItemExcerptMapper;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.pcmvp.rule.model.ClauseItemExcerpt;
 import com.pcmvp.rule.model.GroupCode;
 import com.pcmvp.rule.model.LeaseSegment;
 import com.pcmvp.rule.model.SegmentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,10 +25,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /** 规则管理：CRUD、启停热更新、草稿状态流转（draft→trial→published/rejected） */
 @Service
@@ -37,15 +42,25 @@ public class RuleService {
     private final RuleCategoryMapper categoryMapper;
     private final RuleSetMapper setMapper;
     private final RuleSourceMapper sourceMapper;
+    private final ClauseItemExcerptMapper clauseItemExcerpts;
     private final DroolsEvalService evalService;
+    @Autowired(required = false)
+    private RuleTierResolver tierResolver;
 
     public RuleService(RuleMapper mapper, RuleCategoryMapper categoryMapper, RuleSetMapper setMapper,
-                       RuleSourceMapper sourceMapper, DroolsEvalService evalService) {
+                       RuleSourceMapper sourceMapper, ClauseItemExcerptMapper clauseItemExcerpts,
+                       DroolsEvalService evalService) {
         this.mapper = mapper;
         this.categoryMapper = categoryMapper;
         this.setMapper = setMapper;
         this.sourceMapper = sourceMapper;
+        this.clauseItemExcerpts = clauseItemExcerpts;
         this.evalService = evalService;
+    }
+
+    /** 测试/非 Spring 场景可显式注入层级解析器；生产由 Spring 注入。 */
+    void setTierResolver(RuleTierResolver tierResolver) {
+        this.tierResolver = tierResolver;
     }
 
     public List<Map<String, Object>> tree() {
@@ -251,11 +266,84 @@ public class RuleService {
         for (RuleSource source : all) {
             byRule.computeIfAbsent(source.getRuleId(), key -> new ArrayList<>()).add(source);
         }
+        Map<Long, Rule> rulesById = new LinkedHashMap<>();
         for (Rule rule : list) {
             List<RuleSource> sources = byRule.getOrDefault(rule.getId(), List.of());
             rule.setSources(sources);
             rule.setCheckHint(firstHint(sources));
+            rulesById.put(rule.getId(), rule);
         }
+        enrichSourceItems(all, rulesById);
+    }
+
+    /** 给每条出处定位对应条款项及其在 quote 内的区间，供前端默认只展示具体条款项。 */
+    private void enrichSourceItems(List<RuleSource> sources, Map<Long, Rule> rulesById) {
+        if (sources == null || sources.isEmpty()) return;
+        List<Long> clauseIds = sources.stream().map(RuleSource::getClauseId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, List<ClauseItemExcerpt>> byClause = clauseIds.isEmpty() ? Map.of()
+                : clauseItemExcerpts.byClauseIds(clauseIds).stream()
+                        .filter(item -> item.getClauseId() != null)
+                        .collect(Collectors.groupingBy(ClauseItemExcerpt::getClauseId));
+        for (RuleSource source : sources) {
+            Rule rule = rulesById == null ? null : rulesById.get(source.getRuleId());
+            resolveSourceItem(source, rule, byClause.getOrDefault(source.getClauseId(), List.of()));
+        }
+    }
+
+    private void resolveSourceItem(RuleSource source, Rule rule, List<ClauseItemExcerpt> items) {
+        if (source == null || items == null || items.isEmpty()) return;
+        String quote = source.getQuote();
+        if (quote == null || quote.isBlank()) return;
+        ClauseItemExcerpt matched = matchByEvidence(items, source.getEvidenceQuote());
+        if (matched == null && rule != null && rule.getItemId() != null) {
+            ClauseItemExcerpt own = items.stream()
+                    .filter(item -> rule.getItemId().equals(item.getId()))
+                    .findFirst().orElse(null);
+            if (own != null && own.getItemText() != null
+                    && (isPrimarySource(source) || quote.contains(own.getItemText()))) {
+                matched = own;
+            }
+        }
+        if (matched == null) {
+            matched = items.stream()
+                    .filter(item -> quote.equals(item.getItemText()))
+                    .findFirst().orElse(null);
+        }
+        if (matched == null || matched.getItemText() == null || matched.getItemText().isBlank()) return;
+        String itemText = matched.getItemText();
+        int start = quote.indexOf(itemText);
+        if (start < 0 && matched.getCharStart() != null && matched.getCharEnd() != null
+                && matched.getCharStart() >= 0 && matched.getCharEnd() <= quote.length()
+                && quote.substring(matched.getCharStart(), matched.getCharEnd()).equals(itemText)) {
+            start = matched.getCharStart();
+        }
+        if (start < 0) return;
+        source.setItemText(itemText);
+        source.setItemStart(start);
+        source.setItemEnd(start + itemText.length());
+    }
+
+    /** 模型引用逐字摘自条款项，优先用它锁定具体项；多处包含时取最窄的一项。 */
+    private static ClauseItemExcerpt matchByEvidence(List<ClauseItemExcerpt> items, String evidenceQuote) {
+        if (evidenceQuote == null || evidenceQuote.isBlank()) return null;
+        String evidence = compact(evidenceQuote);
+        if (evidence.isEmpty()) return null;
+        return items.stream()
+                .filter(item -> item.getItemText() != null && !item.getItemText().isBlank())
+                .filter(item -> compact(item.getItemText()).contains(evidence))
+                .min(Comparator.comparingInt((ClauseItemExcerpt item) -> item.getItemText().length())
+                        .thenComparing(ClauseItemExcerpt::getId, Comparator.nullsLast(Long::compareTo)))
+                .orElse(null);
+    }
+
+    private static boolean isPrimarySource(RuleSource source) {
+        String role = source.getSourceRole();
+        return role == null || role.isBlank() || "PRIMARY".equals(role);
+    }
+
+    private static String compact(String text) {
+        return text == null ? "" : text.replaceAll("[\\s\\u3000]", "");
     }
 
     private static String firstHint(List<RuleSource> sources) {
@@ -292,10 +380,14 @@ public class RuleService {
 
     /** 规则出处：保留政策、章节、条款、页码和原文片段，供规则详情与审计追溯。 */
     public List<RuleSource> sources(Long ruleId) {
-        get(ruleId);
-        return sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
+        Rule rule = get(ruleId);
+        List<RuleSource> list = sourceMapper.selectList(new LambdaQueryWrapper<RuleSource>()
                 .eq(RuleSource::getRuleId, ruleId)
                 .orderByAsc(RuleSource::getId));
+        Map<Long, Rule> rulesById = new LinkedHashMap<>();
+        rulesById.put(rule.getId(), rule);
+        enrichSourceItems(list, rulesById);
+        return list;
     }
 
     @Transactional
@@ -404,6 +496,7 @@ public class RuleService {
             r.setReviewRequired(reviewRequired);
             r.setCheckHint(normalizedHint);
             syncSourceHint(r.getId(), normalizedHint);
+            RuleLayerSupport.inherit(r, tierResolver);
         }
         r.setStatus(target);
         r.touch();

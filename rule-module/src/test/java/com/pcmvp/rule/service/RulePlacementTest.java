@@ -6,6 +6,7 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleCategory;
 import com.pcmvp.rule.domain.RuleSet;
 import com.pcmvp.rule.domain.RuleSource;
+import com.pcmvp.rule.mapper.ClauseItemExcerptMapper;
 import com.pcmvp.rule.mapper.RuleCategoryMapper;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSetMapper;
@@ -39,9 +40,10 @@ class RulePlacementTest {
     private final RuleCategoryMapper categoryMapper = mock(RuleCategoryMapper.class);
     private final RuleSetMapper setMapper = mock(RuleSetMapper.class);
     private final RuleSourceMapper sourceMapper = mock(RuleSourceMapper.class);
+    private final ClauseItemExcerptMapper clauseItemExcerpts = mock(ClauseItemExcerptMapper.class);
     private final DroolsEvalService evalService = mock(DroolsEvalService.class);
     private final RuleService service =
-            new RuleService(mapper, categoryMapper, setMapper, sourceMapper, evalService);
+            new RuleService(mapper, categoryMapper, setMapper, sourceMapper, clauseItemExcerpts, evalService);
 
     private static RuleSet set(long id, String groupCode, String segment) {
         RuleSet set = new RuleSet();

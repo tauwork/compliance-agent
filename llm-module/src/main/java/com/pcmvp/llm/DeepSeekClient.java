@@ -10,8 +10,11 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -35,6 +38,10 @@ public class DeepSeekClient {
 
     /** DB 配置没填超时时的兜底秒数；与 ModelConfigService.save() 的默认值一致。 */
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
+
+    /** 传输层瞬时失败的最大尝试次数（含首次）与每次重试前的等待毫秒数。 */
+    private static final int MAX_ATTEMPTS = 3;
+    private static final long[] RETRY_BACKOFF_MS = {500L, 1500L};
 
     /**
      * 结构化抽取类用途：输出必须是严格 JSON、条数受原文约束，用低温降低每次产出的抖动。
@@ -84,71 +91,91 @@ public class DeepSeekClient {
                 ? eff.reasonerModel() : eff.model();
         String maskedUser = mask(user == null ? "" : user);
         long t0 = System.currentTimeMillis();
-        String response;
+        String response = "";
         Integer promptTokens = null;
         Integer completionTokens = null;
         Integer totalTokens = null;
         int success = 0;
-        try {
-            ObjectNode body = om.createObjectNode();
-            body.put("model", model);
-            ArrayNode messages = body.putArray("messages");
-            if (system != null && !system.isBlank()) {
-                ObjectNode m = messages.addObject();
-                m.put("role", "system");
-                m.put("content", system);
-            }
+
+        ObjectNode body = om.createObjectNode();
+        body.put("model", model);
+        ArrayNode messages = body.putArray("messages");
+        if (system != null && !system.isBlank()) {
             ObjectNode m = messages.addObject();
-            m.put("role", "user");
-            m.put("content", maskedUser);
-            body.put("stream", false);
-            Double temperature = temperatureFor(purpose);
-            if (temperature != null) {
-                body.put("temperature", temperature);
-            }
+            m.put("role", "system");
+            m.put("content", system);
+        }
+        ObjectNode m = messages.addObject();
+        m.put("role", "user");
+        m.put("content", maskedUser);
+        body.put("stream", false);
+        Double temperature = temperatureFor(purpose);
+        if (temperature != null) {
+            body.put("temperature", temperature);
+        }
 
-            JsonNode resp;
-            {
-                // 以字节接收再由Jackson解析：DeepSeek响应的content-type不带charset，
-                // 直接按String/JsonNode转换会走默认字符集导致中文乱码；byte[]无此问题
-                // 地址用绝对URI拼：RestClient 的 baseUrl 在 uri 以 / 开头时会被替换，/v1 会丢
-                byte[] raw = client(eff.timeoutSeconds()).post()
-                        .uri(eff.baseUrl() + "/chat/completions")
-                        .header("Authorization", "Bearer " + eff.apiKey())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(body)
-                        .retrieve()
-                        .body(byte[].class);
-                resp = raw == null ? null : om.readTree(raw);
-            }
-            response = resp == null ? "" : sanitize(resp.path("choices").path(0).path("message").path("content").asText(""));
+        Exception lastEx = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                JsonNode resp;
+                {
+                    // 以字节接收再由Jackson解析：DeepSeek响应的content-type不带charset，
+                    // 直接按String/JsonNode转换会走默认字符集导致中文乱码；byte[]无此问题
+                    // 地址用绝对URI拼：RestClient 的 baseUrl 在 uri 以 / 开头时会被替换，/v1 会丢
+                    byte[] raw = client(eff.timeoutSeconds()).post()
+                            .uri(eff.baseUrl() + "/chat/completions")
+                            .header("Authorization", "Bearer " + eff.apiKey())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(body)
+                            .retrieve()
+                            .body(byte[].class);
+                    resp = raw == null ? null : om.readTree(raw);
+                }
+                response = resp == null ? "" : sanitize(resp.path("choices").path(0).path("message").path("content").asText(""));
 
-            // 真实 usage 解析：字段缺失 / 结构不符一律写 NULL，绝不阻断业务。
-            // [待核实] DeepSeek /chat/completions 响应中 usage 的字段名与结构；
-            // OpenAI 兼容接口通常为 prompt_tokens / completion_tokens / total_tokens。
-            JsonNode usage = resp == null ? null : resp.path("usage");
-            if (usage != null && usage.isObject()) {
-                promptTokens = tokenOrNull(usage, "prompt_tokens");
-                completionTokens = tokenOrNull(usage, "completion_tokens");
-                Integer usageTotal = tokenOrNull(usage, "total_tokens");
-                totalTokens = usageTotal != null ? usageTotal
-                        : (promptTokens != null && completionTokens != null ? promptTokens + completionTokens : null);
+                // 真实 usage 解析：字段缺失 / 结构不符一律写 NULL，绝不阻断业务。
+                // [待核实] DeepSeek /chat/completions 响应中 usage 的字段名与结构；
+                // OpenAI 兼容接口通常为 prompt_tokens / completion_tokens / total_tokens。
+                JsonNode usage = resp == null ? null : resp.path("usage");
+                if (usage != null && usage.isObject()) {
+                    promptTokens = tokenOrNull(usage, "prompt_tokens");
+                    completionTokens = tokenOrNull(usage, "completion_tokens");
+                    Integer usageTotal = tokenOrNull(usage, "total_tokens");
+                    totalTokens = usageTotal != null ? usageTotal
+                            : (promptTokens != null && completionTokens != null ? promptTokens + completionTokens : null);
+                }
+                // 成功判定：响应以 [LLM_UNAVAILABLE] 开头（降级提示）→ 0；其余 → 1。
+                success = response.startsWith("[LLM_UNAVAILABLE]") ? 0 : 1;
+                lastEx = null;
+                break;
+            } catch (Exception e) {
+                lastEx = e;
+                if (attempt < MAX_ATTEMPTS && isRetryable(e)) {
+                    long backoff = RETRY_BACKOFF_MS[attempt - 1];
+                    log.warn("llm call failed, retry purpose={} model={} attempt={}/{} backoffMs={} reason={}",
+                            purpose, model, attempt, MAX_ATTEMPTS, backoff,
+                            truncate(redact(e.getMessage(), eff.apiKey()), 200));
+                    try {
+                        Thread.sleep(backoff);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    continue;
+                }
+                break;
             }
-            // 成功判定：响应以 [LLM_UNAVAILABLE] 开头（降级提示）→ 0；其余 → 1。
-            success = response.startsWith("[LLM_UNAVAILABLE]") ? 0 : 1;
-        } catch (Exception e) {
+        }
+        if (lastEx != null) {
             success = 0;
-            String reason = e.getMessage();
-            if (reason != null && eff.apiKey() != null) {
-                reason = reason.replace(eff.apiKey(), "****");
-            }
+            String reason = redact(lastEx.getMessage(), eff.apiKey());
             log.warn("llm call failed purpose={} model={} demoFallback={} reason={}",
                     purpose, model, props.isDemoFallback(), truncate(reason, 200));
             if (props.isDemoFallback()) {
                 response = "[LLM_UNAVAILABLE] DeepSeek API不可用（演示降级模式）。核心合规判定链路不依赖LLM，不受影响。原因: "
-                        + e.getMessage();
+                        + lastEx.getMessage();
             } else {
-                throw new IllegalStateException("DeepSeek调用失败: " + e.getMessage(), e);
+                throw new IllegalStateException("DeepSeek调用失败: " + lastEx.getMessage(), lastEx);
             }
         }
         long latency = System.currentTimeMillis() - t0;
@@ -157,6 +184,25 @@ public class DeepSeekClient {
         log.info("llm call completed purpose={} model={} success={} latency={}ms totalTokens={}",
                 purpose, model, success, latency, totalTokens);
         return response;
+    }
+
+    /** 仅传输层瞬时异常（连接失败/TLS 握手中断/超时等）与 429/5xx 可重试；4xx 配置错误、JSON 解析异常不重试 */
+    private static boolean isRetryable(Exception e) {
+        if (e instanceof ResourceAccessException rae) {
+            return rae.getCause() instanceof IOException;
+        }
+        if (e instanceof RestClientResponseException rre) {
+            int code = rre.getStatusCode().value();
+            return code == 429 || code >= 500;
+        }
+        return false;
+    }
+
+    private static String redact(String reason, String apiKey) {
+        if (reason != null && apiKey != null) {
+            return reason.replace(apiKey, "****");
+        }
+        return reason;
     }
 
     /** 每次调用按当前生效配置构建（超时配置真正生效，换配置不用重启） */

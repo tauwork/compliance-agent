@@ -7,9 +7,14 @@ import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.domain.Policy;
 import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.policy.mapper.PolicyMapper;
+import com.pcmvp.policy.overlay.OverlayUnit;
+import com.pcmvp.policy.overlay.SuppressedOverlay;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.RuleHit;
+import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.rule.service.HitSeverity;
+import com.pcmvp.rule.service.RuleMergeKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -133,6 +138,143 @@ public class OpinionComposer {
 
     public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
                          List<String> gaps, List<String> coverage) {
+        return render(hits, fact, scope, gaps, coverage, null);
+    }
+
+    /**
+     * 租赁分层叠加：以 overlay.units 为唯一聚合依据，每个执行单元一条结论；
+     * 非租赁或 overlay 为空时完全走旧逻辑。
+     */
+    public String render(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
+                         List<String> gaps, List<String> coverage, OverlayResult overlay) {
+        if (overlay == null || overlay.units().isEmpty()) {
+            return renderLegacy(hits, fact, scope, gaps, coverage);
+        }
+        try {
+            ArrayNode arr = om.createArrayNode();
+            Set<String> hitCodes = new LinkedHashSet<>();
+            if (hits != null) {
+                for (RuleHit hit : hits) hitCodes.add(hit.getCode());
+            }
+            for (OverlayUnit unit : overlay.units()) {
+                Rule exec = unit.executionRule();
+                if (exec == null) continue;
+                boolean matched = overlay.matchedUnitCodes().contains(exec.getCode())
+                        || hitCodes.contains(exec.getCode());
+                if (!matched) continue;
+                ObjectNode node = arr.addObject();
+                String severity = HitSeverity.fromReviewRequired(exec.getReviewRequired());
+                node.put("code", exec.getCode());
+                node.put("name", exec.getName());
+                node.put("severity", severity);
+                node.put("status", "hit");
+                if (exec.getMergeKey() != null && !exec.getMergeKey().isBlank()) {
+                    node.put("mergeKey", exec.getMergeKey());
+                }
+                String tier = tierOf(exec);
+                if (tier != null) node.put("tier", tier);
+                String owner = ownerOf(unit);
+                if (owner != null) node.put("ownerCompanyKey", owner);
+                node.put("mergedCount", unit.sourceRules().size());
+                node.put("obligationKey", unit.obligationKey());
+                node.put("branchKey", unit.branchKey());
+                Rule baseline = unit.baselineRule();
+                if (baseline != null) {
+                    node.set("baseline", baselineNode(baseline, scope));
+                } else {
+                    node.putNull("baseline");
+                }
+                node.put("baselineRelation", unit.baselineRelation());
+                node.put("baselineHit", overlay.baselineHitByExecCode()
+                        .getOrDefault(exec.getCode(), false));
+                node.set("overlays", overlayNodes(unit.suppressedOverlays()));
+                fillReason(node, exec, fact, scope);
+                if (HitSeverity.YELLOW.equals(severity)) {
+                    String hint = ruleHint(exec);
+                    if (hint == null && baseline != null) hint = ruleHint(baseline);
+                    if (hint == null) {
+                        String name = node.path("name").asText("该规则");
+                        String ref = node.path("clauseRef").asText("");
+                        hint = "命中规则「" + name + "」" + (ref.isBlank() ? "" : "（依据" + ref + "）")
+                                + "，请人工复核后确认是否违规。";
+                    }
+                    node.put("checkHint", hint);
+                }
+                ArrayNode sourceNodes = node.putArray("sources");
+                Set<String> seen = new LinkedHashSet<>();
+                for (Rule rule : unit.sourceRules()) {
+                    if (rule == null || !seen.add(sourceKey(rule))) continue;
+                    appendSource(sourceNodes, rule, roleOf(rule, exec, baseline), scope);
+                }
+                if (baseline != null && seen.add(sourceKey(baseline))) {
+                    appendSource(sourceNodes, baseline, "BASELINE", scope);
+                }
+            }
+
+            List<String> remainingGaps = new ArrayList<>(gaps == null ? List.of() : gaps);
+            for (OverlayUnit unit : overlay.units()) {
+                Rule exec = unit.executionRule();
+                if (exec == null) continue;
+                DroolsEvalService.Outcome outcome = overlay.outcomeByExecCode().get(exec.getCode());
+                if (outcome != DroolsEvalService.Outcome.UNDETERMINED) continue;
+                String gap = takeGap(remainingGaps, exec.getCode());
+                if (gap == null) {
+                    gap = gapText(exec, overlay.missingByExecCode().get(exec.getCode()));
+                }
+                ObjectNode node = arr.addObject();
+                node.put("code", exec.getCode() == null ? "" : exec.getCode());
+                node.put("name", gap);
+                node.put("severity", "");
+                node.put("status", "gap");
+                node.put("clauseRef", "");
+                node.put("quote", "");
+                node.put("advice", gap);
+                node.put("reason", "MISSING_FACT");
+                node.put("checkHint", gap);
+                node.put("obligationKey", unit.obligationKey());
+                node.put("branchKey", unit.branchKey());
+                String tier = tierOf(exec);
+                if (tier != null) node.put("tier", tier);
+                String owner = ownerOf(unit);
+                if (owner != null) node.put("ownerCompanyKey", owner);
+                if (unit.baselineRule() != null) {
+                    node.set("baseline", baselineNode(unit.baselineRule(), scope));
+                } else {
+                    node.putNull("baseline");
+                }
+                node.put("baselineRelation", unit.baselineRelation());
+            }
+            for (String gap : remainingGaps) {
+                ObjectNode node = arr.addObject();
+                node.put("code", "");
+                node.put("name", gap);
+                node.put("severity", "");
+                node.put("status", "gap");
+                node.put("clauseRef", "");
+                node.put("quote", "");
+                node.put("advice", gap);
+                node.put("reason", "MISSING_FACT");
+                node.put("checkHint", gap);
+            }
+            for (String note : coverage) {
+                ObjectNode node = arr.addObject();
+                node.put("code", "");
+                node.put("name", "覆盖说明");
+                node.put("severity", "");
+                node.put("status", "coverage");
+                node.put("clauseRef", "");
+                node.put("quote", "");
+                node.put("advice", note);
+            }
+            return om.writeValueAsString(arr);
+        } catch (Exception e) {
+            log.warn("compose overlay opinion failed hits={}", hits == null ? 0 : hits.size(), e);
+            return "[]";
+        }
+    }
+
+    private String renderLegacy(List<RuleHit> hits, Map<String, Object> fact, ReviewScope scope,
+                                List<String> gaps, List<String> coverage) {
         try {
             Map<String, Rule> index = new HashMap<>();
             for (Rule rule : rules.selectList(null)) {
@@ -223,6 +365,140 @@ public class OpinionComposer {
             log.warn("compose opinion failed hits={}", hits.size(), e);
             return "[]";
         }
+    }
+
+    private static String tierOf(Rule rule) {
+        if (rule == null) return null;
+        if (rule.getTier() != null && !rule.getTier().isBlank()) {
+            return rule.getTier().trim().toUpperCase(java.util.Locale.ROOT);
+        }
+        return RuleMergeKey.tier(rule.getOwnerCompanyKey());
+    }
+
+    private static String ownerOf(OverlayUnit unit) {
+        if (unit.ownerCompanyKey() != null && !unit.ownerCompanyKey().isBlank()) {
+            return unit.ownerCompanyKey().trim();
+        }
+        Rule exec = unit.executionRule();
+        if (exec != null && exec.getOwnerCompanyKey() != null && !exec.getOwnerCompanyKey().isBlank()) {
+            return exec.getOwnerCompanyKey().trim();
+        }
+        return null;
+    }
+
+    private ObjectNode baselineNode(Rule baseline, ReviewScope scope) {
+        ObjectNode b = om.createObjectNode();
+        b.put("code", baseline.getCode());
+        b.put("name", baseline.getName());
+        Long policyId = policyIdOf(baseline);
+        if (policyId != null) b.put("policyId", policyId);
+        String tier = tierOf(baseline);
+        b.put("tier", tier == null ? RuleMergeKey.PUBLIC : tier);
+        Citation citation = cite(baseline, scope);
+        String clauseRef = baseline.getClauseRef() == null || baseline.getClauseRef().isBlank()
+                ? citation.label : baseline.getClauseRef();
+        b.put("clauseRef", clauseRef == null ? "" : clauseRef);
+        b.put("quote", citation.quote() == null ? "" : citation.quote());
+        b.put("severity", HitSeverity.fromReviewRequired(baseline.getReviewRequired()));
+        return b;
+    }
+
+    private ArrayNode overlayNodes(List<SuppressedOverlay> overlays) {
+        ArrayNode arr = om.createArrayNode();
+        if (overlays == null) return arr;
+        for (SuppressedOverlay suppressed : overlays) {
+            if (suppressed == null || suppressed.rule() == null) continue;
+            Rule rule = suppressed.rule();
+            ObjectNode node = arr.addObject();
+            node.put("code", rule.getCode());
+            node.put("name", rule.getName());
+            String owner = suppressed.ownerCompanyKey() != null && !suppressed.ownerCompanyKey().isBlank()
+                    ? suppressed.ownerCompanyKey().trim() : trim(rule.getOwnerCompanyKey());
+            if (owner != null) node.put("ownerCompanyKey", owner);
+            node.put("relation", suppressed.relation());
+            node.put("anomaly", suppressed.anomaly());
+        }
+        return arr;
+    }
+
+    private void appendSource(ArrayNode nodes, Rule rule, String role, ReviewScope scope) {
+        ObjectNode source = nodes.addObject();
+        source.put("code", rule.getCode());
+        source.put("name", rule.getName());
+        source.put("severity", HitSeverity.fromReviewRequired(rule.getReviewRequired()));
+        String tier = tierOf(rule);
+        if (tier != null) source.put("tier", tier);
+        source.put("role", role);
+        String owner = trim(rule.getOwnerCompanyKey());
+        if (owner != null) source.put("ownerCompanyKey", owner);
+        if (rule.getCheckHint() != null && !rule.getCheckHint().isBlank()) {
+            source.put("checkHint", rule.getCheckHint());
+        }
+        Citation citation = cite(rule, scope);
+        source.put("clauseRef", citation.label);
+        source.put("quote", citation.quote);
+    }
+
+    private static String roleOf(Rule rule, Rule exec, Rule baseline) {
+        if (sameRule(rule, exec)) return "EXECUTION";
+        if (sameRule(rule, baseline)) return "BASELINE";
+        return "SOURCE";
+    }
+
+    private static boolean sameRule(Rule left, Rule right) {
+        if (left == right) return true;
+        if (left == null || right == null) return false;
+        if (left.getId() != null && right.getId() != null) return left.getId().equals(right.getId());
+        if (left.getCode() != null && right.getCode() != null) return left.getCode().equals(right.getCode());
+        return false;
+    }
+
+    private static String sourceKey(Rule rule) {
+        if (rule.getId() != null) return "id:" + rule.getId();
+        return "code:" + rule.getCode();
+    }
+
+    private static String ruleHint(Rule rule) {
+        if (rule == null || rule.getCheckHint() == null || rule.getCheckHint().isBlank()) return null;
+        return rule.getCheckHint().trim();
+    }
+
+    private static String takeGap(List<String> gaps, String code) {
+        if (code == null) return null;
+        for (int i = 0; i < gaps.size(); i++) {
+            String gap = gaps.get(i);
+            if (gap == null) continue;
+            if (gap.startsWith(code + " ") || gap.equals(code)) {
+                gaps.remove(i);
+                return gap;
+            }
+        }
+        return null;
+    }
+
+    private static String gapText(Rule rule, List<String> missing) {
+        List<String> fields = missing == null ? List.of() : missing;
+        String labels = fields.stream().map(OpinionComposer::fieldLabel)
+                .reduce((a, b) -> a + "、" + b).orElse("");
+        String code = rule.getCode() == null ? "" : rule.getCode();
+        String name = rule.getName() == null ? "" : rule.getName();
+        return code + " " + name + "（黄灯 · 需人工复核）"
+                + (labels.isEmpty() ? "：关键事实待补充" : "，缺少：" + labels);
+    }
+
+    private Long policyIdOf(Rule rule) {
+        if (rule == null || rule.getClauseId() == null || clauses == null) return null;
+        try {
+            Clause clause = clauses.selectById(rule.getClauseId());
+            return clause == null ? null : clause.getPolicyId();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String trim(String value) {
+        if (value == null || value.isBlank()) return null;
+        return value.trim();
     }
 
     private static String normalSeverity(String severity) {
@@ -335,11 +611,14 @@ public class OpinionComposer {
                     ? "依据未挂接" : rule.getClauseRef();
             return new Citation(ref, "");
         }
+        if (clauses == null) {
+            return new Citation("依据未挂接", "");
+        }
         Clause clause = clauses.selectById(rule.getClauseId());
         if (clause == null || clause.getContent() == null || clause.getContent().isBlank()) {
             return new Citation("依据未挂接", "");
         }
-        Policy policy = policies.selectById(clause.getPolicyId());
+        Policy policy = policies == null ? null : policies.selectById(clause.getPolicyId());
         if (scope != null && !scope.knowledgeLibraryIds().isEmpty()
                 && (policy == null || policy.getLibraryId() == null
                 || !scope.knowledgeLibraryIds().contains(policy.getLibraryId()))) {

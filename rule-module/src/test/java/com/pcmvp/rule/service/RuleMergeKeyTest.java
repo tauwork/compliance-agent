@@ -66,4 +66,22 @@ class RuleMergeKeyTest {
         assertEquals(RuleMergeKey.PUBLIC, RuleMergeKey.tier(" "));
         assertEquals(RuleMergeKey.COMPANY, RuleMergeKey.tier("某公司"));
     }
+
+    @Test
+    void obligationKeyReusesStageAndScopeWithoutReviewRequired() {
+        String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000},"
+                + "{\"field\":\"entity_type\",\"op\":\"in\",\"value\":[\"UNHOOKED\"]}]";
+        String otherReview = "[{\"field\":\"lease_area_sqm\",\"op\":\"gt\",\"value\":5000},"
+                + "{\"field\":\"entity_type\",\"op\":\"in\",\"value\":[\"UNHOOKED\"]}]";
+        String a = RuleMergeKey.obligationKey("lease", "COLLECTIVE", "集体资产对外招租", dsl);
+        String b = RuleMergeKey.obligationKey("lease", "COLLECTIVE", "集体资产对外招租", otherReview);
+        assertEquals("lease|COLLECTIVE|LEASING|entity_type=[\"UNHOOKED\"]", a);
+        assertEquals(a, b);
+        assertNotEquals(a, RuleMergeKey.obligationKey("lease", "GOVERNMENT", "集体资产对外招租", dsl));
+        assertNotEquals(a, RuleMergeKey.obligationKey("lease", "COLLECTIVE", "招租方案公示", dsl));
+        String publicDsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]";
+        assertNotEquals(
+                RuleMergeKey.obligationKey("lease", "COLLECTIVE", "集体资产对外招租", publicDsl),
+                RuleMergeKey.obligationKey("lease", "COLLECTIVE", "集体资产对外招租", dsl));
+    }
 }

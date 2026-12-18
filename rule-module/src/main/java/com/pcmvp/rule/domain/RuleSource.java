@@ -1,6 +1,7 @@
 package com.pcmvp.rule.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
@@ -36,6 +37,15 @@ public class RuleSource {
     private String evidenceQuote;
     /** 依据片段是否命中所引条款；false 表示引用可能错位。 */
     private Boolean evidenceMatched;
+    /** 展示用：当前规则对应的条款项原文（非表字段，接口装配时按规则 itemId / 模型引用反查 clause_item）。 */
+    @TableField(exist = false)
+    private String itemText;
+    /** 展示用：条款项在 quote 中的起始偏移（含），未定位到时为 null。 */
+    @TableField(exist = false)
+    private Integer itemStart;
+    /** 展示用：条款项在 quote 中的结束偏移（不含），未定位到时为 null。 */
+    @TableField(exist = false)
+    private Integer itemEnd;
     /** 命中时的人工核查提示（放宽型但书分档规则），判定视图命中行透出。 */
     private String checkHint;
     private Long sourceFileId;

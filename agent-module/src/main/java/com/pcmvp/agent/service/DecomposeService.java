@@ -36,6 +36,7 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleService;
 import com.pcmvp.rule.service.RuleReviewPolicy;
 import org.slf4j.Logger;
@@ -851,6 +852,7 @@ public class DecomposeService {
                 r.setEnabled(true);
                 r.setVersion(1L);
                 r.setEvidenceQuote(item.getItemText());
+                applyPolicyLayer(r, p);
                 out.add(r);
             }
         }
@@ -1695,7 +1697,20 @@ public class DecomposeService {
         r.setEnabled(true);
         r.setVersion(1L);
         r.setEvidenceQuote(quote);
+        applyPolicyLayer(r, p);
         return r;
+    }
+
+    /** 规则层级与归属从所属政策继承：公共政策 PUBLIC，企业制度 COMPANY + 归属字号。 */
+    private static void applyPolicyLayer(Rule rule, Policy policy) {
+        String owner = policy == null ? null : policy.getOwnerCompanyKey();
+        if (owner != null && !owner.isBlank()) {
+            rule.setOwnerCompanyKey(owner.trim());
+            rule.setTier(RuleMergeKey.COMPANY);
+        } else {
+            rule.setOwnerCompanyKey(null);
+            rule.setTier(RuleMergeKey.PUBLIC);
+        }
     }
 
     /** 去掉模型自作主张缀在事实后面的处理建议，避免与固定说明重复。 */
@@ -1832,6 +1847,12 @@ public class DecomposeService {
         for (ClauseItem item : batch) {
             if (ref.equalsIgnoreCase(item.getItemKey())) return item;
         }
+        // 模型有时会省略 itemKey 开头的政策ID前缀（如把 "1:第20条:1/i2" 返回成 "第20条:1/i2"），
+        // 去掉两侧的政策ID前缀后再比对一次，避免规则因引用格式被静默丢弃。
+        String refNoPolicy = stripPolicyPrefix(ref);
+        for (ClauseItem item : batch) {
+            if (refNoPolicy.equalsIgnoreCase(stripPolicyPrefix(item.getItemKey()))) return item;
+        }
         String no = normalizeRef(n.path("itemNo").asText(""));
         if (!no.isBlank()) {
             for (ClauseItem item : batch) {
@@ -1840,6 +1861,16 @@ public class DecomposeService {
         }
         if (batch.size() == 1) return batch.get(0);
         return null;
+    }
+
+    /** 去掉 itemKey 开头的「政策ID:」前缀；无数字前缀时原样返回。 */
+    private static String stripPolicyPrefix(String itemKey) {
+        int colon = itemKey.indexOf(':');
+        if (colon <= 0) return itemKey;
+        for (int i = 0; i < colon; i++) {
+            if (!Character.isDigit(itemKey.charAt(i))) return itemKey;
+        }
+        return itemKey.substring(colon + 1);
     }
 
     private ClauseItem resolveGroundedItem(Policy p, ClauseItem item, Clause clause, String quote,

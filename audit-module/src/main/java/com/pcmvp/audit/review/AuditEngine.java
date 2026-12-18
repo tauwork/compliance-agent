@@ -1,17 +1,23 @@
 package com.pcmvp.audit.review;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pcmvp.policy.overlay.OverlayUnit;
+import com.pcmvp.policy.overlay.SuppressedOverlay;
 import com.pcmvp.policy.structure.semantic.InstitutionScopeResolver;
 import com.pcmvp.policy.structure.semantic.LeaseRuleScope;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.rule.service.HitSeverity;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 唯一判定入口。表单空值不触发条件；文本缺字段记黄灯（待人工复核），整单不能记绿。 */
 @Service
@@ -46,6 +52,10 @@ public class AuditEngine {
                                List<String> coverage, String leaseSegment) {
         LeaseRuleScope.Decision decision = ruleScope.apply(eval.selectRules(businessScenario,
                 scope != null && scope.usesRuleSets() ? scope.ruleSetIds() : null, leaseSegment), fact, leaseSegment);
+        List<OverlayUnit> units = decision.overlayUnits();
+        if (units != null && !units.isEmpty()) {
+            return judgeOverlay(decision, units, fact, scope, coverage);
+        }
         List<Rule> rules = decision.rules();
         List<Rule> runnable = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
@@ -56,20 +66,86 @@ public class AuditEngine {
             if (outcome == DroolsEvalService.Outcome.MATCH) {
                 runnable.add(rule);
             } else if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
-                List<String> missing = eval.missingFields(rule, fact);
-                String labels = missing.stream().map(OpinionComposer::fieldLabel)
-                        .reduce((a, b) -> a + "、" + b).orElse("");
-                gaps.add(rule.getCode() + " " + rule.getName() + "（黄灯 · 需人工复核）"
-                        + (labels.isEmpty() ? "：关键事实待补充" : "，缺少：" + labels));
+                gaps.add(gapText(rule, eval.missingFields(rule, fact)));
             }
         }
         List<RuleHit> hits = rules.isEmpty() ? List.of() : eval.evalRules(List.of(fact), runnable);
         String result = verdict(rules.isEmpty(), hits, gaps);
         String hitsJson = composer.render(hits, fact, scope, gaps, coverage);
-        List<Map<String, Object>> institutionHits = decision.institutionHits() == null ? List.of()
-                : decision.institutionHits().stream().map(InstitutionScopeResolver.Hit::toMap).toList();
         return new AuditVerdict(result, hitsJson, hits, snapshot(fact), gaps, coverage,
-                decision.policyIds(), institutionHits);
+                decision.policyIds(), institutionHits(decision));
+    }
+
+    /** 租赁分层叠加路径：每个执行单元只判定一次，命中/黄灯不重复。 */
+    private AuditVerdict judgeOverlay(LeaseRuleScope.Decision decision, List<OverlayUnit> units,
+                                      Map<String, Object> fact, ReviewScope scope, List<String> coverage) {
+        List<RuleHit> hits = new ArrayList<>();
+        List<String> gaps = new ArrayList<>();
+        Map<String, Boolean> baselineHitByExecCode = new LinkedHashMap<>();
+        Set<String> matchedUnitCodes = new LinkedHashSet<>();
+        Map<String, DroolsEvalService.Outcome> outcomeByExecCode = new LinkedHashMap<>();
+        Map<String, List<String>> missingByExecCode = new LinkedHashMap<>();
+        List<SuppressedOverlay> anomalies = new ArrayList<>();
+        Set<String> anomalyKeys = new LinkedHashSet<>();
+
+        for (OverlayUnit unit : units) {
+            Rule exec = unit.executionRule();
+            if (exec == null) continue;
+            String code = exec.getCode();
+            DroolsEvalService.Outcome outcome = eval.outcome(exec, fact);
+            outcomeByExecCode.put(code, outcome);
+            if (outcome == DroolsEvalService.Outcome.MATCH) {
+                matchedUnitCodes.add(code);
+                hits.add(new RuleHit(code, exec.getName(),
+                        HitSeverity.fromReviewRequired(exec.getReviewRequired()), 0));
+            } else if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
+                List<String> missing = eval.missingFields(exec, fact);
+                missingByExecCode.put(code, missing);
+                gaps.add(gapText(exec, missing));
+            }
+            Rule baseline = unit.baselineRule();
+            if (baseline != null) {
+                boolean baselineHit;
+                if (sameRule(exec, baseline)) {
+                    baselineHit = outcome == DroolsEvalService.Outcome.MATCH;
+                } else {
+                    baselineHit = eval.outcome(baseline, fact) == DroolsEvalService.Outcome.MATCH;
+                }
+                baselineHitByExecCode.put(code, baselineHit);
+            }
+            for (SuppressedOverlay overlay : unit.suppressedOverlays()) {
+                if (overlay == null || overlay.rule() == null) continue;
+                String key = overlay.rule().getId() != null
+                        ? "id:" + overlay.rule().getId() : "code:" + overlay.rule().getCode();
+                if (anomalyKeys.add(key)) anomalies.add(overlay);
+            }
+        }
+
+        OverlayResult result = new OverlayResult(units, baselineHitByExecCode, matchedUnitCodes,
+                outcomeByExecCode, missingByExecCode, anomalies);
+        String verdictResult = verdict(decision.rules().isEmpty(), hits, gaps);
+        String hitsJson = composer.render(hits, fact, scope, gaps, coverage, result);
+        return new AuditVerdict(verdictResult, hitsJson, hits, snapshot(fact), gaps, coverage,
+                decision.policyIds(), institutionHits(decision), result);
+    }
+
+    private static String gapText(Rule rule, List<String> missing) {
+        String labels = missing.stream().map(OpinionComposer::fieldLabel)
+                .reduce((a, b) -> a + "、" + b).orElse("");
+        return rule.getCode() + " " + rule.getName() + "（黄灯 · 需人工复核）"
+                + (labels.isEmpty() ? "：关键事实待补充" : "，缺少：" + labels);
+    }
+
+    private static boolean sameRule(Rule left, Rule right) {
+        if (left == right) return true;
+        if (left == null || right == null) return false;
+        if (left.getId() != null && right.getId() != null) return left.getId().equals(right.getId());
+        return left.getCode() != null && left.getCode().equals(right.getCode());
+    }
+
+    private static List<Map<String, Object>> institutionHits(LeaseRuleScope.Decision decision) {
+        return decision.institutionHits() == null ? List.of()
+                : decision.institutionHits().stream().map(InstitutionScopeResolver.Hit::toMap).toList();
     }
 
     private ReviewScope resolve(String businessScenario, String leaseSegment) {

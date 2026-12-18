@@ -35,6 +35,14 @@ public final class RuleMergeKey {
         return ownerCompanyKey == null || ownerCompanyKey.isBlank() ? PUBLIC : COMPANY;
     }
 
+    /**
+     * 义务键：只用于公共/公司分层叠加判定分组，不含层级/归属/处置（reviewRequired）。
+     * 公式：scenario|leaseSegment|stage|scopeDiscriminator。
+     */
+    public static String obligationKey(String scenario, String leaseSegment, String stageText, String dsl) {
+        return nz(scenario) + "|" + nz(leaseSegment) + "|" + stage(stageText) + "|" + scopeDiscriminator(dsl);
+    }
+
     /** 公共与公司共用同一语义键，便于命中聚合；适用对象由 tier/ownerCompanyKey 区分。 */
     public static String familyKey(String scenario, String clauseTitle, String dsl) {
         return familyKey(scenario, clauseTitle, dsl, null);

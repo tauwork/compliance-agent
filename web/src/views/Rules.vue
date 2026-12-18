@@ -49,7 +49,6 @@
             <el-radio-button value="conflict">冲突 {{ reviewCount('conflict') }}</el-radio-button>
             <el-radio-button value="update">建议更新 {{ reviewCount('update') }}</el-radio-button>
             <el-radio-button value="new_rule">新规则 {{ reviewCount('new_rule') }}</el-radio-button>
-            <el-radio-button value="coverage">覆盖范围 {{ reviewCount('coverage') }}</el-radio-button>
           </el-radio-group>
           <el-radio-group v-model="reviewStatus" size="small" @change="loadResolved">
             <el-radio-button value="pending">待审核</el-radio-button>
@@ -261,6 +260,15 @@
           <template v-if="active.tier"> · {{ active.tier === 'COMPANY' ? '公司制度' : '公共规则' }}</template>
           <template v-if="active.mergedInto"> · 已并入 #{{ active.mergedInto }}</template>
         </div>
+        <div v-if="layerRelation && layerRelation.tier === 'COMPANY'" class="meta" style="margin-top:6px">
+          <template v-if="layerRelation.baseline">
+            公共基线：{{ layerRelation.baseline.code }} {{ layerRelation.baseline.name }}（{{ layerRelationText(layerRelation.baseline.relation) }}）
+          </template>
+          <template v-else>公共基线：无公共基线</template>
+          <el-tag v-if="layerRelation.anomaly" type="warning" size="small" style="margin-left:8px">
+            公司制度宽于公共底线，执行时按公共基线处理
+          </el-tag>
+        </div>
         <RuleSourceList :sources="sources" title="出处" />
         <div v-if="active.reviewRequired && active.checkHint" class="hint">核查提示：{{ active.checkHint }}</div>
         <el-form label-width="90px">
@@ -381,21 +389,22 @@
                   <el-checkbox v-model="c.selected" :disabled="!companySelectable(c)" @change="toggleCompany(c)" />
                   <b>{{ c.ownerCompanyKey }}</b>
                   <span class="hint">{{ c.rules?.length || 0 }} 条</span>
-                  <el-button v-if="companySelectable(c) && companyRelations(c).length === 1" link type="primary" size="small"
-                             @click="quickMergeCompany(row, c)">{{ companyActionLabel(companyRelations(c)[0]) }}</el-button>
+                  <el-button v-if="companySelectable(c)" link type="primary" size="small"
+                             @click="quickMergeCompany(row, c)">{{ companyMergeLabel(c) }}</el-button>
                 </div>
                 <div v-for="r in c.rules" :key="r.rule.code">
                   <div class="merge-line" style="padding-left:18px">
                     <el-checkbox v-model="r.selected" :disabled="!r.selectable"
                                  @change="syncCompany(c); syncFamily(row)" />
                     <span class="hint">
-                      {{ r.rule.code }} {{ r.rule.name }}（{{ reviewLabel(r.rule.reviewRequired) }}） · {{ relationText(r.relation) }}
+                      {{ r.rule.code }} {{ r.rule.name }}（{{ reviewLabel(r.rule.reviewRequired) }}） · 对比公共基线：{{ relationText(r.relation) }}
+                      <template v-if="r.companyWinner === false && r.targetCode"> · 并入同公司规则 {{ r.targetCode }}</template>
                     </span>
                     <el-tag v-if="companyApplied(r)" size="small" type="success" effect="plain">
                       {{ companyAppliedLabel(r) }}
                     </el-tag>
-                    <el-button v-if="r.selectable && companyRelations(c).length > 1" link type="primary" size="small"
-                               @click="quickMergeCompanyRule(row, c, r)">{{ companyActionLabel(r.relation) }}</el-button>
+                    <el-button v-if="r.selectable" link type="primary" size="small"
+                               @click="quickMergeCompanyRule(row, c, r)">{{ companyRuleActionLabel(r) }}</el-button>
                   </div>
                   <div v-if="r.baseline?.length" class="hint" style="padding-left:42px">
                     公共基线：
@@ -481,6 +490,15 @@
         <div class="meta">
           {{ scopeText(reviewDlg.item.scopeLabel) }} · {{ reviewDlg.item.clauseNo || '条款' }} · {{ scenarioName(reviewMeta(reviewDlg.item).scenario) }}
           <template v-if="reviewDlg.item.status !== 'pending'"> · {{ resolutionText(reviewDlg.item.resolution) }}</template>
+        </div>
+        <div v-if="reviewLayerRelation && reviewLayerRelation.tier === 'COMPANY'" class="meta" style="margin-top:6px">
+          <template v-if="reviewLayerRelation.baseline">
+            公共基线：{{ reviewLayerRelation.baseline.code }} {{ reviewLayerRelation.baseline.name }}（{{ layerRelationText(reviewLayerRelation.baseline.relation) }}）
+          </template>
+          <template v-else>公共基线：无公共基线</template>
+          <el-tag v-if="reviewLayerRelation.anomaly" type="warning" size="small" style="margin-left:8px">
+            公司制度宽于公共底线，执行时按公共基线处理
+          </el-tag>
         </div>
         <div v-if="reviewSummary(reviewDlg.item)" class="hint">{{ reviewSummary(reviewDlg.item) }}</div>
         <div v-if="reviewDlg.item.itemText" class="review-text">
@@ -586,7 +604,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { applyRuleMerge, createRuleCategory, createRuleSet, deleteRuleCategory, getMergePreview, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
+import { applyRuleMerge, createRuleCategory, createRuleSet, deleteRuleCategory, getMergePreview, getRuleLayerRelation, getRuleReviews, getRuleSource, getRuleTree, getRules, mergeDraftReviews, renameRuleCategory, resolveRuleReview, ruleTransition, toggleRule } from '../api'
 import { scenarioName } from '../revise'
 import { explainCondition, explainDsl } from '../ruleDsl'
 import RuleSourceList from '../components/RuleSourceList.vue'
@@ -606,6 +624,8 @@ const basisDoc = ref('all')
 const open = ref(false)
 const active = ref(null)
 const sources = ref([])
+const layerRelation = ref(null)
+const reviewLayerRelation = ref(null)
 const catDlg = ref(false)
 const renameDlg = ref(false)
 const renameId = ref(null)
@@ -911,7 +931,7 @@ const shownReviewCount = computed(() =>
 const reviewKpis = computed(() => [
   { label: '待审核', value: scopedReviews.value.length },
   { label: '可合并', value: scopedReviews.value.filter(item => item.merge?.mergeable).length },
-  { label: '冲突 / 更新', value: scopedReviews.value.filter(item => ['conflict', 'update', 'coverage'].includes(item.decisionType)).length },
+  { label: '冲突 / 更新', value: scopedReviews.value.filter(item => ['conflict', 'update'].includes(item.decisionType)).length },
   { label: '新规则', value: scopedReviews.value.filter(isExclusiveNewRule).length }
 ])
 function reviewCount(type) {
@@ -919,7 +939,7 @@ function reviewCount(type) {
   return tableBase.value.filter(item => item.decisionType === type).length
 }
 function reviewTitle(type) {
-  return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', coverage: '覆盖范围' }[type] || type
+  return { conflict: '结论冲突', update: '建议更新', new_rule: '新规则', coverage: '合并详情' }[type] || type
 }
 function rowCode(row) {
   if (row.kind === 'GROUP_PUBLISHED') {
@@ -1245,11 +1265,28 @@ const clausePopperOptions = {
     }
   ]
 }
+function reviewLayerRuleId(item) {
+  return item?.draftRuleId ?? item?.publishedRuleId ?? item?.right?.id ?? item?.left?.id ?? null
+}
+async function loadReviewLayerRelation(item) {
+  reviewLayerRelation.value = null
+  const ruleId = reviewLayerRuleId(item)
+  if (ruleId == null) return
+  try {
+    const rel = await getRuleLayerRelation(ruleId)
+    if (reviewDlg.value.item?.id !== item.id) return
+    reviewLayerRelation.value = rel
+  } catch {
+    // 规则尚未落库或接口不可用时，详情页仍只展示规则本身
+  }
+}
 function openReviewDetail(row) {
   reviewDlg.value = { visible: true, item: row, group: null }
+  loadReviewLayerRelation(row)
 }
 function openReviewRow(row) {
   if (row.group) {
+    reviewLayerRelation.value = null
     reviewDlg.value = { visible: true, item: row.anchor, group: row }
   } else {
     openReviewDetail(row.item)
@@ -1350,40 +1387,23 @@ const visibleMergePlans = computed(() => {
 function relationText(relation) {
   return { STRICTER: '更严', LOOSER: '更宽', EQUAL: '同标准', INCOMPARABLE: '不可比较', NO_BASELINE: '无公共基线' }[relation] || relation
 }
-function companyActionLabel(relation) {
-  return {
-    EQUAL: '纳入公共依据',
-    STRICTER: '保留公司规则',
-    LOOSER: '并入公共规则',
-    INCOMPARABLE: '保留双方',
-    NO_BASELINE: '保留公司规则'
-  }[relation] || '执行处理'
+function companyHasLosers(company) {
+  return (company.rules || []).filter(r => r.selectable).some(r => r.companyWinner === false)
 }
-function companyRelations(company) {
-  return [...new Set((company.rules || []).filter(r => r.selectable).map(r => r.relation))]
+function companyMergeLabel(company) {
+  return companyHasLosers(company) ? '合并同公司规则' : '保留公司规则'
 }
-function rulePolicyIds(rule) {
-  const out = new Set()
-  for (const id of rule?.policyIds || []) if (id != null) out.add(id)
-  if (rule?.policyId != null) out.add(rule.policyId)
-  for (const s of rule?.sources || []) if (s?.policyId != null) out.add(s.policyId)
-  return out
+function companyRuleActionLabel(row) {
+  if (row?.companyWinner !== false) return '保留公司规则'
+  return row?.targetCode ? `并入 ${row.targetCode}` : '并入同公司规则'
 }
 function companyApplied(row) {
   if (!row || !row.rule) return false
-  if (row.rule.effective === false) return true
-  const included = (row.rule.sources || []).filter(s => s.sourceRole === 'INCLUDED')
-  if (!included.length) return false
-  const baselinePolicyIds = new Set()
-  for (const b of row.baseline || []) {
-    for (const id of rulePolicyIds(b)) baselinePolicyIds.add(id)
-  }
-  if (!baselinePolicyIds.size) return true
-  return included.some(s => baselinePolicyIds.has(s.policyId))
+  return row.rule.effective === false || row.rule.mergedInto != null
 }
 function companyAppliedLabel(row) {
-  const codes = (row?.baseline || []).map(b => b.code).filter(Boolean)
-  return codes.length ? `已纳入 ${codes.join('、')}` : '已纳入公共依据'
+  const target = row?.targetCode || (row?.rule?.mergedInto != null ? `#${row.rule.mergedInto}` : '')
+  return target ? `已并入 ${target}` : '已并入同公司规则'
 }
 function mergeSuccessMessage(result) {
   const branches = []
@@ -1397,6 +1417,8 @@ function mergeSuccessMessage(result) {
         if (r.selected && r.selectable) {
           companies.push({
             code: r.rule.code,
+            winner: r.companyWinner !== false,
+            target: r.targetCode || '',
             relation: r.relation,
             baseline: (r.baseline || []).map(b => b.code).filter(Boolean).join('、') || '公共规则'
           })
@@ -1406,21 +1428,13 @@ function mergeSuccessMessage(result) {
   }
   if (!branches.length && companies.length === 1) {
     const r = companies[0]
-    if (r.relation === 'EQUAL') {
-      return `已将 ${r.baseline} 纳入 ${r.code} 的公共依据；公司规则保留，已从“只看可合并”列表移出。`
-    }
-    if (r.relation === 'STRICTER') {
-      return `已保留更严的公司规则 ${r.code}，并将 ${r.baseline} 作为公共底线纳入。`
-    }
-    if (r.relation === 'LOOSER') {
-      return `公司规则 ${r.code} 较宽，已并入公共规则 ${r.baseline}。`
-    }
-    if (r.relation === 'INCOMPARABLE') {
-      return `公司规则 ${r.code} 与公共基线不可比较，已保留双方。`
+    if (!r.winner) {
+      return `公司规则 ${r.code} 已并入同公司规则 ${r.target || '保留项'}（公共基线 ${r.baseline} 仅作对照）。`
     }
     if (r.relation === 'NO_BASELINE') {
       return `已保留公司规则 ${r.code}。`
     }
+    return `已保留公司规则 ${r.code}（对比公共基线 ${r.baseline}：${relationText(r.relation)}）。`
   }
   return `已合并 ${result.appliedBranches ?? branches.length} 个公共分支、`
     + `${result.appliedCompanyRules ?? companies.length} 条公司规则，变更 ${result.changed ?? 0} 条规则。`
@@ -1662,12 +1676,22 @@ function pick(category, set) {
   setForm.value.categoryId = category.id
   basisDoc.value = 'all'
 }
+function layerRelationText(relation) {
+  return ({ STRICTER: '更严', EQUAL: '同标准', LOOSER: '宽于底线', NO_BASELINE: '无公共基线' })[relation] || relation || ''
+}
 async function openRow(row) {
   active.value = row
   open.value = true
   sources.value = []
+  layerRelation.value = null
   try {
-    sources.value = await getRuleSource(row.id)
+    const [src, rel] = await Promise.all([
+      getRuleSource(row.id).catch(() => []),
+      getRuleLayerRelation(row.id).catch(() => null)
+    ])
+    if (active.value?.id !== row.id) return
+    sources.value = src || []
+    layerRelation.value = rel
   } catch {
     // 老规则可能还没有 rule_source，详情页仍展示规则本身
   }
