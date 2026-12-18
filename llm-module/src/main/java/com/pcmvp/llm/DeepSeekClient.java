@@ -48,7 +48,8 @@ public class DeepSeekClient {
      * 对话/归因等生成型用途不在此列，保持模型默认温度。
      */
     private static final Set<String> STRUCTURED_PURPOSES = Set.of(
-            "decompose", "scenario-classify", "lease_attachment_extract", "content_check");
+            "decompose", "scenario-classify", "lease_attachment_extract", "content_check",
+            "content_equivalence");
 
     /** 生效配置快照：只由 DB 构造，null 表示未配置（不回退环境变量） */
     private record Effective(String baseUrl, String apiKey, String model, String reasonerModel, int timeoutSeconds) {}

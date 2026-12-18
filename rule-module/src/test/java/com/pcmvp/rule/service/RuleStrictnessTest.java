@@ -2,6 +2,8 @@ package com.pcmvp.rule.service;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,6 +52,23 @@ class RuleStrictnessTest {
         String b = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"招租方案\",\"content\":\"集体资产概况\"}]";
         assertEquals(RuleStrictness.Relation.INCOMPARABLE,
                 RuleStrictness.compare(a, true, b, true));
+    }
+
+    @Test
+    void equivalentMaterialContentIsEqualOnlyWithEquivalenceResolver() {
+        String a = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"资产现状\"}]";
+        String b = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"财产现状\"}]";
+        assertEquals(RuleStrictness.Relation.INCOMPARABLE,
+                RuleStrictness.compare(a, false, b, false));
+        ContentEquivalence resolver = new ContentEquivalence() {
+            @Override
+            public boolean equivalent(String material, String leftContent, String rightContent) {
+                return "书面租赁合同".equals(material)
+                        && Set.of(leftContent, rightContent).equals(Set.of("资产现状", "财产现状"));
+            }
+        };
+        assertEquals(RuleStrictness.Relation.EQUAL,
+                RuleStrictness.compare(a, false, b, false, resolver));
     }
 
     @Test

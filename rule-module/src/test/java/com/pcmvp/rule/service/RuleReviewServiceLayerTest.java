@@ -173,6 +173,29 @@ class RuleReviewServiceLayerTest {
     }
 
     @Test
+    void mergeDraftsAcceptsContentEquivalentRules() {
+        String asset = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"资产现状\"}]";
+        String property = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"财产现状\"}]";
+        Rule keeper = rule(1L, "PUBLIC", null, "draft", asset);
+        Rule absorbed = rule(2L, "PUBLIC", null, "draft", property);
+        when(rules.selectById(1L)).thenReturn(keeper);
+        when(rules.selectById(2L)).thenReturn(absorbed);
+        when(reviews.selectOne(any())).thenReturn(null);
+        service.setContentEquivalence(new ContentEquivalence() {
+            @Override
+            public boolean equivalent(String material, String leftContent, String rightContent) {
+                return true;
+            }
+        });
+
+        Map<String, Object> out = service.mergeDrafts(1L, List.of(2L));
+
+        assertEquals(1, out.get("changed"));
+        assertEquals("merged", absorbed.getStatus());
+        assertEquals(1L, absorbed.getMergedInto());
+    }
+
+    @Test
     void publishInheritsCompanyLayerFromTierResolver() {
         Rule draft = rule(1L, "COMPANY", null, "draft", AREA_5000);
         draft.setTier(null);

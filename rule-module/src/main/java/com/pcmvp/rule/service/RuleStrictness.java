@@ -22,11 +22,17 @@ public final class RuleStrictness {
     }
 
     public static Relation compare(String leftDsl, Boolean leftReviewRequired, String rightDsl, Boolean rightReviewRequired) {
+        return compare(leftDsl, leftReviewRequired, rightDsl, rightReviewRequired, null);
+    }
+
+    /** 带内容等价扩展的严格度比较：仅合并判定传入等价解析器，其余调用保持严格文本相等。 */
+    public static Relation compare(String leftDsl, Boolean leftReviewRequired, String rightDsl,
+                                   Boolean rightReviewRequired, ContentEquivalence equivalence) {
         List<Cond> left = parse(leftDsl);
         List<Cond> right = parse(rightDsl);
         if (left.isEmpty() || right.isEmpty()) return Relation.INCOMPARABLE;
-        boolean leftCovers = covers(left, right);
-        boolean rightCovers = covers(right, left);
+        boolean leftCovers = covers(left, right, equivalence);
+        boolean rightCovers = covers(right, left, equivalence);
         int ls = reviewScore(leftReviewRequired);
         int rs = reviewScore(rightReviewRequired);
         if (leftCovers && rightCovers) {
@@ -50,11 +56,15 @@ public final class RuleStrictness {
 
     /** A 的触发范围是否包含 B。 */
     public static boolean covers(List<Cond> a, List<Cond> b) {
+        return covers(a, b, null);
+    }
+
+    public static boolean covers(List<Cond> a, List<Cond> b, ContentEquivalence equivalence) {
         if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
         for (Cond ac : a) {
             boolean implied = false;
             for (Cond bc : b) {
-                if (implies(bc, ac)) {
+                if (implies(bc, ac, equivalence)) {
                     implied = true;
                     break;
                 }
@@ -66,10 +76,14 @@ public final class RuleStrictness {
 
     /** stronger 条件是否蕴含 weaker 条件。 */
     public static boolean implies(Cond stronger, Cond weaker) {
+        return implies(stronger, weaker, null);
+    }
+
+    public static boolean implies(Cond stronger, Cond weaker, ContentEquivalence equivalence) {
         if (!Objects.equals(stronger.field, weaker.field)) return false;
         if ("submitted".equals(stronger.op) || "submitted".equals(weaker.op)
                 || "stated".equals(stronger.op) || "stated".equals(weaker.op)) {
-            return impliesMaterial(stronger, weaker);
+            return impliesMaterial(stronger, weaker, equivalence);
         }
         if ("lt_field".equals(stronger.op) || "lt_field".equals(weaker.op)) {
             return "lt_field".equals(stronger.op) && "lt_field".equals(weaker.op)
@@ -84,11 +98,17 @@ public final class RuleStrictness {
         return impliesRange(stronger, weaker);
     }
 
-    private static boolean impliesMaterial(Cond stronger, Cond weaker) {
+    private static boolean impliesMaterial(Cond stronger, Cond weaker, ContentEquivalence equivalence) {
         if (!Objects.equals(stronger.value, weaker.value)) return false;
         if (!Objects.equals(stronger.op, weaker.op)) return false;
         if ("submitted".equals(stronger.op)) return true;
-        return Objects.equals(stronger.content, weaker.content);
+        if (Objects.equals(stronger.content, weaker.content)) return true;
+        if (equivalence == null) return false;
+        String material = stronger.value == null ? "" : String.valueOf(stronger.value).trim();
+        String left = stronger.content == null ? "" : stronger.content.trim();
+        String right = weaker.content == null ? "" : weaker.content.trim();
+        if (material.isEmpty() || left.isEmpty() || right.isEmpty()) return false;
+        return equivalence.equivalent(material, left, right);
     }
 
     private static boolean impliesSet(Cond stronger, Cond weaker) {

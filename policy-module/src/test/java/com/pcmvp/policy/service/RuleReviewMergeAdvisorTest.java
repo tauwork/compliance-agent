@@ -4,6 +4,7 @@ import com.pcmvp.policy.domain.Clause;
 import com.pcmvp.policy.mapper.ClauseMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
+import com.pcmvp.rule.service.ContentEquivalence;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -131,6 +132,50 @@ class RuleReviewMergeAdvisorTest {
         assertEquals("DRAFT_GROUP", merge.get("kind"));
         assertEquals(2, merge.get("groupSize"));
         assertEquals("CONTRACT", merge.get("stage"));
+    }
+
+    @Test
+    void contentEquivalentDraftsEnterPendingMergeOnlyWithResolver() {
+        Clause truncated = new Clause();
+        truncated.setId(11L);
+        truncated.setPolicyId(1L);
+        truncated.setTitle("在确认承租人之日起30日内，集体企业应当与承租人签订书面租赁");
+        truncated.setContent("在确认承租人之日起30日内，集体企业应当与承租人签订书面租赁合同，主要内容包括但不限于：");
+        Clause full = new Clause();
+        full.setId(71L);
+        full.setPolicyId(3L);
+        full.setTitle("在确认承租人之日起30日内，公司应当与承租人签订书面租赁合同");
+        full.setContent("在确认承租人之日起30日内，公司应当与承租人签订书面租赁合同，主要内容包括但不限于：");
+        String asset = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"资产现状\"}]";
+        String property = "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"书面租赁合同\",\"content\":\"财产现状\"}]";
+        Rule draft1 = rule(1L, "D-3-31", "PUBLIC", null, "draft", asset);
+        draft1.setClauseId(71L);
+        draft1.setReviewRequired(false);
+        Rule draft2 = rule(2L, "D-1-26", "PUBLIC", null, "draft", property);
+        draft2.setClauseId(11L);
+        draft2.setReviewRequired(false);
+        when(rules.selectList(isNull())).thenReturn(List.of(draft1, draft2));
+        when(clauses.selectBatchIds(anyCollection())).thenReturn(List.of(truncated, full));
+
+        List<Map<String, Object>> plainItems = new ArrayList<>(List.of(item(1L), item(2L)));
+        advisor.annotate(plainItems);
+        assertEquals(false, mergeOf(plainItems.get(0)).get("mergeable"));
+        assertEquals("OBLIGATION_BRANCHES", mergeOf(plainItems.get(0)).get("kind"));
+
+        advisor.setContentEquivalence(new ContentEquivalence() {
+            @Override
+            public boolean equivalent(String material, String leftContent, String rightContent) {
+                return true;
+            }
+        });
+        List<Map<String, Object>> equivalentItems = new ArrayList<>(List.of(item(1L), item(2L)));
+        advisor.annotate(equivalentItems);
+
+        Map<String, Object> merge = mergeOf(equivalentItems.get(0));
+        assertEquals(true, merge.get("mergeable"));
+        assertEquals("DRAFT_GROUP", merge.get("kind"));
+        assertEquals(2, merge.get("groupSize"));
+        assertEquals("merge_group", merge.get("defaultAction"));
     }
 
     @Test

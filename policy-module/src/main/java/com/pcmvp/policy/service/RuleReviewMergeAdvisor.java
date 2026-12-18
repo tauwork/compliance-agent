@@ -9,6 +9,7 @@ import com.pcmvp.policy.overlay.RuleOverlayPlanner;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.service.ContentEquivalence;
 import com.pcmvp.rule.service.ReviewMergeAdvisor;
 import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleStrictness;
@@ -41,10 +42,17 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
     private final ClauseMapper clauses;
     @Autowired(required = false)
     private PolicyMapper policies;
+    @Autowired(required = false)
+    private ContentEquivalence contentEquivalence;
 
     public RuleReviewMergeAdvisor(RuleMapper rules, ClauseMapper clauses) {
         this.rules = rules;
         this.clauses = clauses;
+    }
+
+    /** 测试/非 Spring 场景可显式注入内容等价判定；生产由 Spring 注入。 */
+    void setContentEquivalence(ContentEquivalence contentEquivalence) {
+        this.contentEquivalence = contentEquivalence;
     }
 
     @Override
@@ -79,6 +87,9 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
         }
         List<Rule> published = allRules.stream().filter(RuleReviewMergeAdvisor::isEffectivePublished).toList();
         Map<Long, DraftSig> sigCache = new HashMap<>();
+        if (contentEquivalence != null) {
+            prefetchEquivalence(items, published, ruleById, clauseById, policyById, sigCache);
+        }
         for (Map<String, Object> item : items) {
             if (!"new_rule".equals(item.get("decisionType"))) continue;
             Long draftId = longValue(item.get("draftRuleId"));
@@ -105,14 +116,15 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                     continue;
                 }
                 RuleStrictness.Relation relation = RuleStrictness.compare(
-                        otherRule.getDsl(), otherRule.getReviewRequired(), draft.getDsl(), draft.getReviewRequired());
+                        otherRule.getDsl(), otherRule.getReviewRequired(), draft.getDsl(), draft.getReviewRequired(),
+                        contentEquivalence);
                 if (relation != RuleStrictness.Relation.INCOMPARABLE) {
                     comparableDrafts.add(otherRule);
                 }
             }
 
             // 同分支内最严的一条为保留项；被它覆盖的（同标准/更宽）才可并入
-            comparableDrafts.sort(keeperFirst);
+            comparableDrafts.sort(keeperFirst(contentEquivalence));
             Rule branchKeeper = comparableDrafts.isEmpty() ? draft : comparableDrafts.get(0);
             List<Rule> duplicateGroup = new ArrayList<>();
             duplicateGroup.add(branchKeeper);
@@ -120,7 +132,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 if (Objects.equals(other.getId(), branchKeeper.getId())) continue;
                 RuleStrictness.Relation rel = RuleStrictness.compare(
                         other.getDsl(), other.getReviewRequired(),
-                        branchKeeper.getDsl(), branchKeeper.getReviewRequired());
+                        branchKeeper.getDsl(), branchKeeper.getReviewRequired(), contentEquivalence);
                 if (rel == RuleStrictness.Relation.EQUAL || rel == RuleStrictness.Relation.LOOSER) {
                     duplicateGroup.add(other);
                 }
@@ -133,7 +145,7 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
             if (groupMergeable) {
                 keeperRelation = Objects.equals(draft.getId(), branchKeeper.getId()) ? "EQUAL"
                         : RuleStrictness.compare(draft.getDsl(), draft.getReviewRequired(),
-                                branchKeeper.getDsl(), branchKeeper.getReviewRequired()).name();
+                                branchKeeper.getDsl(), branchKeeper.getReviewRequired(), contentEquivalence).name();
             }
 
             Rule candidate = null;
@@ -143,7 +155,8 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 DraftSig pubSig = draftSig(pub, clauseById, policyById);
                 if (pubSig == null || !pubSig.sameFamily(sig)) continue;
                 RuleStrictness.Relation relation = RuleStrictness.compare(
-                        draft.getDsl(), draft.getReviewRequired(), pub.getDsl(), pub.getReviewRequired());
+                        draft.getDsl(), draft.getReviewRequired(), pub.getDsl(), pub.getReviewRequired(),
+                        contentEquivalence);
                 int score = switch (relation) {
                     case EQUAL -> 4;
                     case LOOSER -> 3;
@@ -209,13 +222,50 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
                 && rule.getMergedInto() == null;
     }
 
-    private static final Comparator<Rule> keeperFirst = (a, b) -> {
-        RuleStrictness.Relation relation = RuleStrictness.compare(
-                a.getDsl(), a.getReviewRequired(), b.getDsl(), b.getReviewRequired());
-        if (relation == RuleStrictness.Relation.STRICTER) return -1;
-        if (relation == RuleStrictness.Relation.LOOSER) return 1;
-        return Long.compare(idOf(a), idOf(b));
-    };
+    private static Comparator<Rule> keeperFirst(ContentEquivalence equivalence) {
+        return (a, b) -> {
+            RuleStrictness.Relation relation = RuleStrictness.compare(
+                    a.getDsl(), a.getReviewRequired(), b.getDsl(), b.getReviewRequired(), equivalence);
+            if (relation == RuleStrictness.Relation.STRICTER) return -1;
+            if (relation == RuleStrictness.Relation.LOOSER) return 1;
+            return Long.compare(idOf(a), idOf(b));
+        };
+    }
+
+    /** 一次待办列表加载内，把所有同义务家族、可能仅 content 不同的候选对批量预取一次。 */
+    private void prefetchEquivalence(List<Map<String, Object>> items, List<Rule> published,
+                                     Map<Long, Rule> ruleById, Map<Long, Clause> clauseById,
+                                     Map<Long, Policy> policyById, Map<Long, DraftSig> sigCache) {
+        Map<Long, Rule> pending = new LinkedHashMap<>();
+        for (Map<String, Object> item : items) {
+            if (!"new_rule".equals(item.get("decisionType"))) continue;
+            Long draftId = longValue(item.get("draftRuleId"));
+            Rule draft = draftId == null ? null : ruleById.get(draftId);
+            if (draft != null && "draft".equals(draft.getStatus())) pending.putIfAbsent(draftId, draft);
+        }
+        if (pending.isEmpty()) return;
+        Map<Long, Rule> candidates = new LinkedHashMap<>(pending);
+        for (Rule pub : published) candidates.putIfAbsent(pub.getId(), pub);
+        Map<String, List<Rule>> groups = new LinkedHashMap<>();
+        for (Rule rule : candidates.values()) {
+            DraftSig sig = sigCache.computeIfAbsent(rule.getId(), id -> draftSig(rule, clauseById, policyById));
+            if (sig == null) continue;
+            groups.computeIfAbsent(sig.groupKey(), k -> new ArrayList<>()).add(rule);
+        }
+        Set<Long> pendingIds = pending.keySet();
+        List<ContentEquivalence.Query> queries = new ArrayList<>();
+        for (List<Rule> group : groups.values()) {
+            for (int i = 0; i < group.size(); i++) {
+                Rule left = group.get(i);
+                for (int j = i + 1; j < group.size(); j++) {
+                    Rule right = group.get(j);
+                    if (!pendingIds.contains(left.getId()) && !pendingIds.contains(right.getId())) continue;
+                    queries.addAll(ContentEquivalence.between(left.getDsl(), right.getDsl()));
+                }
+            }
+        }
+        if (!queries.isEmpty()) contentEquivalence.prefetch(queries);
+    }
 
     private static long idOf(Rule rule) {
         return rule.getId() == null ? Long.MAX_VALUE : rule.getId();
@@ -294,6 +344,11 @@ public class RuleReviewMergeAdvisor implements ReviewMergeAdvisor {
 
     private record DraftSig(String scenario, String segment, String stage, String scope, String dimension,
                             Boolean reviewRequired, String tier, String ownerCompanyKey) {
+        String groupKey() {
+            return nz(scenario) + "\u0000" + nz(segment) + "\u0000" + nz(stage) + "\u0000" + nz(scope)
+                    + "\u0000" + reviewRequired + "\u0000" + nz(tier) + "\u0000" + nz(ownerCompanyKey);
+        }
+
         boolean sameFamily(DraftSig other) {
             if (other == null) return false;
             if (!Objects.equals(scenario, other.scenario)) return false;

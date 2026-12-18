@@ -35,6 +35,8 @@ public class RuleReviewService {
     private final ObjectProvider<ReviewMergeAdvisor> mergeAdvisor;
     @Autowired(required = false)
     private RuleTierResolver tierResolver;
+    @Autowired(required = false)
+    private ContentEquivalence contentEquivalence;
 
     public RuleReviewService(RuleReviewMapper reviews, RuleMapper rules,
                              RuleSourceMapper sources, DroolsEvalService eval,
@@ -49,6 +51,11 @@ public class RuleReviewService {
     /** 测试/非 Spring 场景可显式注入层级解析器；生产由 Spring 注入。 */
     void setTierResolver(RuleTierResolver tierResolver) {
         this.tierResolver = tierResolver;
+    }
+
+    /** 测试/非 Spring 场景可显式注入内容等价判定；生产由 Spring 注入。 */
+    void setContentEquivalence(ContentEquivalence contentEquivalence) {
+        this.contentEquivalence = contentEquivalence;
     }
 
     /** 已解决指纹：条线已并入指纹公式，另一条线的已驳回/已合并不会压掉本条线同指纹的新规则。 */
@@ -294,7 +301,7 @@ public class RuleReviewService {
                         "命中后处置不同，不能直接并入，请选择发布为分支或替换现行");
             }
             RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftReview,
-                    target.getDsl(), targetReview);
+                    target.getDsl(), targetReview, contentEquivalence);
             if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "新规则比已发布规则更严或不可比较，不能直接并入，请选择发布为分支或替换现行");
@@ -368,7 +375,7 @@ public class RuleReviewService {
                         "待并入规则与保留规则命中后处置不同，不能并入：" + draft.getCode());
             }
             RuleStrictness.Relation relation = RuleStrictness.compare(draft.getDsl(), draftReview,
-                    keeper.getDsl(), keeperReview);
+                    keeper.getDsl(), keeperReview, contentEquivalence);
             if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "待并入规则比保留规则更严或不可比较，不能并入：" + draft.getCode());
@@ -429,7 +436,7 @@ public class RuleReviewService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "命中后处置不同，不能并入");
         }
         RuleStrictness.Relation relation = RuleStrictness.compare(narrower.getDsl(), narrowerReview,
-                target.getDsl(), targetReview);
+                target.getDsl(), targetReview, contentEquivalence);
         if (relation != RuleStrictness.Relation.EQUAL && relation != RuleStrictness.Relation.LOOSER) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "待并入规则不比目标规则更窄，不能并入");
         }

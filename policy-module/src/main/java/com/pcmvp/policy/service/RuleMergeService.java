@@ -9,12 +9,14 @@ import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleMapper;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
+import com.pcmvp.rule.service.ContentEquivalence;
 import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleReviewPolicy;
 import com.pcmvp.rule.service.RuleStrictness;
 import com.pcmvp.rule.service.RuleStrictness.Relation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +50,8 @@ public class RuleMergeService {
     private final RuleSourceMapper sources;
     private final ClauseMapper clauses;
     private final PolicyMapper policies;
+    @Autowired(required = false)
+    private ContentEquivalence contentEquivalence;
 
     public RuleMergeService(RuleMapper rules, RuleSourceMapper sources,
                             ClauseMapper clauses, PolicyMapper policies) {
@@ -55,6 +59,11 @@ public class RuleMergeService {
         this.sources = sources;
         this.clauses = clauses;
         this.policies = policies;
+    }
+
+    /** 测试/非 Spring 场景可显式注入内容等价判定；生产由 Spring 注入。 */
+    void setContentEquivalence(ContentEquivalence contentEquivalence) {
+        this.contentEquivalence = contentEquivalence;
     }
 
     /** 只读预览：返回合并计划，不改库。 */
@@ -209,6 +218,7 @@ public class RuleMergeService {
     }
 
     private List<Map<String, Object>> buildPlans(List<Ctx> contexts, boolean forApply) {
+        prefetchEquivalence(contexts);
         Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
                 Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
         List<Map<String, Object>> plans = new ArrayList<>();
@@ -603,7 +613,24 @@ public class RuleMergeService {
 
     private Relation compare(Ctx left, Ctx right) {
         return RuleStrictness.compare(left.rule().getDsl(), left.rule().getReviewRequired(),
-                right.rule().getDsl(), right.rule().getReviewRequired());
+                right.rule().getDsl(), right.rule().getReviewRequired(), contentEquivalence);
+    }
+
+    /** 合并预览/应用前，把所有同义务家族、可能仅 content 不同的规则对批量预取一次等价结论。 */
+    private void prefetchEquivalence(List<Ctx> contexts) {
+        if (contentEquivalence == null || contexts == null || contexts.size() < 2) return;
+        Map<String, List<Ctx>> byFamily = contexts.stream().collect(Collectors.groupingBy(
+                Ctx::planKey, LinkedHashMap::new, Collectors.toList()));
+        List<ContentEquivalence.Query> queries = new ArrayList<>();
+        for (List<Ctx> group : byFamily.values()) {
+            for (int i = 0; i < group.size(); i++) {
+                for (int j = i + 1; j < group.size(); j++) {
+                    queries.addAll(ContentEquivalence.between(
+                            group.get(i).rule().getDsl(), group.get(j).rule().getDsl()));
+                }
+            }
+        }
+        if (!queries.isEmpty()) contentEquivalence.prefetch(queries);
     }
 
     private Map<String, Object> brief(Ctx c) {
