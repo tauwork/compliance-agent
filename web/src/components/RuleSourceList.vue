@@ -49,6 +49,7 @@ function roleHint(role) {
 
 <style scoped>
 .rule-source { border: 1px solid #e6edf7; background: #f8fbff; border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.rule-source:first-child { margin-top: 0; }
 .source-title { font-weight: 700; margin-bottom: 6px; font-size: 13px; }
 .source-row { padding: 6px 0; border-top: 1px dashed #e1e9f5; font-size: 13px; }
 .source-row:first-of-type { border-top: none; }

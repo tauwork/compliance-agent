@@ -108,10 +108,22 @@
           </el-table-column>
           <el-table-column label="依据" min-width="200">
             <template #default="{ row }">
-              <div class="basis-cell" :title="rowKeeperBasisTitle(row)">{{ rowKeeperBasisText(row) }}</div>
-              <div v-for="m in rowVisibleMembers(row)" :key="m.id" class="basis-cell basis-weak" :title="memberBasisTitle(m)">
-                并入：{{ memberBasisText(m) }}
-              </div>
+              <el-popover v-if="rowKeeperSources(row).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+                <template #reference>
+                  <div class="basis-cell basis-hover">{{ rowKeeperBasisText(row) }}</div>
+                </template>
+                <div class="clause-source-body"><RuleSourceList :sources="rowKeeperSources(row)" title="条款依据" /></div>
+              </el-popover>
+              <div v-else class="basis-cell" :title="rowKeeperBasisTitle(row)">{{ rowKeeperBasisText(row) }}</div>
+              <template v-for="m in rowVisibleMembers(row)" :key="m.id">
+                <el-popover v-if="memberSources(m).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+                  <template #reference>
+                    <div class="basis-cell basis-weak basis-hover">并入：{{ memberBasisText(m) }}</div>
+                  </template>
+                  <div class="clause-source-body"><RuleSourceList :sources="memberSources(m)" title="并入条款依据" /></div>
+                </el-popover>
+                <div v-else class="basis-cell basis-weak" :title="memberBasisTitle(m)">并入：{{ memberBasisText(m) }}</div>
+              </template>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="200">
@@ -215,7 +227,13 @@
           </el-table-column>
           <el-table-column label="依据" min-width="220">
             <template #default="{ row }">
-              <div class="basis-cell" :title="basisTitle(row)">{{ basisText(row) }}</div>
+              <el-popover v-if="sourceList(row).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+                <template #reference>
+                  <div class="basis-cell basis-hover">{{ basisText(row) }}</div>
+                </template>
+                <div class="clause-source-body"><RuleSourceList :sources="sourceList(row)" title="条款依据" /></div>
+              </el-popover>
+              <div v-else class="basis-cell" :title="basisTitle(row)">{{ basisText(row) }}</div>
             </template>
           </el-table-column>
           <el-table-column label="启用" width="80">
@@ -539,13 +557,19 @@
           这些草稿属于同一义务。选择保留哪一条，其余作为纳入依据并入；只有保留项会进入发布审核。
         </p>
         <el-radio-group v-model="reviewMergeDlg.keeperRuleId" class="merge-group-list">
-          <div v-for="id in reviewMergeDlg.groupRuleIds" :key="id" class="merge-group-row">
-            <el-radio :value="id">
-              <b>{{ ruleLabel(rulesById.get(id)) }}</b>
-              <span v-if="id === reviewMergeDlg.defaultKeeperId" class="hint">（建议保留，最严）</span>
-            </el-radio>
-            <span class="hint">{{ ruleDslSummary(rulesById.get(id)) }}</span>
-          </div>
+          <el-popover v-for="id in reviewMergeDlg.groupRuleIds" :key="id" :disabled="!ruleSources(id).length"
+                      trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+            <template #reference>
+              <div class="merge-group-row">
+                <el-radio :value="id">
+                  <b>{{ ruleLabel(rulesById.get(id)) }}</b>
+                  <span v-if="id === reviewMergeDlg.defaultKeeperId" class="hint">（建议保留，最严）</span>
+                </el-radio>
+                <span class="hint">{{ ruleDslSummary(rulesById.get(id)) }}</span>
+              </div>
+            </template>
+            <div class="clause-source-body"><RuleSourceList :sources="ruleSources(id)" title="条款依据" /></div>
+          </el-popover>
         </el-radio-group>
         <div class="hint" style="margin-top: 10px">
           确认后将并入 {{ Math.max(0, (reviewMergeDlg.groupRuleIds || []).length - 1) }} 条草稿。
@@ -1036,6 +1060,12 @@ function memberBasisTitle(item) {
   const rule = reviewBasisRule(item)
   return basisTitle(rule) || rule.clauseRef || ''
 }
+function rowKeeperSources(row) {
+  return sourceList(rowKeeperBasisRule(row))
+}
+function memberSources(item) {
+  return sourceList(reviewBasisRule(item))
+}
 function isReviewExpanded(row) {
   return !!reviewExpanded.value[row?.key]
 }
@@ -1193,6 +1223,27 @@ function ruleLabel(rule) {
 }
 function ruleDslSummary(rule) {
   return rule ? explainDsl(rule.dsl) : ''
+}
+function ruleSources(id) {
+  return sourceList(rulesById.value.get(id))
+}
+const clausePopperOptions = {
+  modifiers: [
+    { name: 'flip', options: { fallbackStrategy: 'bestFit', padding: 8 } },
+    { name: 'preventOverflow', options: { padding: 8, altAxis: true } },
+    {
+      name: 'clauseSourceMaxHeight',
+      phase: 'beforeWrite',
+      fn({ state, instance }) {
+        const side = String(state.placement || '').split('-')[0]
+        const ref = state.rects.reference
+        const vh = window.innerHeight
+        const space = side === 'top' ? ref.top - 20 : vh - ref.bottom - 20
+        const maxBody = Math.max(120, space - 28)
+        instance.elements.popper?.style.setProperty('--clause-pop-max-h', `${maxBody}px`)
+      }
+    }
+  ]
 }
 function openReviewDetail(row) {
   reviewDlg.value = { visible: true, item: row, group: null }
@@ -1960,6 +2011,8 @@ onMounted(() => {
 .meta { color: #7b8aa0; font-size: 13px; margin-bottom: 10px; }
 .merge-hint { color: #a0aec0; font-size: 12px; line-height: 1.4; margin-top: 2px; }
 .basis-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.basis-hover { cursor: help; }
+.basis-hover:hover { color: #1e4e8c; text-decoration: underline; }
 .row-main { font-weight: 600; color: #1f2d3d; }
 .merge-weak { color: #a0aec0; font-size: 12px; line-height: 1.5; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .weak-rel { color: #b6c0cd; }
@@ -2009,7 +2062,15 @@ onMounted(() => {
 .merge-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .merge-footer .ops { display: flex; gap: 8px; }
 .merge-group-list { display: block; width: 100%; }
-.merge-group-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #e6edf7; border-radius: 8px; margin-bottom: 8px; }
-.merge-group-row .el-radio { height: auto; }
+.merge-group-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; padding: 10px 12px; border: 1px solid #e6edf7; border-radius: 8px; margin-bottom: 8px; }
+.merge-group-row .el-radio { height: auto; flex: 1 1 auto; min-width: 0; white-space: normal; align-items: flex-start; }
+.merge-group-row :deep(.el-radio__label) { white-space: normal; line-height: 1.55; word-break: break-word; }
+.merge-group-row :deep(.el-radio__input) { margin-top: 3px; }
+.merge-group-row > .hint { min-width: 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+</style>
+
+<style>
+.clause-source-popper { max-width: calc(100vw - 16px); }
+.clause-source-body { max-height: var(--clause-pop-max-h, min(36vh, 420px)); overflow-y: auto; }
 </style>
