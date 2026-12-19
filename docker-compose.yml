@@ -104,6 +104,8 @@ services:
       - ./logs:/app/logs
       # 政策原文件与解析草稿：删容器不丢，原页预览仍可用
       - ./policy-files:/app/policy-files
+      # 单据审核附件：落宿主目录，容器重建不丢
+      - ./review-files:/app/review-files
       # 评测题库：执行器在容器内读 golden 算题数与 sha256，只读挂载
       - ./docs/eval:/app/docs/eval:ro
 
