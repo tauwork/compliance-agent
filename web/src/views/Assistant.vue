@@ -582,7 +582,7 @@ const extractResult = ref(null)
 const leaseFileInput = ref(null)
 const leaseAttachmentSlot = ref('contract')
 const leaseSlots = [
-  { key: 'contract', label: '本次续租合同/合同附件' },
+  { key: 'contract', label: '本次租赁合同/合同附件' },
   { key: 'prev_contract', label: '上一次租赁合同' },
   { key: 'appraisal', label: '评估报告/定价依据（选填）' },
   { key: 'minutes', label: '会议纪要' },

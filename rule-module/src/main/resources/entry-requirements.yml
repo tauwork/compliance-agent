@@ -3,7 +3,7 @@
 lease:
   slots:
     - key: contract
-      label: 本次续租合同/合同附件
+      label: 本次租赁合同/合同附件
     - key: prev_contract
       label: 上一次租赁合同
     - key: appraisal
