@@ -385,7 +385,12 @@ async function uploadSlot(slot, file) {
   if (slot) body.append('slot', slot)
   try {
     await uploadReviewFile(id, body)
-    if (slot === 'contract') {
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '上传失败，请重试')
+    return
+  }
+  if (slot === 'contract') {
+    try {
       extracting.value = true
       const extracted = await extractLeaseDocument(id)
       if (detail.value.id === id) {
@@ -399,17 +404,26 @@ async function uploadSlot(slot, file) {
         if (status.state === 'DONE') {
           ElMessage.success('已从合同附件回填表单并生成审核契约')
         } else {
-          ElMessage.error(status.message || '审核契约生成失败')
+          ElMessage.error('合同已上传，但' + (status.message || '审核契约生成失败'))
         }
       }
-    } else {
-      detail.value = await getReviewDocument(id)
+    } catch (e) {
+      ElMessage.error('合同已上传，但表单回填失败：' + (e.response?.data?.message || e.message || '请稍后重试'))
+    } finally {
+      extracting.value = false
     }
+  } else {
+    try {
+      detail.value = await getReviewDocument(id)
+      ElMessage.success('上传成功')
+    } catch (e) {
+      ElMessage.warning('文件已上传成功，但页面刷新失败，请重新打开查看')
+    }
+  }
+  try {
     await load()
   } catch (e) {
-    ElMessage.error(e.response?.data?.message || '上传失败')
-  } finally {
-    extracting.value = false
+    ElMessage.warning('文件已上传成功，列表刷新失败，稍后可重新进入页面查看')
   }
 }
 async function saveLease() {
