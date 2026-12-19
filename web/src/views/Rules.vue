@@ -2171,8 +2171,3 @@ onMounted(() => {
 .merge-group-row > .hint { min-width: 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 </style>
-
-<style>
-.clause-source-popper { max-width: calc(100vw - 16px); }
-.clause-source-body { max-height: var(--clause-pop-max-h, min(36vh, 420px)); overflow-y: auto; }
-</style>

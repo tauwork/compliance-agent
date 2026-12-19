@@ -24,14 +24,17 @@
         红灯 · 明确命中 · {{ redHits.length }} 条
       </div>
       <div v-for="r in redHits" :key="ruleKey(r)" class="dv-rule">
-        <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
-          <el-tag type="danger" size="small">红</el-tag>
-          <b>{{ r.code }}</b>
-          <span>{{ r.name }}</span>
-          <span v-if="r.policyId" class="hint">政策 #{{ r.policyId }}</span>
-          <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
-          <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
-        </div>
+        <el-popover :disabled="!sourcesFor(r).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+          <template #reference>
+            <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
+              <el-tag type="danger" size="small">红</el-tag>
+              <b>{{ r.code }}</b>
+              <span>{{ r.name }}</span>
+              <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
+            </div>
+          </template>
+          <div v-if="sourcesFor(r).length" class="clause-source-body"><RuleSourceList :sources="sourcesFor(r)" title="条款依据" /></div>
+        </el-popover>
         <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
         <div v-if="r.overlays?.length" class="dv-overlay-tags">
           <el-tag v-for="o in r.overlays" :key="ruleKey(o)" type="warning" size="small">
@@ -58,15 +61,18 @@
     <div v-if="yellowItems.length" class="dv-advisories">
       <div class="dv-adv-h">黄灯 · 待人工核查 · {{ yellowItems.length }} 条</div>
       <div v-for="a in yellowItems" :key="ruleKey(a) + '-' + (a.reason || '')" class="dv-adv-row">
-        <div class="dv-rule-h" :class="{ clickable: (a.evidence || []).length }" @click="toggleYellow(a)">
-          <el-tag type="warning" size="small">黄</el-tag>
-          <span class="dv-reason">{{ reasonLabel(a.reason) }}</span>
-          <b>{{ a.code }}</b>
-          <span>{{ a.name }}</span>
-          <span v-if="a.policyId" class="hint">政策 #{{ a.policyId }}</span>
-          <span v-if="a.clauseRef" class="hint">{{ a.clauseRef }}</span>
-          <span v-if="(a.evidence || []).length" class="dv-arrow yel">{{ yellowOpen === yellowKey(a) ? '▾' : '▸' }}</span>
-        </div>
+        <el-popover :disabled="!sourcesFor(a).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+          <template #reference>
+            <div class="dv-rule-h" :class="{ clickable: (a.evidence || []).length }" @click="toggleYellow(a)">
+              <el-tag type="warning" size="small">黄</el-tag>
+              <span class="dv-reason">{{ reasonLabel(a.reason) }}</span>
+              <b>{{ a.code }}</b>
+              <span>{{ a.name }}</span>
+              <span v-if="(a.evidence || []).length" class="dv-arrow yel">{{ yellowOpen === yellowKey(a) ? '▾' : '▸' }}</span>
+            </div>
+          </template>
+          <div v-if="sourcesFor(a).length" class="clause-source-body"><RuleSourceList :sources="sourcesFor(a)" title="条款依据" /></div>
+        </el-popover>
         <div v-if="showBaseline(a)" class="dv-baseline">{{ baselineText(a) }}</div>
         <div v-if="a.overlays?.length" class="dv-overlay-tags">
           <el-tag v-for="o in a.overlays" :key="ruleKey(o)" type="warning" size="small">
@@ -92,18 +98,22 @@
         <span>{{ unhitOpen ? '收起' : '展开' }}</span>
       </button>
       <div v-if="unhitOpen">
-        <div v-for="r in unhitRules" :key="ruleKey(r)" class="dv-unhit-row">
-          <el-tag type="success" size="small" effect="plain">绿</el-tag>
-          <b>{{ r.code }}</b>
-          <span>{{ r.name }}</span>
-          <span v-if="r.clauseRef" class="hint">{{ r.clauseRef }}</span>
-          <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
-          <div v-if="r.overlays?.length" class="dv-overlay-tags">
-            <el-tag v-for="o in r.overlays" :key="ruleKey(o)" type="warning" size="small">
-              {{ overlayText(o) }}
-            </el-tag>
-          </div>
-        </div>
+        <el-popover v-for="r in unhitRules" :key="ruleKey(r)" :disabled="!sourcesFor(r).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+          <template #reference>
+            <div class="dv-unhit-row">
+              <el-tag type="success" size="small" effect="plain">绿</el-tag>
+              <b>{{ r.code }}</b>
+              <span>{{ r.name }}</span>
+              <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
+              <div v-if="r.overlays?.length" class="dv-overlay-tags">
+                <el-tag v-for="o in r.overlays" :key="ruleKey(o)" type="warning" size="small">
+                  {{ overlayText(o) }}
+                </el-tag>
+              </div>
+            </div>
+          </template>
+          <div v-if="sourcesFor(r).length" class="clause-source-body"><RuleSourceList :sources="sourcesFor(r)" title="条款依据" /></div>
+        </el-popover>
       </div>
     </div>
   </div>
@@ -113,6 +123,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { getRules } from '../api'
 import { FIELD_LABEL } from '../ruleDsl'
+import RuleSourceList from './RuleSourceList.vue'
 
 const props = defineProps({ view: { type: Object, default: null } })
 const hitOpen = ref(null)
@@ -127,6 +138,40 @@ onMounted(async () => {
     allRules.value = []
   }
 })
+
+const ruleByCode = computed(() => {
+  const map = new Map()
+  for (const rule of allRules.value) {
+    if (!rule?.code) continue
+    const prev = map.get(rule.code)
+    if (!prev || (prev.status !== 'published' && rule.status === 'published')) map.set(rule.code, rule)
+  }
+  return map
+})
+
+function sourcesFor(rule) {
+  const found = ruleByCode.value.get(rule?.code)
+  return Array.isArray(found?.sources) ? found.sources : []
+}
+
+const clausePopperOptions = {
+  modifiers: [
+    { name: 'flip', options: { fallbackStrategy: 'bestFit', padding: 8 } },
+    { name: 'preventOverflow', options: { padding: 8, altAxis: true } },
+    {
+      name: 'clauseSourceMaxHeight',
+      phase: 'beforeWrite',
+      fn({ state, instance }) {
+        const side = String(state.placement || '').split('-')[0]
+        const ref = state.rects.reference
+        const vh = window.innerHeight
+        const space = side === 'top' ? ref.top - 20 : vh - ref.bottom - 20
+        const maxBody = Math.max(120, space - 28)
+        instance.elements.popper?.style.setProperty('--clause-pop-max-h', `${maxBody}px`)
+      }
+    }
+  ]
+}
 
 const includedByCode = computed(() => {
   const byId = new Map(allRules.value.filter(r => r.id != null).map(r => [r.id, r]))

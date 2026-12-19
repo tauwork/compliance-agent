@@ -94,3 +94,5 @@ html, body, #app { margin: 0; height: 100%; font-family: var(--el-font-family); 
 .el-dialog__footer { padding: 10px 16px 12px; border-top: 1px solid var(--line); }
 .el-button + .el-button { margin-left: 8px; }
 .el-pagination { margin-top: 12px; justify-content: flex-end; }
+.clause-source-popper { max-width: calc(100vw - 16px); }
+.clause-source-body { max-height: var(--clause-pop-max-h, min(36vh, 420px)); overflow-y: auto; }
