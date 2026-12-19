@@ -57,6 +57,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -81,7 +82,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v15";
+    private static final String RULE_PROMPT_VERSION = "rule-v16";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
@@ -907,7 +908,7 @@ public class DecomposeService {
         sb.append("\"dsl\":[{\"field\":\"字段名\",\"op\":\"eq|neq|gt|gte|lt|lte|in|lt_field\",\"value\":值}]}\n");
         sb.append("reviewRequired 口径：false=条件成立即确定违规，不得填写 checkHint；true=条件成立表示存在违规嫌疑或例外/无法核验/关键事实缺失、需要审核员人工复核（如材料/报告已提供但无法判断是否合格、存在未核实例外、UNVERIFIABLE 取值），必须填写 checkHint 说明人工核查什么。\n");
         sb.append("同一项若包含用「且」连接的多个独立禁止/条件要求（如免租期与期限是两个条件），必须分别生成规则并共用同一 itemRef，不得合并或丢弃。\n");
-        sb.append("条款原文明确只适用于某种业务情形/阶段/主体，字段指南有对应适用范围字段时，规则 DSL 前部必须把该条件作为前置（例如字段指南中的生命周期/签约类型字段）；具体用哪个字段以字段指南说明为准。\n");
+        sb.append("条款原文明确只适用于某种业务情形/阶段/主体时（包括该项的上级条款项/父级引导句限定的适用范围，上级限定的范围同样约束其下所有子项），字段指南有对应适用范围字段时，规则 DSL 前部必须把该条件作为前置条件（例如字段指南中的生命周期/签约类型字段）；具体用哪个字段以字段指南说明为准。\n");
         sb.append("字段间比较方向：lt_field 表示「字段值 < value 指向的字段值」，方向必须对应违规命中条件；要求「本次不得超过原值」时写成「原值字段 lt_field 本次字段」。\n");
         sb.append("字段与取值域（value 必须严格取下列枚举值，禁止自造取值）：\n");
         appendFieldGuide(sb, domain);
@@ -974,16 +975,9 @@ public class DecomposeService {
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n");
         appendClauseIntros(sb, clause, batch, allItems);
         sb.append("条款项：\n");
+        Map<Long, ClauseItem> itemById = itemsById(allItems);
         for (ClauseItem item : batch) {
-            sb.append('[').append(item.getItemKey()).append("] ")
-                    .append(clause.getClauseNo());
-            if (item.getItemNo() != null && !"0".equals(item.getItemNo()) && !"全文".equals(item.getItemNo())) {
-                sb.append(" ").append(item.getItemNo());
-            }
-            if (item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
-                sb.append(" predicate=").append(item.getPredicateCode());
-            }
-            sb.append("\n").append(item.getItemText()).append("\n");
+            sb.append(itemPromptBlock(item, clause, itemById));
         }
         if (!injectedRefs.isEmpty()) {
             sb.append("被引条款原文（引用型条款项判定时必须把被引条款的条件并入该项的判定；")
@@ -2463,7 +2457,7 @@ public class DecomposeService {
     }
 
     /**
-     * 项级接地文本：该项原文，加上同一条款里它前面最近的列举引导句。
+     * 项级接地文本：上级条款项原文 + 同一条款里它前面最近的列举引导句 + 该项原文。
      * 更早的事项即使含接地词也不算进这一项。
      */
     String companionItemGround(ClauseItem item, List<ClauseItem> allItems) {
@@ -2471,11 +2465,69 @@ public class DecomposeService {
             return "";
         }
         StringBuilder sb = new StringBuilder();
+        List<String> ancestors = ancestorItemTexts(item, itemsById(allItems));
+        for (String ancestor : ancestors) {
+            sb.append(ancestor).append('\n');
+        }
         String intro = governingIntroText(item, allItems);
-        if (!intro.isBlank()) {
+        if (!intro.isBlank() && !ancestors.contains(intro.trim())) {
             sb.append(intro.trim()).append('\n');
         }
         sb.append(item.getItemText().trim());
+        return sb.toString();
+    }
+
+    /** 条款项 id → 条款项索引，用于按 parentId 查找父级上下文。 */
+    static Map<Long, ClauseItem> itemsById(List<ClauseItem> allItems) {
+        Map<Long, ClauseItem> byId = new LinkedHashMap<>();
+        if (allItems != null) {
+            for (ClauseItem item : allItems) {
+                if (item != null && item.getId() != null) {
+                    byId.putIfAbsent(item.getId(), item);
+                }
+            }
+        }
+        return byId;
+    }
+
+    /** 祖先条款项原文（由最外层到最近父项）；父级限定的业务情形/阶段/主体约束其下所有子项。 */
+    static List<String> ancestorItemTexts(ClauseItem item, Map<Long, ClauseItem> byId) {
+        if (item == null || item.getParentId() == null || byId == null || byId.isEmpty()) {
+            return List.of();
+        }
+        LinkedList<String> texts = new LinkedList<>();
+        Set<Long> visited = new HashSet<>();
+        Long parentId = item.getParentId();
+        while (parentId != null && visited.add(parentId) && visited.size() <= 8) {
+            ClauseItem parent = byId.get(parentId);
+            if (parent == null) {
+                break;
+            }
+            if (parent.getItemText() != null && !parent.getItemText().isBlank()) {
+                texts.addFirst(parent.getItemText().trim());
+            }
+            parentId = parent.getParentId();
+        }
+        return List.copyOf(texts);
+    }
+
+    /** 单个条款项的 prompt 片段：项头 + 上级项上下文（如有）+ 项原文。 */
+    String itemPromptBlock(ClauseItem item, Clause clause, Map<Long, ClauseItem> byId) {
+        StringBuilder sb = new StringBuilder();
+        sb.append('[').append(item.getItemKey()).append("] ")
+                .append(clause.getClauseNo());
+        if (item.getItemNo() != null && !"0".equals(item.getItemNo()) && !"全文".equals(item.getItemNo())) {
+            sb.append(" ").append(item.getItemNo());
+        }
+        if (item.getPredicateCode() != null && !item.getPredicateCode().isBlank()) {
+            sb.append(" predicate=").append(item.getPredicateCode());
+        }
+        sb.append("\n");
+        List<String> ancestors = ancestorItemTexts(item, byId);
+        if (!ancestors.isEmpty()) {
+            sb.append("上级项上下文：").append(String.join(" / ", ancestors)).append("\n");
+        }
+        sb.append(item.getItemText()).append("\n");
         return sb.toString();
     }
 

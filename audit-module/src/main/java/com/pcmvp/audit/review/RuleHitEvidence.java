@@ -67,6 +67,81 @@ public class RuleHitEvidence {
         return out;
     }
 
+    /**
+     * 命中规则的违规内容：把命中条件还原成表单取值/业务语言原因，并收集合同原文摘录。
+     * contractEvidence 为附件抽取返回的字段名/材料内容 → 合同原文依据；没有原文摘录时仅保留业务原因。
+     */
+    public Map<String, Object> violationFor(Rule rule, Map<String, Object> fact,
+                                            Map<String, String> contractEvidence) {
+        if (rule == null) return null;
+        List<Map<String, Object>> raw = eval.explain(rule, fact);
+        if (raw.isEmpty()) return null;
+        List<String> parts = new ArrayList<>();
+        List<String> quotes = new ArrayList<>();
+        for (Map<String, Object> row : raw) {
+            String field = String.valueOf(row.get("field"));
+            String op = String.valueOf(row.get("op"));
+            if ("declaration_material".equals(field)) {
+                String material = row.get("value") == null ? "" : String.valueOf(row.get("value")).trim();
+                if ("submitted".equals(op)) {
+                    parts.add("材料「" + material + "」未提交");
+                } else if ("stated".equals(op)) {
+                    String content = row.get("content") == null ? "" : String.valueOf(row.get("content")).trim();
+                    parts.add("材料「" + material + "」未写明「" + content + "」");
+                    addQuote(quotes, contractEvidence, material + "｜" + content);
+                }
+                continue;
+            }
+            parts.add(fieldClause(field, op, row));
+            addQuote(quotes, contractEvidence, field);
+            if ("lt_field".equals(op)) {
+                addQuote(quotes, contractEvidence, String.valueOf(row.get("value")));
+            }
+        }
+        if (parts.isEmpty()) return null;
+        String name = nonBlank(rule.getName()) ? rule.getName().trim() : rule.getCode();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("contractQuotes", quotes);
+        out.put("reason", "命中规则「" + (name == null ? "" : name) + "」：表单中" + String.join("、", parts) + "。");
+        return out;
+    }
+
+    private static String fieldClause(String field, String op, Map<String, Object> row) {
+        String label = OpinionComposer.label(field);
+        Object actual = row.get("actual");
+        if ("lt_field".equals(op)) {
+            String other = String.valueOf(row.get("value"));
+            return label + "为「" + businessValue(field, actual) + "」（" + OpinionComposer.label(other)
+                    + "为「" + businessValue(other, row.get("actualOther")) + "」）";
+        }
+        return label + "为「" + businessValue(field, actual) + "」";
+    }
+
+    /** 业务语言取值：枚举去编码只留中文语义，布尔是/否，数值去掉无意义小数位。 */
+    private static String businessValue(String field, Object value) {
+        if (value == null || "".equals(value)) return "未填";
+        if (value instanceof Boolean b) return b ? "是" : "否";
+        String raw = String.valueOf(value);
+        String label = VALUE_LABEL.get(raw);
+        if (label != null) return label;
+        String shown = OpinionComposer.show(field, value);
+        if (shown != null && !shown.equals(raw)) return shown;
+        if (raw.endsWith(".0")) return raw.substring(0, raw.length() - 2);
+        return raw;
+    }
+
+    private static void addQuote(List<String> quotes, Map<String, String> contractEvidence, String key) {
+        if (contractEvidence == null || key == null || key.isBlank()) return;
+        String quote = contractEvidence.get(key);
+        if (quote == null || quote.isBlank()) return;
+        String trimmed = quote.trim();
+        if (!trimmed.isEmpty() && !quotes.contains(trimmed)) quotes.add(trimmed);
+    }
+
+    private static boolean nonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
     private Map<String, Object> render(Map<String, Object> raw) {
         String op = String.valueOf(raw.get("op"));
         Object value = raw.get("value");

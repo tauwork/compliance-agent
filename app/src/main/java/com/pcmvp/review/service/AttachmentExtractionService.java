@@ -271,7 +271,7 @@ public class AttachmentExtractionService {
         sb.append("\nfields：字段指南中声明了「无法判断」取值（unknownValue）或说明为核验状态必须四态选一的字段必须给出一个取值，");
         sb.append("无法判断时填该字段说明里的「无法判断」取值，不得省略；其余字段没有把握就省略，不要编造：\n");
         fieldGuide.renderFieldLines(sb, "lease");
-        sb.append("\nevidence：每个 FOUND/MISSING 的 key 对应一句原文依据（不超过 60 字）。\n");
+        sb.append("\nevidence：每个 FOUND/MISSING 的 key，以及 fields 中每个已填字段的字段名，各对应一句原文依据（不超过 60 字；fields 无原文依据的字段可省略）。\n");
         sb.append("\n附件文本：\n").append(text);
         return sb.toString();
     }

@@ -57,9 +57,18 @@ public class DecisionViewAssembler {
      */
     public Map<String, Object> assemble(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
                                         String leaseSegment) {
+        return assemble(fact, v, hits, leaseSegment, Map.of());
+    }
+
+    /**
+     * @param contractEvidence 附件抽取返回的字段名/材料内容 → 合同原文依据，用于命中规则悬浮展示违规内容
+     */
+    public Map<String, Object> assemble(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
+                                        String leaseSegment, Map<String, String> contractEvidence) {
         List<Long> policyIds = v == null || v.policyIds() == null ? List.of() : v.policyIds();
         var scoped = inScopeRules(policyIds, leaseSegment);
-        Map<String, Object> out = build(fact, v, hits, scoped.rules(), scoped.policyOf(), scoped.hintOf());
+        Map<String, Object> out = build(fact, v, hits, scoped.rules(), scoped.policyOf(), scoped.hintOf(),
+                contractEvidence == null ? Map.of() : contractEvidence);
         out.put("leaseSegment", leaseSegment);
         return out;
     }
@@ -95,9 +104,15 @@ public class DecisionViewAssembler {
 
     Map<String, Object> build(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
                               List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf) {
+        return build(fact, v, hits, rules, policyOf, hintOf, Map.of());
+    }
+
+    Map<String, Object> build(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
+                              List<Rule> rules, Map<Long, Long> policyOf, Map<Long, String> hintOf,
+                              Map<String, String> contractEvidence) {
         OverlayResult overlay = v == null ? null : v.overlay();
         if (overlay != null && overlay.units() != null && !overlay.units().isEmpty()) {
-            return buildOverlay(fact, v, hits, rules, policyOf, hintOf, overlay);
+            return buildOverlay(fact, v, hits, rules, policyOf, hintOf, overlay, contractEvidence);
         }
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
@@ -123,6 +138,10 @@ public class DecisionViewAssembler {
                 if (!ev.isEmpty()) {
                     item.put("evidence", ev);
                 }
+                Map<String, Object> violation = evidence.violationFor(r, fact, contractEvidence);
+                if (violation != null) {
+                    item.put("violation", violation);
+                }
                 if (HitSeverity.isYellow(severity)) {
                     String reason = yellowHitReason(r, ownHint);
                     String hint = nonBlank(ownHint) ? ownHint.trim() : defaultYellowHitHint(r, reason);
@@ -135,6 +154,9 @@ public class DecisionViewAssembler {
                     adv.put("checkHint", hint);
                     if (!ev.isEmpty()) {
                         adv.put("evidence", ev);
+                    }
+                    if (violation != null) {
+                        adv.put("violation", violation);
                     }
                     hitAdvisories.add(adv);
                 }
@@ -183,7 +205,8 @@ public class DecisionViewAssembler {
     /** 租赁分层叠加：按执行单元装配，被压制的公司规则不单独亮灯，只进 overlays / overlayAnomalies。 */
     private Map<String, Object> buildOverlay(Map<String, Object> fact, AuditVerdict v, List<RuleHit> hits,
                                              List<Rule> rules, Map<Long, Long> policyOf,
-                                             Map<Long, String> hintOf, OverlayResult overlay) {
+                                             Map<Long, String> hintOf, OverlayResult overlay,
+                                             Map<String, String> contractEvidence) {
         List<Map<String, Object>> hitRules = new ArrayList<>();
         List<Map<String, Object>> missingAdvisories = new ArrayList<>();
         List<Map<String, Object>> hitAdvisories = new ArrayList<>();
@@ -223,6 +246,8 @@ public class DecisionViewAssembler {
                 item.put("missing", List.of());
                 List<Map<String, Object>> ev = evidence.rowsFor(exec, fact);
                 if (!ev.isEmpty()) item.put("evidence", ev);
+                Map<String, Object> violation = evidence.violationFor(exec, fact, contractEvidence);
+                if (violation != null) item.put("violation", violation);
                 putOverlayFields(item, unit, policyOf, overlay);
                 if (HitSeverity.isYellow(severity)) {
                     String reason = yellowHitReason(exec, ownHint);
@@ -236,6 +261,7 @@ public class DecisionViewAssembler {
                     adv.put("missing", List.of());
                     adv.put("checkHint", hint);
                     if (!ev.isEmpty()) adv.put("evidence", ev);
+                    if (violation != null) adv.put("violation", violation);
                     putOverlayFields(adv, unit, policyOf, overlay);
                     hitAdvisories.add(adv);
                 }

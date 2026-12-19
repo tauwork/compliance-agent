@@ -263,6 +263,62 @@ class DecisionViewAssemblerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void hitViolationCarriesContractQuoteAndBusinessReason() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("lease_term_months", 252);
+        Rule r = rule(1, "D-5-7", "租赁期限不得超过10年", false, "第九条",
+                "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-5-7", r.getName(), "红", 0));
+        AuditVerdict v = new AuditVerdict("RED", "[]", hits, "{}", List.of(), List.of(),
+                List.of(3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(r), Map.of(1L, 3L), Map.of(),
+                Map.of("lease_term_months", "该房屋租赁期自2026年11月16日至2047年11月17日"));
+        Map<String, Object> violation = (Map<String, Object>) hitRules(view).get(0).get("violation");
+        assertEquals(List.of("该房屋租赁期自2026年11月16日至2047年11月17日"), violation.get("contractQuotes"));
+        String reason = String.valueOf(violation.get("reason"));
+        assertTrue(reason.contains("租赁期限不得超过10年"));
+        assertTrue(reason.contains("租期（月）为「252」"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void hitViolationWithoutContractQuoteFallsBackToBusinessReason() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("third_party_assessment_status", "NOT_PROVIDED");
+        Rule r = rule(1, "D-1-12", "集体企业招租底价未经具备资质的第三方机构评估确定", true, "第八条",
+                "[{\"field\":\"third_party_assessment_status\",\"op\":\"eq\",\"value\":\"NOT_PROVIDED\"}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-1-12", r.getName(), "黄", 0));
+        AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
+                List.of(3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(r), Map.of(1L, 3L), Map.of());
+        Map<String, Object> hitViolation = (Map<String, Object>) hitRules(view).get(0).get("violation");
+        assertTrue(((List<?>) hitViolation.get("contractQuotes")).isEmpty());
+        String reason = String.valueOf(hitViolation.get("reason"));
+        assertTrue(reason.contains("第三方评估报告状态为「未提供」"));
+        Map<String, Object> advViolation = (Map<String, Object>) advisories(view).get(0).get("violation");
+        assertEquals(reason, advViolation.get("reason"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void materialStatedViolationUsesContractContentQuote() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("material_content:租赁合同:承租人不得实施虚增面积", false);
+        Rule r = rule(1, "D-1-36", "租赁合同未明确禁止虚增面积", true, "第八条",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"租赁合同\","
+                        + "\"content\":\"承租人不得实施虚增面积\"}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-1-36", r.getName(), "黄", 0));
+        AuditVerdict v = new AuditVerdict("YELLOW", "[]", hits, "{}", List.of(), List.of(),
+                List.of(3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(r), Map.of(1L, 3L), Map.of(),
+                Map.of("租赁合同｜承租人不得实施虚增面积", "已读到合同全文，未见该禁止性条款"));
+        Map<String, Object> violation = (Map<String, Object>) hitRules(view).get(0).get("violation");
+        assertEquals(List.of("已读到合同全文，未见该禁止性条款"), violation.get("contractQuotes"));
+        assertTrue(String.valueOf(violation.get("reason")).contains("材料「租赁合同」未写明「承租人不得实施虚增面积」"));
+    }
+
+    @Test
     void redHitHasNoHintAndYellowHitKeepsHint() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_term_months", 300);

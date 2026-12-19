@@ -24,7 +24,7 @@
         红灯 · 明确命中 · {{ redHits.length }} 条
       </div>
       <div v-for="r in redHits" :key="ruleKey(r)" class="dv-rule">
-        <el-popover :disabled="!sourcesFor(r).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+        <el-popover :disabled="!hasDetail(r)" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
           <template #reference>
             <div class="dv-rule-h" :class="{ clickable: (r.evidence || []).length }" @click="toggleHit(r.code)">
               <el-tag type="danger" size="small">红</el-tag>
@@ -33,7 +33,16 @@
               <span v-if="(r.evidence || []).length" class="dv-arrow">{{ hitOpen === r.code ? '▾' : '▸' }}</span>
             </div>
           </template>
-          <div v-if="sourcesFor(r).length" class="clause-source-body"><RuleSourceList :sources="sourcesFor(r)" title="条款依据" /></div>
+          <div v-if="hasDetail(r)" class="clause-source-body">
+            <div v-if="violationOf(r)" class="dv-violation">
+              <div class="dv-violation-title">违规内容</div>
+              <blockquote v-for="(q, qi) in violationOf(r).quotes" :key="qi" class="dv-violation-quote">
+                <span class="dv-violation-label">合同原文</span>{{ q }}
+              </blockquote>
+              <div v-if="violationOf(r).reason" class="dv-violation-reason">{{ violationOf(r).reason }}</div>
+            </div>
+            <RuleSourceList v-if="sourcesFor(r).length" :sources="sourcesFor(r)" title="条款依据" />
+          </div>
         </el-popover>
         <div v-if="showBaseline(r)" class="dv-baseline">{{ baselineText(r) }}</div>
         <div v-if="r.overlays?.length" class="dv-overlay-tags">
@@ -61,7 +70,7 @@
     <div v-if="yellowItems.length" class="dv-advisories">
       <div class="dv-adv-h">黄灯 · 待人工核查 · {{ yellowItems.length }} 条</div>
       <div v-for="a in yellowItems" :key="ruleKey(a) + '-' + (a.reason || '')" class="dv-adv-row">
-        <el-popover :disabled="!sourcesFor(a).length" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
+        <el-popover :disabled="!hasDetail(a)" trigger="hover" placement="top-start" :fallback-placements="['bottom-start', 'top-start', 'bottom', 'top']" :width="680" :popper-options="clausePopperOptions" :show-after="150" popper-class="clause-source-popper">
           <template #reference>
             <div class="dv-rule-h" :class="{ clickable: (a.evidence || []).length }" @click="toggleYellow(a)">
               <el-tag type="warning" size="small">黄</el-tag>
@@ -71,7 +80,16 @@
               <span v-if="(a.evidence || []).length" class="dv-arrow yel">{{ yellowOpen === yellowKey(a) ? '▾' : '▸' }}</span>
             </div>
           </template>
-          <div v-if="sourcesFor(a).length" class="clause-source-body"><RuleSourceList :sources="sourcesFor(a)" title="条款依据" /></div>
+          <div v-if="hasDetail(a)" class="clause-source-body">
+            <div v-if="violationOf(a)" class="dv-violation">
+              <div class="dv-violation-title">违规内容</div>
+              <blockquote v-for="(q, qi) in violationOf(a).quotes" :key="qi" class="dv-violation-quote">
+                <span class="dv-violation-label">合同原文</span>{{ q }}
+              </blockquote>
+              <div v-if="violationOf(a).reason" class="dv-violation-reason">{{ violationOf(a).reason }}</div>
+            </div>
+            <RuleSourceList v-if="sourcesFor(a).length" :sources="sourcesFor(a)" title="条款依据" />
+          </div>
         </el-popover>
         <div v-if="showBaseline(a)" class="dv-baseline">{{ baselineText(a) }}</div>
         <div v-if="a.overlays?.length" class="dv-overlay-tags">
@@ -152,6 +170,19 @@ const ruleByCode = computed(() => {
 function sourcesFor(rule) {
   const found = ruleByCode.value.get(rule?.code)
   return Array.isArray(found?.sources) ? found.sources : []
+}
+
+function violationOf(rule) {
+  const v = rule?.violation
+  if (!v) return null
+  const quotes = Array.isArray(v.contractQuotes) ? v.contractQuotes.filter(q => q && String(q).trim()) : []
+  const reason = v.reason ? String(v.reason) : ''
+  if (!quotes.length && !reason) return null
+  return { quotes, reason }
+}
+
+function hasDetail(rule) {
+  return sourcesFor(rule).length > 0 || !!violationOf(rule)
 }
 
 const clausePopperOptions = {
@@ -331,5 +362,10 @@ function roleLabel(role) {
 .dv-baseline { width: 100%; margin-top: 2px; font-size: 12px; color: #8a6d3b; line-height: 1.5; }
 .dv-overlay-tags { width: 100%; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .dv-overlay-anomalies { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.dv-violation { border: 1px solid #f0d9d5; background: #fff8f7; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.dv-violation-title { font-weight: 700; font-size: 13px; color: #b4321f; margin-bottom: 4px; }
+.dv-violation-quote { margin: 4px 0; padding: 6px 10px; background: #fff; border-left: 3px solid #e6a23c; color: #46566d; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.dv-violation-label { display: inline-block; font-size: 12px; color: #8a6d3b; margin-right: 6px; }
+.dv-violation-reason { font-size: 12.5px; color: #5d6f88; line-height: 1.6; margin-top: 4px; }
 .hint { font-size: 12px; color: #8b97a8; }
 </style>

@@ -7,6 +7,7 @@ import com.pcmvp.policy.structure.semantic.SemanticLexiconRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,6 +120,33 @@ class DslCompanionGuardrailTest {
         String dsl = "[{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]";
         assertEquals("按用途类别分档的面积规则需要 property_use 条件，不同用途类别的财产会互相误报",
                 reject(intro.getItemText() + area.getItemText(), "大面积财产未公开招租", dsl, ground));
+    }
+
+    @Test
+    void childItemPromptCarriesParentContext() {
+        ClauseItem parent = clauseItem(10L, 1, "清单内容包括但不限于：");
+        parent.setItemKey("k-parent");
+        ClauseItem child = clauseItem(11L, 2, "具体事项一；");
+        child.setItemKey("k-child");
+        child.setParentId(10L);
+        Clause clause = new Clause();
+        clause.setClauseNo("三、");
+        Map<Long, ClauseItem> byId = DecomposeService.itemsById(List.of(parent, child));
+        String prompt = service.itemPromptBlock(child, clause, byId);
+        assertTrue(prompt.contains("上级项上下文：清单内容包括但不限于："), prompt);
+        assertTrue(prompt.contains("具体事项一；"), prompt);
+        String parentPrompt = service.itemPromptBlock(parent, clause, byId);
+        assertFalse(parentPrompt.contains("上级项上下文"), "无父项时不输出上级项上下文");
+    }
+
+    @Test
+    void companionGroundContainsAncestorText() {
+        ClauseItem parent = clauseItem(20L, 1, "清单内容包括但不限于：");
+        ClauseItem child = clauseItem(21L, 2, "具体事项一；");
+        child.setParentId(20L);
+        String ground = service.companionItemGround(child, List.of(parent, child));
+        assertTrue(ground.contains("清单内容包括但不限于："), ground);
+        assertTrue(ground.contains("具体事项一；"), ground);
     }
 
     private static ClauseItem clauseItem(long id, int seq, String text) {
