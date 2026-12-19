@@ -82,7 +82,7 @@ public class DecomposeService {
 
     private static final Logger log = LoggerFactory.getLogger(DecomposeService.class);
     private static final String PROMPT_VERSION = "decompose-v2";
-    private static final String RULE_PROMPT_VERSION = "rule-v16";
+    private static final String RULE_PROMPT_VERSION = "rule-v17";
     /** 受限低阶交易方式 → 对应合法性派生字段（用于捆绑方式拆条与规则名补全）。 */
     private static final Map<String, String> LOW_TRADE_LAWFULNESS = Map.of(
             "SINGLE_SOURCE_NEGOTIATION", "single_source_lawfulness",
@@ -870,36 +870,11 @@ public class DecomposeService {
     /** 「缺事实」说明的最大长度，超过的视为模型跑题，丢弃。 */
     private static final int MAX_FACT_CHARS = 100;
 
-    private BatchResult ruleDraftsForItems(Policy p, String domain, Clause clause, List<ClauseItem> batch,
-                                           List<Clause> allClauses, List<ClauseItem> allItems) {
-        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
-        List<Rule> out = new ArrayList<>();
-        Set<Rule> tieredRules = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<OtherBucketDraft> otherBuckets = new ArrayList<>();
-        // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
-        // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
-        Map<Long, List<Clause>> refClausesByItem = new LinkedHashMap<>();
-        Set<Long> injectedRefIds = new LinkedHashSet<>();
-        List<Clause> injectedRefs = new ArrayList<>();
-        for (ClauseItem item : batch) {
-            List<Clause> targets = new ArrayList<>();
-            for (ClauseReferenceResolver.ClauseRefResolution res : referenceResolver.resolve(item.getItemText(), allClauses)) {
-                Clause target = res.target();
-                if (target == null || target.getId() == null || target.getId().equals(clause.getId())) {
-                    continue;
-                }
-                targets.add(target);
-                if (injectedRefIds.add(target.getId())) {
-                    injectedRefs.add(target);
-                }
-            }
-            if (!targets.isEmpty()) {
-                refClausesByItem.put(item.getId(), targets);
-            }
-        }
+    /** 规则拆解 prompt 的固定指令段（含场景字段指南）；条款项清单与引用条款由调用方追加。 */
+    String ruleDraftInstructions(Clause clause, String domain, int batchSize) {
         StringBuilder sb = new StringBuilder();
         sb.append("以下是").append(clause.getClauseNo()).append("的条款项，业务域 ").append(domain)
-                .append("，本批共 ").append(batch.size()).append(" 项。\n");
+                .append("，本批共 ").append(batchSize).append(" 项。\n");
         sb.append("请仅对可量化判定的项生成规则 DSL 草稿，输出一个 JSON 对象：{\"rules\":[规则],\"needs\":[缺事实说明]}，没有内容时给空数组。\n");
         sb.append("rules 的每项：\n");
         sb.append("{\"itemRef\":\"<itemKey>\",\"name\":\"规则名\",\"reviewRequired\":true|false,");
@@ -927,7 +902,9 @@ public class DecomposeService {
         sb.append("规则同上：去掉非必要修饰词、保持原文连续子串、同一份文件在各规则中名称一致；");
         sb.append("content 逐字取自该项原文；同一材料的各项内容拆成多条规则，一条 content 一条。\n");
         sb.append("3. 提交带有条件时（如「公开招租的，提供底价依据」「属事业单位办公用房的，应附…意见」），");
-        sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身。\n");
+        sb.append("把条件用既有字段写在 dsl 前部，value 仍只填材料本身；");
+        sb.append("若该条件前提在字段指南中没有能表达的既有字段，不得省略条件只生成 declaration_material 规则，");
+        sb.append("应把缺少的前提事实写进 needs（该项不生成规则）。\n");
         sb.append("4. value（含去修饰后的规范名称）和 content 都必须能在条款原文中逐字找到，找不到的写法会被校验拦截。\n");
         sb.append("5. 材料类规则禁止使用 must_state；材料名永远写进 value，禁止自造「XX材料是否提交」之类的新字段。\n");
         sb.append("6. submitted/stated 只用于「要求提交某材料」和「要求合同/文件里写出某内容」两类要求。");
@@ -973,6 +950,37 @@ public class DecomposeService {
         sb.append("阈值不能写 0（例如 monthly_rent>0 会命中所有单据）；字段间比较必须用 lt_field。\n");
         sb.append("itemRef 必须原样返回输入中的值；evidenceQuote 必须逐字摘自该项，不得跨项拼接；");
         sb.append("阈值必须能在该项原文中找到（例如 120 个月需要原文出现 10 年）。只输出 JSON，不要其他文字。\n");
+        return sb.toString();
+    }
+
+    private BatchResult ruleDraftsForItems(Policy p, String domain, Clause clause, List<ClauseItem> batch,
+                                           List<Clause> allClauses, List<ClauseItem> allItems) {
+        Map<Long, RuleCoverageService.GapInfo> gaps = new LinkedHashMap<>();
+        List<Rule> out = new ArrayList<>();
+        Set<Rule> tieredRules = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<OtherBucketDraft> otherBuckets = new ArrayList<>();
+        // 跨条款引用解析：引用型条款项把被引条款原文注入 prompt，判定时并入被引条件。
+        // 悬空引用不注入，归因仍走 missing_reference；机制通用，不按政策或条号写死。
+        Map<Long, List<Clause>> refClausesByItem = new LinkedHashMap<>();
+        Set<Long> injectedRefIds = new LinkedHashSet<>();
+        List<Clause> injectedRefs = new ArrayList<>();
+        for (ClauseItem item : batch) {
+            List<Clause> targets = new ArrayList<>();
+            for (ClauseReferenceResolver.ClauseRefResolution res : referenceResolver.resolve(item.getItemText(), allClauses)) {
+                Clause target = res.target();
+                if (target == null || target.getId() == null || target.getId().equals(clause.getId())) {
+                    continue;
+                }
+                targets.add(target);
+                if (injectedRefIds.add(target.getId())) {
+                    injectedRefs.add(target);
+                }
+            }
+            if (!targets.isEmpty()) {
+                refClausesByItem.put(item.getId(), targets);
+            }
+        }
+        StringBuilder sb = new StringBuilder(ruleDraftInstructions(clause, domain, batch.size()));
         appendClauseIntros(sb, clause, batch, allItems);
         sb.append("条款项：\n");
         Map<Long, ClauseItem> itemById = itemsById(allItems);
