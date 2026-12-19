@@ -12,6 +12,7 @@ import com.pcmvp.rule.domain.RuleSource;
 import com.pcmvp.rule.mapper.RuleSourceMapper;
 import com.pcmvp.rule.model.RuleHit;
 import com.pcmvp.rule.service.DroolsEvalService;
+import com.pcmvp.rule.service.DroolsEvalService.MaterialGate;
 import com.pcmvp.rule.service.HitSeverity;
 import com.pcmvp.rule.service.RuleMergeKey;
 import com.pcmvp.rule.service.RuleReviewPolicy;
@@ -100,7 +101,7 @@ public class DecisionViewAssembler {
         }
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
-        Set<String> guardedMaterials = eval.submittedMaterials(rules);
+        MaterialGate gate = eval.materialGate(rules, fact);
         List<Map<String, Object>> hitRules = new ArrayList<>();
         List<Map<String, Object>> missingAdvisories = new ArrayList<>();
         List<Map<String, Object>> hitAdvisories = new ArrayList<>();
@@ -142,7 +143,7 @@ public class DecisionViewAssembler {
                 continue;
             }
             // 表单路径引擎没算缺字段，装配器补算；已执行未命中 missing 为空
-            DroolsEvalService.Outcome outcome = eval.outcome(r, fact, guardedMaterials);
+            DroolsEvalService.Outcome outcome = eval.outcome(r, fact, gate);
             if (outcome == DroolsEvalService.Outcome.UNDETERMINED) {
                 List<String> missing = eval.missingFields(r, fact);
                 List<String> missingLabels = missing.stream().map(this::missingLabel).toList();
@@ -189,7 +190,12 @@ public class DecisionViewAssembler {
         List<Map<String, Object>> unhitRules = new ArrayList<>();
         Set<String> hitCodes = hits == null ? Set.of()
                 : hits.stream().map(RuleHit::getCode).collect(Collectors.toSet());
-        Set<String> guardedMaterials = eval.submittedMaterials(rules);
+        List<Rule> gateRules = new ArrayList<>();
+        for (OverlayUnit unit : overlay.units()) {
+            if (unit.executionRule() != null) gateRules.add(unit.executionRule());
+            if (unit.baselineRule() != null) gateRules.add(unit.baselineRule());
+        }
+        MaterialGate gate = eval.materialGate(gateRules, fact);
         for (OverlayUnit unit : overlay.units()) {
             Rule exec = unit.executionRule();
             if (exec == null) continue;
@@ -204,7 +210,7 @@ public class DecisionViewAssembler {
             DroolsEvalService.Outcome outcome = overlay.outcomeByExecCode().get(code);
             if (outcome == null) {
                 outcome = hitCodes.contains(code) ? DroolsEvalService.Outcome.MATCH
-                        : eval.outcome(exec, fact, guardedMaterials);
+                        : eval.outcome(exec, fact, gate);
             }
             if (outcome == DroolsEvalService.Outcome.MATCH) {
                 Map<String, Object> item = new LinkedHashMap<>();

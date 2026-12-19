@@ -243,6 +243,26 @@ class DecisionViewAssemblerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void statedOnlyMaterialMissingKeepsOnlyRepresentativeInHitRules() {
+        Map<String, Object> fact = new HashMap<>();
+        Rule d52 = rule(2, "D-5-2", "租赁方案应载明可行性", false, "二、",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"可行性\"}]");
+        Rule d51 = rule(1, "D-5-1", "租赁方案应载明租赁基本情况", false, "二、",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"租赁基本情况\"}]");
+        List<RuleHit> hits = List.of(new RuleHit("D-5-1", "租赁方案应载明租赁基本情况", "红", 0));
+        AuditVerdict v = new AuditVerdict("RED", "[]", hits, "{}", List.of(), List.of(),
+                List.of(3L), List.of());
+        Map<String, Object> view = assembler.build(fact, v, hits, List.of(d52, d51),
+                Map.of(1L, 3L, 2L, 3L), Map.of());
+        assertEquals(List.of("D-5-1"), hitRules(view).stream().map(r -> r.get("code")).toList());
+        List<Map<String, Object>> unhit = (List<Map<String, Object>>) view.get("unhitRules");
+        assertEquals(List.of("D-5-2"), unhit.stream().map(r -> r.get("code")).toList());
+    }
+
+    @Test
     void redHitHasNoHintAndYellowHitKeepsHint() {
         Map<String, Object> fact = new HashMap<>();
         fact.put("lease_term_months", 300);

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,16 +80,39 @@ public class DroolsEvalService {
     }
 
     /**
-     * 从适用规则集合中提取“有材料要求”的材料名：DSL 中存在 declaration_material + submitted 条件。
-     * 用于建立门控：这些材料未提交/缺少材料事实时，只亮材料缺失规则，同材料的 stated 内容子规则不再命中。
-     * 纯结构识别，不识别政策号、条款号，也不内置材料名清单。
+     * 材料门控结果：guardedMaterials 为存在 submitted 规则的材料名（材料未提交时只亮材料缺失规则，
+     * 同材料 stated 子规则不亮）；suppressedRuleCodes 为「只有 stated 规则的缺失材料」中除代表规则外的
+     * 其余 stated 规则，避免一份材料未提交时多条内容子规则逐条命中。纯结构识别，不识别政策号/材料名。
      */
-    public Set<String> submittedMaterials(Collection<Rule> rules) {
-        Set<String> out = new LinkedHashSet<>();
+    public record MaterialGate(Set<String> guardedMaterials, Set<String> suppressedRuleCodes) {
+        public static final MaterialGate EMPTY = new MaterialGate(Set.of(), Set.of());
+
+        public MaterialGate {
+            guardedMaterials = guardedMaterials == null ? Set.of() : Set.copyOf(guardedMaterials);
+            suppressedRuleCodes = suppressedRuleCodes == null ? Set.of() : Set.copyOf(suppressedRuleCodes);
+        }
+
+        public boolean suppresses(Rule rule) {
+            return rule != null && rule.getCode() != null && suppressedRuleCodes.contains(rule.getCode());
+        }
+    }
+
+    /**
+     * 按材料分组构造门控：
+     * <ul>
+     *   <li>有 submitted 规则的材料：沿用原门控，未提交时只亮 submitted 规则；</li>
+     *   <li>只有 stated 规则的材料且材料未找到（material:&lt;名&gt; 不为 true）：保留 code 最小的一条作为代表正常判定，
+     *       其余同材料 stated 规则抑制，避免逐条亮红且不静默放过。</li>
+     * </ul>
+     * 一切识别只依据 DSL 中的 declaration_material 条件与规则 code，不识别政策号、条款号或材料名清单。
+     */
+    public MaterialGate materialGate(Collection<Rule> rules, Map<String, Object> fact) {
         if (rules == null || rules.isEmpty()) {
-            return out;
+            return MaterialGate.EMPTY;
         }
         Map<Long, List<RuleVersion>> versions = loadVersions(new ArrayList<>(rules));
+        Set<String> submitted = new LinkedHashSet<>();
+        Map<String, List<Rule>> statedByMaterial = new LinkedHashMap<>();
         for (Rule r : rules) {
             if (r == null || r.getDsl() == null || r.getDsl().isBlank()) {
                 continue;
@@ -99,21 +123,56 @@ public class DroolsEvalService {
                         versions.getOrDefault(r.getId(), List.of()), LocalDateTime.now());
                 conds = om.readValue(dsl, new TypeReference<List<Map<String, Object>>>() {});
             } catch (Exception e) {
-                log.warn("submitted materials parse failed code={}", r.getCode(), e);
+                log.warn("material gate parse failed code={}", r.getCode(), e);
                 continue;
             }
             for (Map<String, Object> c : conds) {
-                if (!"declaration_material".equals(String.valueOf(c.get("field")))
-                        || !"submitted".equals(String.valueOf(c.get("op")))) {
+                if (!"declaration_material".equals(String.valueOf(c.get("field")))) {
                     continue;
                 }
                 String name = c.get("value") == null ? "" : String.valueOf(c.get("value")).trim();
-                if (!name.isBlank()) {
-                    out.add(name);
+                if (name.isBlank()) {
+                    continue;
+                }
+                String op = String.valueOf(c.get("op"));
+                if ("submitted".equals(op)) {
+                    submitted.add(name);
+                } else if ("stated".equals(op)) {
+                    statedByMaterial.computeIfAbsent(name, k -> new ArrayList<>()).add(r);
                 }
             }
         }
-        return out;
+        Set<String> suppressed = new LinkedHashSet<>();
+        for (Map.Entry<String, List<Rule>> entry : statedByMaterial.entrySet()) {
+            String name = entry.getKey();
+            if (submitted.contains(name)) {
+                continue;
+            }
+            if (fact != null && Boolean.TRUE.equals(fact.get("material:" + name))) {
+                continue;
+            }
+            List<Rule> group = entry.getValue().stream()
+                    .distinct()
+                    .sorted(Comparator.comparing((Rule r) -> r.getCode() == null ? "" : r.getCode())
+                            .thenComparingLong(r -> r.getId() == null ? Long.MAX_VALUE : r.getId()))
+                    .toList();
+            for (int i = 1; i < group.size(); i++) {
+                String code = group.get(i).getCode();
+                if (code != null && !code.isBlank()) {
+                    suppressed.add(code);
+                }
+            }
+        }
+        return new MaterialGate(submitted, suppressed);
+    }
+
+    /**
+     * 从适用规则集合中提取“有材料要求”的材料名：DSL 中存在 declaration_material + submitted 条件。
+     * 用于建立门控：这些材料未提交/缺少材料事实时，只亮材料缺失规则，同材料的 stated 内容子规则不再命中。
+     * 纯结构识别，不识别政策号、条款号，也不内置材料名清单。
+     */
+    public Set<String> submittedMaterials(Collection<Rule> rules) {
+        return materialGate(rules, Map.of()).guardedMaterials();
     }
 
     /** 对一批事实执行全部已发布规则（全场景，遗留兼容） */
@@ -160,6 +219,16 @@ public class DroolsEvalService {
 
     public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules) {
         return evalRules(facts, rules, Set.of());
+    }
+
+    /** 带材料门控的批量判定：被抑制的同材料 stated 子规则不参与命中。 */
+    public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules, MaterialGate gate) {
+        if (gate == null) {
+            return evalRules(facts, rules, Set.of());
+        }
+        List<Rule> kept = rules == null ? List.of()
+                : rules.stream().filter(r -> !gate.suppresses(r)).toList();
+        return evalRules(facts, kept, gate.guardedMaterials());
     }
 
     public List<RuleHit> evalRules(List<Map<String, Object>> facts, List<Rule> rules,
@@ -277,6 +346,14 @@ public class DroolsEvalService {
      */
     public Outcome outcome(Rule rule, Map<String, Object> fact) {
         return outcome(rule, fact, Set.of());
+    }
+
+    /** 带材料门控的三值判定：被抑制的同材料 stated 子规则按 NO_MATCH 处理。 */
+    public Outcome outcome(Rule rule, Map<String, Object> fact, MaterialGate gate) {
+        if (gate != null && gate.suppresses(rule)) {
+            return Outcome.NO_MATCH;
+        }
+        return outcome(rule, fact, gate == null ? Set.of() : gate.guardedMaterials());
     }
 
     public Outcome outcome(Rule rule, Map<String, Object> fact, Set<String> guardedMaterials) {

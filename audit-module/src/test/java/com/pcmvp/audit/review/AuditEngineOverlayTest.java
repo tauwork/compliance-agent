@@ -176,6 +176,66 @@ class AuditEngineOverlayTest {
     }
 
     @Test
+    void statedOnlyMaterialMissingLightsOnlyRepresentativeRule() {
+        Rule d52 = rule(322L, "D-5-2", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"可行性\"}]", false);
+        Rule d51 = rule(321L, "D-5-1", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"租赁基本情况\"}]", false);
+        Rule d514 = rule(334L, "D-5-14", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"续约审核内容\","
+                        + "\"content\":\"履约情况\"}]", false);
+        Rule d513 = rule(333L, "D-5-13", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"续约审核内容\","
+                        + "\"content\":\"财产概况\"}]", false);
+        AuditEngine engine = guardingEngine(List.of(d52, d51, d514, d513));
+
+        AuditVerdict document = engine.judgeText("lease", new LinkedHashMap<>(), ReviewScope.legacy("lease"),
+                List.of(), "COLLECTIVE");
+        assertEquals(List.of("D-5-1", "D-5-13"),
+                document.hits().stream().map(RuleHit::getCode).toList());
+        AuditVerdict form = engine.judgeForm("lease", new LinkedHashMap<>(), "COLLECTIVE");
+        assertEquals(List.of("D-5-1", "D-5-13"),
+                form.hits().stream().map(RuleHit::getCode).toList());
+    }
+
+    @Test
+    void statedOnlyMaterialFoundEvaluatesAllContentRules() {
+        Rule d51 = rule(321L, "D-5-1", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"租赁基本情况\"}]", false);
+        Rule d52 = rule(322L, "D-5-2", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"可行性\"}]", false);
+        AuditEngine engine = guardingEngine(List.of(d51, d52));
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("material:物业租赁方案", true);
+        fact.put("material_content:物业租赁方案:租赁基本情况", false);
+        fact.put("material_content:物业租赁方案:可行性", false);
+
+        AuditVerdict verdict = engine.judgeForm("lease", fact, "COLLECTIVE");
+        assertEquals(List.of("D-5-1", "D-5-2"),
+                verdict.hits().stream().map(RuleHit::getCode).toList());
+    }
+
+    @Test
+    void statedOnlyMaterialMissingInOverlayPathLightsOnlyRepresentativeRule() {
+        Rule d51 = rule(321L, "D-5-1", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"租赁基本情况\"}]", false);
+        Rule d52 = rule(322L, "D-5-2", 51L, "COMPANY", "众冠",
+                "[{\"field\":\"declaration_material\",\"op\":\"stated\",\"value\":\"物业租赁方案\","
+                        + "\"content\":\"可行性\"}]", false);
+        List<OverlayUnit> units = new RuleOverlayPlanner().plan(List.of(d51, d52), clauses(), policies());
+        Fixture f = fixture(List.of(d51, d52), units);
+
+        AuditVerdict verdict = f.engine().judgeForm("lease", new LinkedHashMap<>(), "COLLECTIVE");
+        assertEquals(List.of("D-5-1"), verdict.hits().stream().map(RuleHit::getCode).toList());
+        assertTrue(verdict.gaps().isEmpty());
+    }
+
+    @Test
     void materialSubmittedLightsOnlyUnmetContentRule() {
         Rule submitted = rule(310L, "D-1-4", 11L, "PUBLIC", null,
                 "[{\"field\":\"declaration_material\",\"op\":\"submitted\",\"value\":\"招租方案\"}]", false);
