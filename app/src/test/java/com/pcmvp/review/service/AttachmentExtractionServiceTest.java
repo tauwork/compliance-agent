@@ -93,6 +93,21 @@ class AttachmentExtractionServiceTest {
     }
 
     @Test
+    void materialFactsMapFoundTrueAndUnknownFalse() {
+        AttachmentExtractionService.Result result = new AttachmentExtractionService.Result(
+                java.util.Map.of(), java.util.Map.of("租赁合同", "FOUND", "招租方案", "UNKNOWN"),
+                java.util.Map.of("租赁合同｜租赁期限", "FOUND", "租赁合同｜修缮责任", "MISSING",
+                        "租赁合同｜违约责任", "UNKNOWN"),
+                java.util.Map.of(), "LLM", null, java.util.List.of());
+        java.util.Map<String, Object> facts = AttachmentExtractionService.materialFacts(result);
+        assertEquals(true, facts.get("material:租赁合同"));
+        assertEquals(false, facts.get("material:招租方案"));
+        assertEquals(true, facts.get("material_content:租赁合同:租赁期限"));
+        assertEquals(false, facts.get("material_content:租赁合同:修缮责任"));
+        assertEquals(false, facts.get("material_content:租赁合同:违约责任"));
+    }
+
+    @Test
     void slotLabelAppearsInAttachmentTitleAndPrompt() {
         DocumentParser parser = mock(DocumentParser.class);
         when(parser.supports(any())).thenReturn(true);

@@ -71,6 +71,6 @@ class LeaseMethodExceptionDeriveTest {
         RulePredicateMapper mapper = mock(RulePredicateMapper.class);
         when(mapper.selectList(any())).thenReturn(new ArrayList<>(List.of(row)));
         PredicateDerivedEvaluator evaluator = new PredicateDerivedEvaluator(mapper);
-        return new DocumentAuditService(null, null, null, null, null, null, null, null, null, null, evaluator, null);
+        return new DocumentAuditService(null, null, null, null, null, null, null, null, null, null, evaluator, null, null);
     }
 }

@@ -149,6 +149,36 @@ public class AttachmentExtractionService {
                 "RULE", note == null ? "LLM 未启用，按关键词抽取字段；材料与内容一律标为 UNKNOWN" : note, List.of());
     }
 
+    /**
+     * 抽取结果 → 解释器材料事实键（material:&lt;材料名&gt; / material_content:&lt;材料名&gt;:&lt;内容&gt;）。
+     * FOUND 记为 true；UNKNOWN/MISSING 记为 false，沿用 fail-closed 语义。
+     */
+    public static Map<String, Object> materialFacts(Result result) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (result == null) {
+            return out;
+        }
+        for (Map.Entry<String, String> e : result.materials().entrySet()) {
+            String name = e.getKey() == null ? "" : e.getKey().trim();
+            if (!name.isBlank()) {
+                out.put("material:" + name, "FOUND".equals(e.getValue()));
+            }
+        }
+        for (Map.Entry<String, String> e : result.contents().entrySet()) {
+            String key = e.getKey() == null ? "" : e.getKey();
+            int idx = key.indexOf(CONTENT_SEPARATOR);
+            if (idx <= 0) {
+                continue;
+            }
+            String name = key.substring(0, idx).trim();
+            String content = key.substring(idx + CONTENT_SEPARATOR.length()).trim();
+            if (!name.isBlank() && !content.isBlank()) {
+                out.put("material_content:" + name + ":" + content, "FOUND".equals(e.getValue()));
+            }
+        }
+        return out;
+    }
+
     /** 数据库 snake_case 事实 → 前端 camelCase 表单补丁。 */
     public static Map<String, Object> toFormPatch(Map<String, Object> facts) {
         Map<String, Object> out = new LinkedHashMap<>();

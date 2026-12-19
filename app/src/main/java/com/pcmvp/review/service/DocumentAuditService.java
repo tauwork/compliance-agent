@@ -16,9 +16,11 @@ import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import com.pcmvp.rule.domain.Rule;
 import com.pcmvp.rule.model.LeaseSegment;
+import com.pcmvp.rule.model.MaterialChecklistItem;
 import com.pcmvp.rule.model.SegmentException;
 import com.pcmvp.rule.service.DroolsEvalService;
 import com.pcmvp.rule.service.EntryGateService;
+import com.pcmvp.rule.service.MaterialChecklistService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -59,6 +61,7 @@ public class DocumentAuditService {
     private final DecisionViewAssembler decisionView;
     private final PredicateDerivedEvaluator predicateDerived;
     private final EntryGateService entryGate;
+    private final MaterialChecklistService checklist;
     private final ObjectMapper om = new ObjectMapper();
 
     /** 交易方式六值枚举（与 lease_method 独立维度）。 */
@@ -75,7 +78,8 @@ public class DocumentAuditService {
                                 DocumentReviewService reviews, AttachmentExtractionService attachments,
                                 DecisionViewAssembler decisionView,
                                 PredicateDerivedEvaluator predicateDerived,
-                                EntryGateService entryGate) {
+                                EntryGateService entryGate,
+                                MaterialChecklistService checklist) {
         this.documents = documents;
         this.records = records;
         this.scenarios = scenarios;
@@ -88,6 +92,7 @@ public class DocumentAuditService {
         this.decisionView = decisionView;
         this.predicateDerived = predicateDerived;
         this.entryGate = entryGate;
+        this.checklist = checklist;
     }
 
     @Transactional
@@ -167,8 +172,9 @@ public class DocumentAuditService {
         boolean formIncluded = false;
         boolean attachmentIncluded = false;
         if (lease) {
-            AttachmentExtractionService.Result extracted = attachmentFacts(doc);
+            AttachmentExtractionService.Result extracted = attachmentFacts(doc, leaseSegment);
             extracted.facts().forEach(fact::putIfAbsent);
+            fact.putAll(AttachmentExtractionService.materialFacts(extracted));
             attachmentIncluded = extracted.documents() != null && !extracted.documents().isEmpty();
             formIncluded = mergeLeaseForm(doc, fact);
         }
@@ -576,7 +582,7 @@ public class DocumentAuditService {
     }
 
     /** 附件事实：只在有上传附件时触发；附件缺失不影响纯文本审核。 */
-    private AttachmentExtractionService.Result attachmentFacts(BizDocument doc) {
+    private AttachmentExtractionService.Result attachmentFacts(BizDocument doc, String leaseSegment) {
         try {
             List<BizDocumentFile> files = reviews.filesOf(doc.getId());
             if (files.isEmpty()) return AttachmentExtractionService.EMPTY;
@@ -588,8 +594,10 @@ public class DocumentAuditService {
                 }
             }
             if (sources.isEmpty()) return AttachmentExtractionService.EMPTY;
-            // 单据审核只取字段事实：材料核对规则没有申报单上下文，抽取的模板核对结果无处落地
-            return attachments.extract(sources, List.of());
+            // 按本条线材料核对模板核对已上传附件，材料/内容状态转为 material:* 事实供材料规则判定
+            List<MaterialChecklistItem> template = checklist == null
+                    ? List.of() : checklist.materialChecklist("lease", false, leaseSegment);
+            return attachments.extract(sources, template);
         } catch (Exception e) {
             log.warn("attachment fact extraction failed documentId={}", doc.getId(), e);
             return AttachmentExtractionService.EMPTY;

@@ -10,6 +10,7 @@ import com.pcmvp.review.mapper.BizDocumentMapper;
 import com.pcmvp.review.mapper.ReviewRecordMapper;
 import com.pcmvp.rule.service.DroolsEvalService;
 import com.pcmvp.rule.service.EntryGateService;
+import com.pcmvp.rule.service.MaterialChecklistService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -36,10 +37,11 @@ class DocumentAuditEntryGateTest {
     private final AttachmentExtractionService attachments = mock(AttachmentExtractionService.class);
     private final DecisionViewAssembler decisionView = mock(DecisionViewAssembler.class);
     private final PredicateDerivedEvaluator predicateDerived = mock(PredicateDerivedEvaluator.class);
+    private final MaterialChecklistService checklist = mock(MaterialChecklistService.class);
 
     private final DocumentAuditService service = new DocumentAuditService(documents, records, scenarios,
             catalog, rules, engine, jdbc, reviews, attachments, decisionView, predicateDerived,
-            new EntryGateService("classpath:entry-requirements.yml"));
+            new EntryGateService("classpath:entry-requirements.yml"), checklist);
 
     private BizDocument doc(String formJson) {
         BizDocument doc = new BizDocument();
