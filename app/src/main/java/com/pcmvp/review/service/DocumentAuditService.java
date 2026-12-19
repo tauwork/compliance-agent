@@ -72,6 +72,9 @@ public class DocumentAuditService {
     /** 例外证明事实的白名单取值：COMPLETE / MISSING。 */
     private static final Set<String> EXCEPTION_SUPPORT_VALUES = Set.of("COMPLETE", "MISSING");
 
+    /** 未选择交易方式时的显式事实值：使以交易方式为前提的规则判为不成立，而非关键事实缺失。 */
+    private static final String TRADE_METHOD_UNSPECIFIED = "UNSPECIFIED";
+
     public DocumentAuditService(BizDocumentMapper documents, ReviewRecordMapper records,
                                 ReviewScenarioService scenarios, DocumentCatalogService catalog,
                                 DroolsEvalService rules, AuditEngine engine, JdbcTemplate jdbc,
@@ -171,10 +174,12 @@ public class DocumentAuditService {
         Map<String, Object> fact = extract(text, fields);
         boolean formIncluded = false;
         boolean attachmentIncluded = false;
+        Map<String, String> contractEvidence = Map.of();
         if (lease) {
             AttachmentExtractionService.Result extracted = attachmentFacts(doc, leaseSegment);
             extracted.facts().forEach(fact::putIfAbsent);
             fact.putAll(AttachmentExtractionService.materialFacts(extracted));
+            contractEvidence = extracted.evidence() == null ? Map.of() : extracted.evidence();
             attachmentIncluded = extracted.documents() != null && !extracted.documents().isEmpty();
             formIncluded = mergeLeaseForm(doc, fact);
         }
@@ -197,7 +202,7 @@ public class DocumentAuditService {
         Map<String, Object> dv = null;
         String dvJson = null;
         if (lease) {
-            dv = decisionView.assemble(fact, verdict, verdict.hits(), leaseSegment);
+            dv = decisionView.assemble(fact, verdict, verdict.hits(), leaseSegment, contractEvidence);
             try {
                 dvJson = om.writeValueAsString(dv);
             } catch (Exception e) {
@@ -241,6 +246,9 @@ public class DocumentAuditService {
         String tradeMethod = text(form.get("leaseTradeMethod"));
         if (LEASE_TRADE_METHODS.contains(tradeMethod)) {
             fact.put("lease_trade_method", tradeMethod);
+        } else if (text(fact.get("lease_trade_method")).isEmpty()) {
+            // 表单未选择交易方式且附件也未抽到具体方式：记为未选择，交易方式条件规则不适用
+            fact.put("lease_trade_method", TRADE_METHOD_UNSPECIFIED);
         }
         String subleaseSupport = text(form.get("subleaseSupport"));
         if (EXCEPTION_SUPPORT_VALUES.contains(subleaseSupport)) {

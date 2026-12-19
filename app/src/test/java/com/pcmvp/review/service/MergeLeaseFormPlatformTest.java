@@ -1,6 +1,8 @@
 package com.pcmvp.review.service;
 
 import com.pcmvp.review.domain.BizDocument;
+import com.pcmvp.rule.domain.Rule;
+import com.pcmvp.rule.service.DroolsEvalService;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -72,6 +74,41 @@ class MergeLeaseFormPlatformTest {
         assertTrue(service.mergeLeaseForm(doc, fact));
         assertEquals("NON_PUBLIC", fact.get("lease_method"));
         assertEquals("DIRECT_AGREEMENT", fact.get("lease_trade_method"));
+    }
+
+    @Test
+    void blankTradeMethodIsNormalizedToUnspecified() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"onExchange\":\"否\",\"leaseTradeMethod\":\"\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals("UNSPECIFIED", fact.get("lease_trade_method"));
+    }
+
+    @Test
+    void blankFormTradeMethodKeepsAttachmentExtractedTradeMethod() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"leaseTradeMethod\":\"\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        fact.put("lease_trade_method", "SINGLE_SOURCE_NEGOTIATION");
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        assertEquals("SINGLE_SOURCE_NEGOTIATION", fact.get("lease_trade_method"));
+    }
+
+    @Test
+    void blankTradeMethodMakesSingleSourceRuleNoMatch() {
+        BizDocument doc = new BizDocument();
+        doc.setFormJson("{\"leaseTradeMethod\":\"\"}");
+        Map<String, Object> fact = new java.util.HashMap<>();
+        assertTrue(service.mergeLeaseForm(doc, fact));
+        Rule rule = new Rule();
+        rule.setCode("D-3-25");
+        rule.setName("2个意向承租人采用单一来源谈判");
+        rule.setDsl("[{\"field\":\"bidder_count\",\"op\":\"eq\",\"value\":2},"
+                + "{\"field\":\"lease_trade_method\",\"op\":\"eq\",\"value\":\"SINGLE_SOURCE_NEGOTIATION\"},"
+                + "{\"field\":\"single_source_lawfulness\",\"op\":\"eq\",\"value\":\"UNVERIFIED\"}]");
+        assertEquals(DroolsEvalService.Outcome.NO_MATCH,
+                new DroolsEvalService(null, null).outcome(rule, fact));
     }
 
     @Test

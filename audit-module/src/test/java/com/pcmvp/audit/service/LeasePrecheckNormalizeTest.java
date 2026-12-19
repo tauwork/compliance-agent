@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -42,6 +43,18 @@ class LeasePrecheckNormalizeTest {
         d.setBidderCount(2);
         Map<String, Object> fact = service.normalize(d);
         assertEquals("UNVERIFIED", fact.get("single_source_lawfulness"));
+    }
+
+    @Test
+    void blankTradeMethodNormalizedToUnspecified() {
+        LeasePrecheckService service = new LeasePrecheckService(
+                null, null, null, null, null, evaluator(),
+                new com.pcmvp.rule.service.EntryGateService("classpath:entry-requirements.yml"));
+        LeaseDeclaration d = new LeaseDeclaration();
+        d.setLeaseTradeMethod("");
+        Map<String, Object> fact = service.normalize(d);
+        assertEquals("UNSPECIFIED", fact.get("lease_trade_method"));
+        assertFalse(fact.containsKey("single_source_lawfulness"));
     }
 
     @Test

@@ -103,7 +103,9 @@ public class LeasePrecheckService {
     Map<String, Object> normalize(LeaseDeclaration d) {
         Map<String, Object> f = new HashMap<>();
         f.put("lease_method", d.getLeaseMethod() == null ? "" : d.getLeaseMethod());
-        f.put("lease_trade_method", nz(d.getLeaseTradeMethod()));
+        // 未选择交易方式记为显式「未选择」，以交易方式为前提的规则判为不成立而非关键事实缺失
+        String tradeMethod = nz(d.getLeaseTradeMethod());
+        f.put("lease_trade_method", tradeMethod.isEmpty() ? "UNSPECIFIED" : tradeMethod);
         f.put("nonpublic_reason", d.getNonpublicReason() == null ? "" : d.getNonpublicReason());
         f.put("nonpublic_support", d.getNonpublicSupport() == null ? "" : d.getNonpublicSupport());
         f.put("entity_type", d.getEntityType() == null ? "" : d.getEntityType());
