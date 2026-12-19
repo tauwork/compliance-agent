@@ -59,6 +59,30 @@ class LeaseMethodExceptionDeriveTest {
         assertEquals("LAWFUL", fact.get("single_source_lawfulness"));
     }
 
+    @Test
+    void annualRentDerivedFromMonthlyRentWhenAbsent() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("monthly_rent", 50.0001);
+        service.derive(fact);
+        assertEquals(600.0012, (Double) fact.get("annual_rent"), 1e-6);
+    }
+
+    @Test
+    void explicitAnnualRentIsPreserved() {
+        Map<String, Object> fact = new HashMap<>();
+        fact.put("monthly_rent", 50.0001);
+        fact.put("annual_rent", 588);
+        service.derive(fact);
+        assertEquals(588, ((Number) fact.get("annual_rent")).doubleValue(), 1e-6);
+    }
+
+    @Test
+    void annualRentStaysAbsentWithoutMonthlyRent() {
+        Map<String, Object> fact = new HashMap<>();
+        service.derive(fact);
+        assertFalse(fact.containsKey("annual_rent"));
+    }
+
     @SuppressWarnings("unchecked")
     private static DocumentAuditService service() {
         RulePredicate row = new RulePredicate();

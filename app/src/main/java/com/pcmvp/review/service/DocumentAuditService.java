@@ -504,6 +504,10 @@ public class DocumentAuditService {
                 && !date.isBlank()) {
             fact.put("days_to_expiry", (double) ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(date)));
         }
+        // 合同常只写月租金，规则按年租金门槛判定：缺失年租金时由月租金确定性换算（万元/月 × 12 = 万元/年）
+        if (fact.get("annual_rent") == null && fact.get("monthly_rent") instanceof Number monthly) {
+            fact.put("annual_rent", monthly.doubleValue() * 12);
+        }
         if (predicateDerived != null) {
             // 强制覆盖派生字段，避免附件 LLM 或文本抽取结果绕过确定性求值
             predicateDerived.evaluate(fact);
