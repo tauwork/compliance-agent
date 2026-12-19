@@ -98,6 +98,38 @@ class RuleAdmissionTest {
         assertEquals(1, secondResult.toInsert().size());
     }
 
+    @Test
+    void existingPublishedPairsDoNotEmitCoverageOnUnrelatedDecompose() {
+        Rule wide = rule(1L, 10L, "published", true, true, "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]");
+        wide.setItemId(100L);
+        Rule narrow = rule(2L, 20L, "published", true, true,
+                "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"},{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]");
+        narrow.setItemId(200L);
+        Rule incoming = rule(null, 30L, "draft", true, true, "[{\"field\":\"lease_term_months\",\"op\":\"gt\",\"value\":120}]");
+        incoming.setItemId(300L);
+
+        RuleAdmission.Result result = RuleAdmission.classify(5, null, List.of(incoming), List.of(wide, narrow),
+                Set.of(), Set.of(), Map.of(10L, 1L, 20L, 3L, 30L, 5L), (a, b) -> "本文档");
+
+        assertTrue(result.decisions().stream().noneMatch(d -> "coverage".equals(d.type())),
+                "历史已发布规则之间的覆盖关系不应在无关政策重拆时生成待办");
+    }
+
+    @Test
+    void incomingDraftCoveredByPublishedRuleStillEmitsCoverage() {
+        Rule published = rule(1L, 10L, "published", true, true, "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"}]");
+        published.setItemId(100L);
+        Rule incoming = rule(null, 30L, "draft", true, true,
+                "[{\"field\":\"lease_method\",\"op\":\"eq\",\"value\":\"NON_PUBLIC\"},{\"field\":\"lease_area_sqm\",\"op\":\"gte\",\"value\":3000}]");
+        incoming.setItemId(300L);
+        incoming.setClauseRef("一、");
+
+        RuleAdmission.Result result = RuleAdmission.classify(5, null, List.of(incoming), List.of(published),
+                Set.of(), Set.of(), Map.of(10L, 5L, 30L, 5L), (a, b) -> "本文档");
+
+        assertEquals(1, result.decisions().stream().filter(d -> "coverage".equals(d.type())).count());
+    }
+
     private static Rule rule(Long id, Long clauseId, String status, boolean enabled, boolean reviewRequired, String dsl) {
         Rule rule = new Rule();
         rule.setId(id);

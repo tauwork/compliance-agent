@@ -119,10 +119,16 @@ public final class RuleAdmission {
             }
         }
         pool.addAll(toInsert);
+        Set<Rule> incomingRules = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        incomingRules.addAll(toInsert);
         for (int i = 0; i < pool.size(); i++) {
             for (int j = i + 1; j < pool.size(); j++) {
                 Rule a = pool.get(i);
                 Rule b = pool.get(j);
+                // 只检查本轮新拆出的规则与既有规则的覆盖关系，避免重拆时把历史已发布规则之间的旧关系重复记到当前政策
+                if (!incomingRules.contains(a) && !incomingRules.contains(b)) {
+                    continue;
+                }
                 if (!reviewToken(a).equals(reviewToken(b))) {
                     continue;
                 }
